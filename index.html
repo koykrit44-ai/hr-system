@@ -4405,10 +4405,36 @@ function importEmployeesExcel(input) {
 // =====================================================
 let empPage = 1;
 let empLimit = 10;
+function hasEmpNssf(e) {
+  return Boolean(
+    e.has_nssf ||
+    (e.nssf_no && String(e.nssf_no).trim()) ||
+    (e.insurances || []).some(i => String(i.type || '').toUpperCase().includes('NSSF') || String(i.type || '').includes('ប.ស.ស'))
+  );
+}
+
+function getEmpNssfNo(e) {
+  if (e.nssf_no && String(e.nssf_no).trim()) return String(e.nssf_no).trim();
+  const ins = (e.insurances || []).find(i => String(i.type || '').toUpperCase().includes('NSSF') || String(i.type || '').includes('ប.ស.ស'));
+  return ins?.card_no || '';
+}
+
+function hasEmpTax(e) {
+  return Boolean(
+    e.tax_declared ||
+    (e.tax_name && String(e.tax_name).trim()) ||
+    (e.tax_tin && String(e.tax_tin).trim())
+  );
+}
+
 function renderEmployees() {
+  const activeEmps = DB.employees.filter(e => e.status !== 'resigned' && e.status !== 'terminated');
+  const nssfCount = activeEmps.filter(hasEmpNssf).length;
+  const taxCount = activeEmps.filter(hasEmpTax).length;
+
   document.getElementById('pageContent').innerHTML = `
     <div class="card">
-      <div class="grid grid-cols-2 md:grid-cols-4 gap-3 mb-4">
+      <div class="grid grid-cols-2 md:grid-cols-6 gap-3 mb-4">
         <div class="text-center p-3 bg-blue-50 rounded-lg">
           <div class="text-xl font-bold text-blue-600">${DB.employees.length}</div>
           <div class="text-xs text-slate-500">${t('dashTotalEmp')}</div>
@@ -4416,6 +4442,14 @@ function renderEmployees() {
         <div class="text-center p-3 bg-green-50 rounded-lg">
           <div class="text-xl font-bold text-green-600">${DB.employees.filter(e => e.status === 'active').length}</div>
           <div class="text-xs text-slate-500">${t('stActive')}</div>
+        </div>
+        <div class="text-center p-3 bg-cyan-50 rounded-lg">
+          <div class="text-xl font-bold text-cyan-600">${nssfCount}</div>
+          <div class="text-xs text-slate-500">មាន ប.ស.ស (NSSF)</div>
+        </div>
+        <div class="text-center p-3 bg-amber-50 rounded-lg">
+          <div class="text-xl font-bold text-amber-600">${taxCount}</div>
+          <div class="text-xs text-slate-500">បុគ្គលិកប្រកាសពន្ធ</div>
         </div>
         <div class="text-center p-3 bg-purple-50 rounded-lg">
           <div class="text-xl font-bold text-purple-600">${DB.departments.length}</div>
@@ -4429,33 +4463,43 @@ function renderEmployees() {
 
       <div class="flex flex-wrap justify-between items-center gap-3 mb-4">
         <div class="flex gap-2 flex-wrap">
-          <input id="empSearch" oninput="debounceFilterEmployees()" placeholder="${t('empSearch')}" class="input" style="width:220px;">
-          <select id="empStatusF" onchange="empPage=1;filterEmployees()" class="input" style="width:155px;">
+          <input id="empSearch" oninput="debounceFilterEmployees()" placeholder="ស្វែងរកឈ្មោះ, លេខ ប.ស.ស, លេខពន្ធ..." class="input" style="width:240px;">
+          <select id="empStatusF" onchange="empPage=1;filterEmployees()" class="input" style="width:150px;">
             <option value="">${t('empAllStatus')}</option>
             ${renderCatalogOptions(MASTER_CATALOGS.empStatus)}
           </select>
-          <select id="empDeptF" onchange="empPage=1;filterEmployees()" class="input" style="width:180px;">
+          <select id="empDeptF" onchange="empPage=1;filterEmployees()" class="input" style="width:165px;">
             <option value="">-- ${t('empDept')} (${t('all')}) --</option>
             ${DB.departments.map(d => `<option value="${d.id}">${escapeHtml(locName(d))}</option>`).join('')}
           </select>
-          <select id="empRouteF" onchange="empPage=1;filterEmployees()" class="input" style="width:165px;">
+          <select id="empNssfF" onchange="empPage=1;filterEmployees()" class="input" style="width:165px;">
+            <option value="">-- ប.ស.ស (ទាំងអស់) --</option>
+            <option value="has">មាន ប.ស.ស (NSSF)</option>
+            <option value="none">គ្មាន ប.ស.ស</option>
+          </select>
+          <select id="empTaxF" onchange="empPage=1;filterEmployees()" class="input" style="width:185px;">
+            <option value="">-- ប្រកាសពន្ធ (ទាំងអស់) --</option>
+            <option value="has">មានឈ្មោះប្រកាសពន្ធ</option>
+            <option value="none">មិនទាន់ប្រកាសពន្ធ</option>
+          </select>
+          <select id="empRouteF" onchange="empPage=1;filterEmployees()" class="input" style="width:150px;">
             <option value="">-- ${t('empRouteType')} --</option>
             ${renderCatalogOptions(MASTER_CATALOGS.routeType)}
           </select>
-          <select id="empTruckF" onchange="empPage=1;filterEmployees()" class="input" style="width:165px;">
+          <select id="empTruckF" onchange="empPage=1;filterEmployees()" class="input" style="width:150px;">
             <option value="">-- ${t('empTruckType')} --</option>
             ${renderCatalogOptions(MASTER_CATALOGS.truckType)}
           </select>
-          <select id="empYearF" onchange="empPage=1;filterEmployees()" class="input" style="width:165px;">
+          <select id="empYearF" onchange="empPage=1;filterEmployees()" class="input" style="width:150px;">
             <option value="">-- ${t('empServiceYears')} --</option>
-            <option value="less_1">${currentLang === 'km' ? 'ក្រោម ១ ឆ្នាំ' : 'Under 1 Year'}</option>
-            <option value="1_3">${currentLang === 'km' ? '១ ដល់ ៣ ឆ្នាំ' : '1 – 3 Years'}</option>
-            <option value="3_6">${currentLang === 'km' ? '៣ ដល់ ៦ ឆ្នាំ' : '3 – 6 Years'}</option>
-            <option value="6_10">${currentLang === 'km' ? '៦ ដល់ ១០ ឆ្នាំ' : '6 – 10 Years'}</option>
-            <option value="10_15">${currentLang === 'km' ? '១០ ដល់ ១៥ ឆ្នាំ' : '10 – 15 Years'}</option>
-            <option value="over_15">${currentLang === 'km' ? 'លើសពី ១៥ ឆ្នាំ' : 'Over 15 Years'}</option>
+            <option value="less_1">ក្រោម ១ ឆ្នាំ</option>
+            <option value="1_3">១ ដល់ ៣ ឆ្នាំ</option>
+            <option value="3_6">៣ ដល់ ៦ ឆ្នាំ</option>
+            <option value="6_10">៦ ដល់ ១០ ឆ្នាំ</option>
+            <option value="10_15">១០ ដល់ ១៥ ឆ្នាំ</option>
+            <option value="over_15">លើសពី ១៥ ឆ្នាំ</option>
           </select>
-          <select id="empBranchF" onchange="empPage=1;filterEmployees()" class="input" style="width:180px;">
+          <select id="empBranchF" onchange="empPage=1;filterEmployees()" class="input" style="width:160px;">
             <option value="">-- ${t('empBranch')} (${t('all')}) --</option>
             ${DB.branches.map(b => `<option value="${b.id}">${escapeHtml(locName(b))}</option>`).join('')}
           </select>
@@ -4464,16 +4508,16 @@ function renderEmployees() {
             <option value="20">20 ${t('empPerPage')}</option>
             <option value="50">50 ${t('empPerPage')}</option>
           </select>
+          <button onclick="resetEmpFilters()" class="btn btn-secondary">🔄 សម្អាត Filter</button>
         </div>
         <div class="flex gap-2 flex-wrap">
           ${canCreate() ? `
           <label class="btn btn-secondary cursor-pointer">
             📤 ${t('import')}
             <input type="file" accept=".xlsx,.xls,.csv" class="hidden" onchange="importEmployeesExcel(this)">
-          </label>
-          ` : ''}
-          <button onclick="exportEmployeesReportExcel()" class="btn btn-secondary">📊 ${currentLang === 'km' ? 'របាយការណ៍ Excel' : 'Report Excel'}</button>
-          <button onclick="exportEmployeesReportPDF2()" class="btn btn-secondary">📕 ${currentLang === 'km' ? 'របាយការណ៍ PDF' : 'Report PDF'}</button>
+          </label>` : ''}
+          <button onclick="exportEmployeesReportExcel()" class="btn btn-secondary">📊 របាយការណ៍ Excel</button>
+          <button onclick="exportEmployeesReportPDF2()" class="btn btn-secondary">📕 របាយការណ៍ PDF</button>
           ${canCreate() ? `<button onclick="openEmpForm()" class="btn btn-primary">${t('empAdd')}</button>` : ''}
           ${canEdit() ? `<button onclick="openBulkTransferModal()" class="btn btn-warning">${t('empBulkTransfer')}</button>` : ''}
         </div>
@@ -4489,7 +4533,8 @@ function renderEmployees() {
               <th class="text-left p-3">${t('empName')}</th>
               <th class="text-left p-3">${t('empDept')}</th>
               <th class="text-left p-3">${t('empPosition')}</th>
-              <th class="text-left p-3">${currentLang === 'km' ? 'ផ្លូវ / រថយន្ត' : 'Route / Vehicle'}</th>
+              <th class="text-left p-3">ប.ស.ស & ប្រកាសពន្ធ</th>
+              <th class="text-left p-3">ផ្លូវ / រថយន្ត</th>
               <th class="text-left p-3">${t('empServiceYears')}</th>
               <th class="text-left p-3">${t('empStatus')}</th>
               <th class="text-center p-3">📎 ${t('documents')}</th>
@@ -4505,6 +4550,15 @@ function renderEmployees() {
   filterEmployees();
 }
 
+function resetEmpFilters() {
+  ['empSearch', 'empStatusF', 'empDeptF', 'empBranchF', 'empNssfF', 'empTaxF', 'empRouteF', 'empTruckF', 'empYearF'].forEach(id => {
+    const el = document.getElementById(id);
+    if (el) el.value = '';
+  });
+  empPage = 1;
+  filterEmployees();
+}
+
 function calculateYearsOfService(hireDate) {
   if (!hireDate) return '-';
   const d = getServiceDuration(hireDate);
@@ -4512,32 +4566,44 @@ function calculateYearsOfService(hireDate) {
     if (d.months <= 0) return t('lessThanMonth');
     return `${d.months} ${t('monthsUnit')}`;
   }
+  if (d.months > 0) {
+    return `${d.years} ${t('yearsUnit')} ${d.months} ${t('monthsUnit')}`;
+  }
   return `${d.years} ${t('yearsUnit')}`;
 }
 
 const debounceFilterEmployees = debounce(() => { empPage = 1; filterEmployees(); }, 250);
 
-function filterEmployees() {
+function getFilteredEmployeesList() {
   const q = (document.getElementById('empSearch')?.value || '').toLowerCase();
   const st = document.getElementById('empStatusF')?.value || '';
   const deptId = +document.getElementById('empDeptF')?.value || null;
   const branchId = +document.getElementById('empBranchF')?.value || null;
+  const nssfF = document.getElementById('empNssfF')?.value || '';
+  const taxF = document.getElementById('empTaxF')?.value || '';
   const routeF = document.getElementById('empRouteF')?.value || '';
   const truckF = document.getElementById('empTruckF')?.value || '';
   const yearF = document.getElementById('empYearF')?.value || '';
 
-  const list = DB.employees.filter(e => {
+  return DB.employees.filter(e => {
     const yearsOfService = calculateYearsOfService(e.hire_date);
     const routeText = e.route_type ? getCatalogLabel(MASTER_CATALOGS.routeType, e.route_type, '') : '';
     const truckText = e.truck_type ? getCatalogLabel(MASTER_CATALOGS.truckType, e.truck_type, '') : '';
-    const searchString = `${e.full_name} ${e.employee_id} ${e.code} ${routeText} ${truckText} ${yearsOfService}`.toLowerCase();
-    
+    const nssfNo = getEmpNssfNo(e);
+    const searchString = `${e.full_name} ${e.employee_id} ${e.code} ${nssfNo} ${e.tax_name || ''} ${e.tax_tin || ''} ${routeText} ${truckText} ${yearsOfService}`.toLowerCase();
+
     const m = !q || searchString.includes(q);
     const matchStatus = !st || e.status === st;
     const matchDept = !deptId || e.department_id === deptId;
     const matchBranch = !branchId || e.branch_id === branchId;
     const matchRoute = !routeF || e.route_type === routeF;
     const matchTruck = !truckF || e.truck_type === truckF;
+
+    const empHasNssf = hasEmpNssf(e);
+    const matchNssf = !nssfF || (nssfF === 'has' ? empHasNssf : !empHasNssf);
+
+    const empHasTax = hasEmpTax(e);
+    const matchTax = !taxF || (taxF === 'has' ? empHasTax : !empHasTax);
 
     let matchYear = true;
     if (yearF && e.hire_date) {
@@ -4554,11 +4620,14 @@ function filterEmployees() {
     const showResigned = q.includes('resigned') || q.includes('terminated') || st === 'resigned' || st === 'terminated';
     if (isResignedOrTerminated && !showResigned) return false;
 
-    return m && matchStatus && matchDept && matchBranch && matchRoute && matchTruck && matchYear;
+    return m && matchStatus && matchDept && matchBranch && matchNssf && matchTax && matchRoute && matchTruck && matchYear;
   });
+}
 
+function filterEmployees() {
+  const list = getFilteredEmployeesList();
   list.sort((a, b) => getDeptName(a.department_id).toLowerCase().localeCompare(getDeptName(b.department_id).toLowerCase()));
-  
+
   const total = list.length;
   const totalPages = Math.max(1, Math.ceil(total / empLimit));
   if (empPage > totalPages) empPage = totalPages;
@@ -4569,12 +4638,13 @@ function filterEmployees() {
     const svc = getServiceDuration(e.hire_date);
     const routeLabel = e.route_type ? ('🛣️ ' + escapeHtml(getCatalogLabel(MASTER_CATALOGS.routeType, e.route_type))) : '-';
     const truckLabel = e.truck_type ? ('🚚 ' + escapeHtml(getCatalogLabel(MASTER_CATALOGS.truckType, e.truck_type))) : '';
+    const empNssf = hasEmpNssf(e);
+    const nssfNo = getEmpNssfNo(e);
+    const empTax = hasEmpTax(e);
     return `
     <tr class="border-b table-row hover:bg-slate-50">
       <td class="p-3">
-        ${e.photo 
-          ? `<img src="${e.photo}" class="w-10 h-10 rounded-full object-cover" loading="lazy">` 
-          : `<div class="avatar-circle w-10 h-10 text-sm">${escapeHtml(e.full_name.charAt(0))}</div>`}
+        ${e.photo ? `<img src="${e.photo}" class="w-10 h-10 rounded-full object-cover" loading="lazy">` : `<div class="avatar-circle w-10 h-10 text-sm">${escapeHtml(e.full_name.charAt(0))}</div>`}
       </td>
       <td class="p-3 font-mono text-xs text-green-600">${escapeHtml(e.employee_id || '-')}</td>
       <td class="p-3 font-mono text-xs text-blue-600">${escapeHtml(e.code)}</td>
@@ -4584,10 +4654,16 @@ function filterEmployees() {
       </td>
       <td class="p-3">${escapeHtml(getDeptName(e.department_id))}</td>
       <td class="p-3">${escapeHtml(getPosName(e.position_id))}</td>
-      <td class="p-3 text-xs">${routeLabel}${truckLabel ? '<br>' + truckLabel : ''}</td>
-      <td class="p-3 text-xs font-medium ${svc.years >= 1 ? 'text-blue-600' : 'text-slate-500'}">
-        ${calculateYearsOfService(e.hire_date)}
+      <td class="p-3 text-xs leading-5">
+        <div class="${empNssf ? 'text-cyan-700 font-semibold' : 'text-slate-400'}">
+          ប.ស.ស: ${empNssf ? (escapeHtml(nssfNo) || 'មាន') : 'គ្មាន'}
+        </div>
+        <div class="${empTax ? 'text-amber-700 font-semibold' : 'text-slate-400'}">
+          ពន្ធ: ${empTax ? escapeHtml(e.tax_name || e.tax_tin || 'ប្រកាសពន្ធ') : 'មិនទាន់ប្រកាស'}
+        </div>
       </td>
+      <td class="p-3 text-xs">${routeLabel}${truckLabel ? '<br>' + truckLabel : ''}</td>
+      <td class="p-3 text-xs font-medium ${svc.years >= 1 ? 'text-blue-600' : 'text-slate-500'}">${calculateYearsOfService(e.hire_date)}</td>
       <td class="p-3">${statusBadge(e.status)}</td>
       <td class="p-3 text-center">${renderDocBadges(e.documents, e.id)}</td>
       <td class="p-3 text-right whitespace-nowrap">
@@ -4597,20 +4673,20 @@ function filterEmployees() {
         ${canDelete() ? `<button onclick="deleteEmp(${e.id})" class="text-red-600 hover:bg-red-50 px-2 py-1 rounded text-xs" title="${t('delete')}">🗑</button>` : ''}
       </td>
     </tr>`;
-  }).join('') || `<tr><td colspan="11" class="text-center p-8 text-slate-400">${t('empNoData')}</td></tr>`;
+  }).join('') || `<tr><td colspan="12" class="text-center p-8 text-slate-400">${t('empNoData')}</td></tr>`;
 
-  let pag = `<div class="text-sm text-slate-500">${t('empShowing')} ` + (total ? start+1 : 0) + '-' + Math.min(start+empLimit, total) + ' ' + t('empOf') + ' ' + total + '</div><div class="pagination">';
-  pag += `<button onclick="empPage=1;filterEmployees()" ${empPage===1?'disabled':''}>«</button>`;
-  pag += `<button onclick="empPage=${empPage-1};filterEmployees()" ${empPage===1?'disabled':''}>‹</button>`;
+  let pag = `<div class="text-sm text-slate-500">${t('empShowing')} ` + (total ? start + 1 : 0) + '-' + Math.min(start + empLimit, total) + ' ' + t('empOf') + ' ' + total + '</div><div class="pagination">';
+  pag += `<button onclick="empPage=1;filterEmployees()" ${empPage === 1 ? 'disabled' : ''}>«</button>`;
+  pag += `<button onclick="empPage=${empPage - 1};filterEmployees()" ${empPage === 1 ? 'disabled' : ''}>‹</button>`;
   for (let i = 1; i <= totalPages; i++) {
     if (i === 1 || i === totalPages || Math.abs(i - empPage) <= 1) {
-      pag += `<button onclick="empPage=${i};filterEmployees()" class="${empPage===i?'active':''}">${i}</button>`;
+      pag += `<button onclick="empPage=${i};filterEmployees()" class="${empPage === i ? 'active' : ''}">${i}</button>`;
     } else if (i === empPage - 2 || i === empPage + 2) {
       pag += `<span>...</span>`;
     }
   }
-  pag += `<button onclick="empPage=${empPage+1};filterEmployees()" ${empPage===totalPages?'disabled':''}>›</button>`;
-  pag += `<button onclick="empPage=${totalPages};filterEmployees()" ${empPage===totalPages?'disabled':''}>»</button>`;
+  pag += `<button onclick="empPage=${empPage + 1};filterEmployees()" ${empPage === totalPages ? 'disabled' : ''}>›</button>`;
+  pag += `<button onclick="empPage=${totalPages};filterEmployees()" ${empPage === totalPages ? 'disabled' : ''}>»</button>`;
   pag += '</div>';
   document.getElementById('empPagination').innerHTML = pag;
 }
@@ -4618,10 +4694,23 @@ function filterEmployees() {
 // ✅ EXPORT EMPLOYEES REPORT - EXCEL (តាម Filter)
 // =====================================================
 function exportEmployeesReportExcel() {
+  const _hasNssf = e => Boolean(
+    e.has_nssf || (e.nssf_no && String(e.nssf_no).trim()) ||
+    (e.insurances || []).some(i => String(i.type || '').toUpperCase().includes('NSSF') || String(i.type || '').includes('ប.ស.ស'))
+  );
+  const _getNssfNo = e => {
+    if (e.nssf_no && String(e.nssf_no).trim()) return String(e.nssf_no).trim();
+    const ins = (e.insurances || []).find(i => String(i.type || '').toUpperCase().includes('NSSF') || String(i.type || '').includes('ប.ស.ស'));
+    return ins?.card_no || '';
+  };
+  const _hasTax = e => Boolean(e.tax_declared || (e.tax_name && String(e.tax_name).trim()) || (e.tax_tin && String(e.tax_tin).trim()));
+
   const q = (document.getElementById('empSearch')?.value || '').toLowerCase();
   const st = document.getElementById('empStatusF')?.value || '';
   const deptId = +document.getElementById('empDeptF')?.value || null;
   const branchId = +document.getElementById('empBranchF')?.value || null;
+  const nssfF = document.getElementById('empNssfF')?.value || '';
+  const taxF = document.getElementById('empTaxF')?.value || '';
   const routeF = document.getElementById('empRouteF')?.value || '';
   const truckF = document.getElementById('empTruckF')?.value || '';
   const yearF = document.getElementById('empYearF')?.value || '';
@@ -4630,7 +4719,8 @@ function exportEmployeesReportExcel() {
     const yearsOfService = calculateYearsOfService(e.hire_date);
     const routeText = e.route_type ? getCatalogLabel(MASTER_CATALOGS.routeType, e.route_type, '') : '';
     const truckText = e.truck_type ? getCatalogLabel(MASTER_CATALOGS.truckType, e.truck_type, '') : '';
-    const searchString = `${e.full_name} ${e.employee_id} ${e.code} ${routeText} ${truckText} ${yearsOfService}`.toLowerCase();
+    const nssfNo = _getNssfNo(e);
+    const searchString = `${e.full_name} ${e.employee_id} ${e.code} ${nssfNo} ${e.tax_name || ''} ${e.tax_tin || ''} ${routeText} ${truckText} ${yearsOfService}`.toLowerCase();
 
     const m = !q || searchString.includes(q);
     const matchStatus = !st || e.status === st;
@@ -4638,12 +4728,12 @@ function exportEmployeesReportExcel() {
     const matchBranch = !branchId || e.branch_id === branchId;
     const matchRoute = !routeF || e.route_type === routeF;
     const matchTruck = !truckF || e.truck_type === truckF;
+    const matchNssf = !nssfF || (nssfF === 'has' ? _hasNssf(e) : !_hasNssf(e));
+    const matchTax = !taxF || (taxF === 'has' ? _hasTax(e) : !_hasTax(e));
 
     let matchYear = true;
     if (yearF && e.hire_date) {
-      const hireYear = new Date(e.hire_date).getFullYear();
-      const currentYear = new Date().getFullYear();
-      const years = currentYear - hireYear;
+      const years = getServiceDuration(e.hire_date).years;
       if (yearF === 'less_1') matchYear = years < 1;
       else if (yearF === '1_3') matchYear = years >= 1 && years <= 3;
       else if (yearF === '3_6') matchYear = years > 3 && years <= 6;
@@ -4656,7 +4746,7 @@ function exportEmployeesReportExcel() {
     const showResigned = q.includes('resigned') || q.includes('terminated') || st === 'resigned' || st === 'terminated';
     if (isResignedOrTerminated && !showResigned) return false;
 
-    return m && matchStatus && matchDept && matchBranch && matchRoute && matchTruck && matchYear;
+    return m && matchStatus && matchDept && matchBranch && matchNssf && matchTax && matchRoute && matchTruck && matchYear;
   });
 
   if (!list.length) {
@@ -4666,13 +4756,14 @@ function exportEmployeesReportExcel() {
 
   const isKm = currentLang === 'km';
   const headerRow = isKm ? [
-    'ល.រ', 'អត្តលេខ', 'ឈ្មោះខ្មែរ', 'ឈ្មោះឡាតាំង', 'ភេទ', 'ថ្ងៃកំណើត', 'សញ្ជាតិ', 'ស្ថានភាពគ្រួសារ',
+    'ល.រ', 'អត្តលេខ', 'ឈ្មោះខ្មែរ', 'ឈ្មោះឡាតាំង', 'ភេទ', 'ថ្ងៃខែឆ្នាំកំណើត', 'សញ្ជាតិ', 'ស្ថានភាពគ្រួសារ',
     'អត្តសញ្ញាណប័ណ្ណ', 'ថ្ងៃផុតកំណត់អ.ប័ណ្ណ', 'ស្ថានភាពអ.ប័ណ្ណ', 'ប័ណ្ណបើកបរ', 'ថ្ងៃផុតកំណត់ប័ណ្ណបើកបរ', 'ស្ថានភាពប័ណ្ណបើកបរ',
     'ទូរស័ព្ទ ១', 'ទូរស័ព្ទ ២', 'អ៊ីមែល', 'អាសយដ្ឋាន',
     'ឈ្មោះអ្នកបន្ទាន់', 'ត្រូវជាមួយ', 'ទូរស័ព្ទបន្ទាន់', 'ចំនួនកូនប្រុស', 'ចំនួនកូនស្រី',
     'ការសិក្សា', 'ជំនាញ',
-    'សាខា', 'ផ្នែក', 'មុខតំណែង', 'កម្រិត', 'ថ្ងៃចូលបម្រើការងារ', 'រយៈពេលធ្វើការ', 'ស្ថានភាព',
+    'សាខា', 'ផ្នែក', 'មុខតំណែង', 'កម្រិត', 'ថ្ងៃចូលបម្រើការងារ', 'អាយុកាលការងារ', 'ស្ថានភាព',
     'ប្រាក់ខែគោល', 'ប្រភេទផ្លូវ', 'ប្រភេទឡាន',
+    'មាន ប.ស.ស', 'លេខ ប.ស.ស', 'ប្រកាសពន្ធ', 'ឈ្មោះប្រកាសពន្ធ', 'លេខពន្ធ (TIN)',
     'ធានារ៉ាប់រង', 'ប្រវត្តិការងារ'
   ] : [
     'No.', 'Employee ID', 'KH Name', 'EN Name', 'Gender', 'DOB', 'Nationality', 'Marital Status',
@@ -4682,6 +4773,7 @@ function exportEmployeesReportExcel() {
     'Education', 'Skills',
     'Branch', 'Department', 'Position', 'Grade', 'Hire Date', 'Tenure', 'Status',
     'Base Salary', 'Route Type', 'Truck Type',
+    'Has NSSF', 'NSSF No.', 'Tax Declared', 'Tax Name', 'TIN',
     'Insurance', 'Employment History'
   ];
 
@@ -4728,6 +4820,11 @@ function exportEmployeesReportExcel() {
       parseFloat(e.base_salary || 0).toFixed(2),
       e.route_type ? getCatalogLabel(MASTER_CATALOGS.routeType, e.route_type, '-') : '-',
       e.truck_type ? getCatalogLabel(MASTER_CATALOGS.truckType, e.truck_type, '-') : '-',
+      _hasNssf(e) ? 'មាន' : 'គ្មាន',
+      _getNssfNo(e) || '',
+      _hasTax(e) ? 'ប្រកាសពន្ធរួច' : 'មិនទាន់',
+      e.tax_name || '',
+      e.tax_tin || '',
       insStr,
       histStr
     ];
@@ -4745,25 +4842,20 @@ function exportEmployeesReportExcel() {
 
   const ws = XLSX.utils.aoa_to_sheet(wsData);
   ws['!cols'] = [
-    { wch: 5 }, { wch: 12 }, { wch: 15 }, { wch: 15 }, { wch: 8 }, { wch: 12 }, { wch: 10 }, { wch: 14 },
+    { wch: 5 }, { wch: 12 }, { wch: 15 }, { wch: 15 }, { wch: 8 }, { wch: 14 }, { wch: 10 }, { wch: 14 },
     { wch: 15 }, { wch: 15 }, { wch: 14 }, { wch: 15 }, { wch: 15 }, { wch: 14 },
     { wch: 15 }, { wch: 15 }, { wch: 25 }, { wch: 30 }, { wch: 20 }, { wch: 15 }, { wch: 15 },
     { wch: 10 }, { wch: 10 }, { wch: 40 }, { wch: 30 }, { wch: 22 }, { wch: 30 }, { wch: 30 },
-    { wch: 10 }, { wch: 15 }, { wch: 15 }, { wch: 14 }, { wch: 12 }, { wch: 20 }, { wch: 20 },
+    { wch: 10 }, { wch: 15 }, { wch: 18 }, { wch: 14 }, { wch: 12 }, { wch: 16 }, { wch: 16 },
+    { wch: 12 }, { wch: 16 }, { wch: 15 }, { wch: 22 }, { wch: 16 },
     { wch: 30 }, { wch: 40 }
   ];
 
-  for (let i = 6; i < dataRows.length + 7; i++) {
-    ['T', 'X', 'Y', 'Z', 'AI', 'AJ'].forEach(col => {
-      if (ws[col + i]) ws[col + i].s = { alignment: { wrapText: true } };
-    });
-  }
-
   ws['!merges'] = [
-    { s: { r: 0, c: 0 }, e: { r: 0, c: 36 } },
-    { s: { r: 1, c: 0 }, e: { r: 1, c: 36 } },
-    { s: { r: 2, c: 0 }, e: { r: 2, c: 36 } },
-    { s: { r: 3, c: 0 }, e: { r: 3, c: 36 } }
+    { s: { r: 0, c: 0 }, e: { r: 0, c: 41 } },
+    { s: { r: 1, c: 0 }, e: { r: 1, c: 41 } },
+    { s: { r: 2, c: 0 }, e: { r: 2, c: 41 } },
+    { s: { r: 3, c: 0 }, e: { r: 3, c: 41 } }
   ];
 
   const wb = XLSX.utils.book_new();
@@ -4983,7 +5075,49 @@ function openEmpForm(id) {
           </div>
         </div>
       </div>
+      <div class="col-span-full mt-2 p-3 bg-slate-50 border rounded-lg">
+            <div class="font-bold text-sm text-slate-700 mb-3">🧾 ប.ស.ស (NSSF) និង បុគ្គលិកប្រកាសពន្ធ (Tax Declaration)</div>
+            <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
+              <label class="flex items-center gap-2 text-sm font-medium cursor-pointer">
+                <input id="f_has_nssf" type="checkbox" ${emp.has_nssf || emp.nssf_no ? 'checked' : ''}>
+                មាន ប.ស.ស (NSSF)
+              </label>
+              <div>
+                <label class="text-xs font-medium">លេខ ប.ស.ស (NSSF No.)</label>
+                <input id="f_nssf_no" type="text" class="input" placeholder="ឧ. NSSF-001234" value="${escapeHtml(emp.nssf_no || '')}" oninput="if(this.value.trim())document.getElementById('f_has_nssf').checked=true">
+              </div>
+              <div>
+                <label class="text-xs font-medium">ថ្ងៃចុះឈ្មោះ ប.ស.ស</label>
+                <input id="f_nssf_date" type="date" class="input" value="${emp.nssf_date || ''}">
+              </div>
 
+              <label class="flex items-center gap-2 text-sm font-medium cursor-pointer">
+                <input id="f_tax_declared" type="checkbox" ${emp.tax_declared || emp.tax_name || emp.tax_tin ? 'checked' : ''}>
+                បុគ្គលិកប្រកាសពន្ធ (Tax Declared)
+              </label>
+              <div>
+                <label class="text-xs font-medium">ឈ្មោះប្រកាសពន្ធ</label>
+                <input id="f_tax_name" type="text" class="input" placeholder="ឈ្មោះក្នុងបញ្ជីពន្ធដារ" value="${escapeHtml(emp.tax_name || '')}" oninput="if(this.value.trim())document.getElementById('f_tax_declared').checked=true">
+              </div>
+              <div>
+                <label class="text-xs font-medium">លេខពន្ធដារ (TIN / Tax ID)</label>
+                <input id="f_tax_tin" type="text" class="input" placeholder="ឧ. K001-123456" value="${escapeHtml(emp.tax_tin || '')}" oninput="if(this.value.trim())document.getElementById('f_tax_declared').checked=true">
+              </div>
+
+              <div>
+                <label class="text-xs font-medium">ថ្ងៃចុះឈ្មោះប្រកាសពន្ធ</label>
+                <input id="f_tax_date" type="date" class="input" value="${emp.tax_date || ''}">
+              </div>
+              <label class="flex items-center gap-2 text-sm font-medium cursor-pointer pt-5">
+                <input id="f_tax_spouse" type="checkbox" ${emp.tax_spouse ? 'checked' : ''}>
+                ប្ដី/ប្រពន្ធក្នុងបន្ទុក (-150,000៛)
+              </label>
+              <div>
+                <label class="text-xs font-medium">ចំនួនកូនក្នុងបន្ទុក (-150,000៛/ម្នាក់)</label>
+                <input id="f_tax_children" type="number" min="0" class="input" value="${emp.tax_children || 0}">
+              </div>
+            </div>
+          </div>
       <div id="tab-insurance" class="tab-content hidden">
         <div class="flex justify-between items-center mb-3">
           <h4 class="font-bold text-slate-700">🛡️ ${isKm ? 'ធានារ៉ាប់រង និង ប.ស.ស' : 'Insurance & NSSF'}</h4>
@@ -5721,7 +5855,16 @@ current_address: document.getElementById('f_addr')?.value || '',
       insurances: window._tempInsurances,
       photo: window._tempPhoto,
       route_type: document.getElementById('f_route_type').value,
-      truck_type: document.getElementById('f_truck_type').value
+      truck_type: document.getElementById('f_truck_type').value,
+      has_nssf: document.getElementById('f_has_nssf')?.checked || !!(document.getElementById('f_nssf_no')?.value.trim()),
+      nssf_no: document.getElementById('f_nssf_no')?.value.trim() || '',
+      nssf_date: document.getElementById('f_nssf_date')?.value || '',
+      tax_declared: document.getElementById('f_tax_declared')?.checked || !!(document.getElementById('f_tax_name')?.value.trim() || document.getElementById('f_tax_tin')?.value.trim()),
+      tax_name: document.getElementById('f_tax_name')?.value.trim() || '',
+      tax_tin: document.getElementById('f_tax_tin')?.value.trim() || '',
+      tax_date: document.getElementById('f_tax_date')?.value || '',
+      tax_spouse: !!document.getElementById('f_tax_spouse')?.checked,
+      tax_children: Math.max(0, +(document.getElementById('f_tax_children')?.value || 0))
     };
 
     if (id) {
@@ -6457,7 +6600,7 @@ function printEmployeeContract(empId) {
     };
   }
 
-  const salary = parseFloat(emp.base_salary || 0);
+ const salary = parseFloat(emp.base_salary || 0);
   const safeSalary = Number.isFinite(salary) ? salary : 0;
   const age = calculateExactAge(emp.date_of_birth);
   const rawName = emp.full_name || `${emp.first_name || ''} ${emp.last_name || ''}`.trim();
@@ -7345,33 +7488,46 @@ function generateBarcodeSVG(data, width, height) {
 // ✅ EMPLOYEE MASTER REPORT - PDF (HTML Print)
 // =====================================================
 function exportEmployeesReportPDF2() {
+  const _hasNssf = e => Boolean(
+    e.has_nssf || (e.nssf_no && String(e.nssf_no).trim()) ||
+    (e.insurances || []).some(i => String(i.type || '').toUpperCase().includes('NSSF') || String(i.type || '').includes('ប.ស.ស'))
+  );
+  const _getNssfNo = e => {
+    if (e.nssf_no && String(e.nssf_no).trim()) return String(e.nssf_no).trim();
+    const ins = (e.insurances || []).find(i => String(i.type || '').toUpperCase().includes('NSSF') || String(i.type || '').includes('ប.ស.ស'));
+    return ins?.card_no || '';
+  };
+  const _hasTax = e => Boolean(e.tax_declared || (e.tax_name && String(e.tax_name).trim()) || (e.tax_tin && String(e.tax_tin).trim()));
+
   const q = (document.getElementById('empSearch')?.value || '').toLowerCase();
   const st = document.getElementById('empStatusF')?.value || '';
   const deptId = +document.getElementById('empDeptF')?.value || null;
   const branchId = +document.getElementById('empBranchF')?.value || null;
+  const nssfF = document.getElementById('empNssfF')?.value || '';
+  const taxF = document.getElementById('empTaxF')?.value || '';
   const routeF = document.getElementById('empRouteF')?.value || '';
   const truckF = document.getElementById('empTruckF')?.value || '';
   const yearF = document.getElementById('empYearF')?.value || '';
 
-    const list = DB.employees.filter(e => {
+  const list = DB.employees.filter(e => {
     const yearsOfService = calculateYearsOfService(e.hire_date);
     const routeText = e.route_type === 'long' ? 'ផ្លូវវែង' : e.route_type === 'short' ? 'ផ្លូវខ្លី' : '';
     const truckText = e.truck_type === '6_wheels' ? 'កង់ ៦' : e.truck_type === '10_wheels' ? 'កង់ ១០' : e.truck_type === 'container' ? 'កុងតឺន័រ' : '';
-    const searchString = `${e.full_name} ${e.employee_id} ${e.code} ${routeText} ${truckText} ${yearsOfService}`.toLowerCase();
-    
+    const nssfNo = _getNssfNo(e);
+    const searchString = `${e.full_name} ${e.employee_id} ${e.code} ${nssfNo} ${e.tax_name || ''} ${e.tax_tin || ''} ${routeText} ${truckText} ${yearsOfService}`.toLowerCase();
+
     const m = !q || searchString.includes(q);
     const matchStatus = !st || e.status === st;
     const matchDept = !deptId || e.department_id === deptId;
     const matchBranch = !branchId || e.branch_id === branchId;
     const matchRoute = !routeF || e.route_type === routeF;
     const matchTruck = !truckF || e.truck_type === truckF;
+    const matchNssf = !nssfF || (nssfF === 'has' ? _hasNssf(e) : !_hasNssf(e));
+    const matchTax = !taxF || (taxF === 'has' ? _hasTax(e) : !_hasTax(e));
 
-    // ✅ បន្ថែមកូដត្រងតាមរយៈពេលធ្វើការ (ឆ្នាំ)
     let matchYear = true;
     if (yearF && e.hire_date) {
-      const hireYear = new Date(e.hire_date).getFullYear();
-      const currentYear = new Date().getFullYear();
-      const years = currentYear - hireYear;
+      const years = getServiceDuration(e.hire_date).years;
       if (yearF === 'less_1') matchYear = years < 1;
       else if (yearF === '1_3') matchYear = years >= 1 && years <= 3;
       else if (yearF === '3_6') matchYear = years > 3 && years <= 6;
@@ -7380,15 +7536,12 @@ function exportEmployeesReportPDF2() {
       else if (yearF === 'over_15') matchYear = years > 15;
     }
 
-    // ✅ បន្ថែមកូដលាក់បុគ្គលិកដែលឈប់ ឬបញ្ឈប់
     const isResignedOrTerminated = e.status === 'resigned' || e.status === 'terminated';
     const showResigned = q.includes('resigned') || q.includes('terminated') || st === 'resigned' || st === 'terminated';
-    if (isResignedOrTerminated && !showResigned) {
-      return false;
-    }
+    if (isResignedOrTerminated && !showResigned) return false;
 
-    return m && matchStatus && matchDept && matchBranch && matchRoute && matchTruck && matchYear;
-  });  
+    return m && matchStatus && matchDept && matchBranch && matchNssf && matchTax && matchRoute && matchTruck && matchYear;
+  });
 
   if (!list.length) {
     toast('❌ គ្មានទិន្នន័យ', 'error');
@@ -7397,10 +7550,9 @@ function exportEmployeesReportPDF2() {
 
   const getDeptPriority = (deptName) => {
     const d = String(deptName || '').toLowerCase();
-    if (d.includes('រដ្ឋបាល') || d.includes('admin')) return 0; // ផ្នែករដ្ឋបាលនៅលើគេបង្អស់
+    if (d.includes('រដ្ឋបាល') || d.includes('admin')) return 0;
     return 1;
   };
-
   const getGradeRank = (emp) => {
     const posObj = (DB.positions || []).find(p => p.id === emp.position_id);
     const g = String(emp.job_grade || emp.grade || posObj?.grade || '').toUpperCase();
@@ -7414,7 +7566,6 @@ function exportEmployeesReportPDF2() {
     if (g.includes('JUNIOR')) return 10;
     return 0;
   };
-
   const getPosRank = (posName) => {
     const p = String(posName || '').toLowerCase();
     if (p.includes('director') || p.includes('ceo') || p.includes('នាយក')) return 100;
@@ -7428,67 +7579,43 @@ function exportEmployeesReportPDF2() {
     if (p.includes('សំបកទូ') || p.includes('guard') || p.includes('security') || p.includes('សន្តិសុខ')) return 15;
     return 10;
   };
-
   const isDriverDept = (emp) => {
     const dept = String(getDeptName(emp.department_id) || '').toLowerCase();
     return dept.includes('driver') || dept.includes('បើកបរ');
   };
-
   const isDriverEmp = (emp) => {
     const pos = String(getPosName(emp.position_id) || '').toLowerCase();
     return isDriverDept(emp) || pos.includes('driver') || pos.includes('បើកបរ');
   };
-
-  const compareCode = (a, b) => {
-    const codeA = String(a.code || a.employee_id || '').trim();
-    const codeB = String(b.code || b.employee_id || '').trim();
-    return codeA.localeCompare(codeB, undefined, { numeric: true, sensitivity: 'base' });
-  };
-
+  const compareCode = (a, b) => String(a.code || a.employee_id || '').trim().localeCompare(String(b.code || b.employee_id || '').trim(), undefined, { numeric: true, sensitivity: 'base' });
   const originalIndexMap = new Map(list.map((emp, idx) => [emp, idx]));
 
   list.sort((a, b) => {
     const deptA = String(getDeptName(a.department_id) || '');
     const deptB = String(getDeptName(b.department_id) || '');
-
-    // ០. ផ្នែករដ្ឋបាល (រដ្ឋបាល / Admin) នៅលើគេបង្អស់
     const deptPriorityDiff = getDeptPriority(deptA) - getDeptPriority(deptB);
     if (deptPriorityDiff !== 0) return deptPriorityDiff;
-
-    // ១. តម្រៀបតាមផ្នែកផ្សេងៗ
     const deptCmp = deptA.localeCompare(deptB, 'km');
     if (deptCmp !== 0) return deptCmp;
-
-    // ២. ផ្នែក Driver តម្រៀបតាម Code (EMP0013, EMP0014, ...)
     if (isDriverDept(a) && isDriverDept(b)) {
       const codeCmp = compareCode(a, b);
       if (codeCmp !== 0) return codeCmp;
     }
-
-    // ៣. កម្រិតការងារ ពីធំមកតូច
     const gradeDiff = getGradeRank(b) - getGradeRank(a);
     if (gradeDiff !== 0) return gradeDiff;
-
-    // ៤. តួនាទី ពីធំមកតូច
     const posA = String(getPosName(a.position_id) || '');
     const posB = String(getPosName(b.position_id) || '');
     const posRankDiff = getPosRank(posB) - getPosRank(posA);
     if (posRankDiff !== 0) return posRankDiff;
-
     const posNameCmp = posA.localeCompare(posB, 'km');
     if (posNameCmp !== 0) return posNameCmp;
-
-    // ៥. តួនាទី Driver/បើកបរ តម្រៀបតាម Code
     if (isDriverEmp(a) && isDriverEmp(b)) {
       const codeCmp = compareCode(a, b);
       if (codeCmp !== 0) return codeCmp;
     }
-
-    // ៦. បុគ្គលិកចូលធ្វើការមុន/បញ្ចូលមុន → ក្រោយ
     const dateA = a.hire_date ? new Date(a.hire_date).getTime() : Number.MAX_SAFE_INTEGER;
     const dateB = b.hire_date ? new Date(b.hire_date).getTime() : Number.MAX_SAFE_INTEGER;
     if (dateA !== dateB) return dateA - dateB;
-
     return (originalIndexMap.get(a) ?? 0) - (originalIndexMap.get(b) ?? 0);
   });
 
@@ -7508,121 +7635,51 @@ function exportEmployeesReportPDF2() {
       <style>
         @page { size: A4 landscape; margin: 8mm; }
         * { box-sizing: border-box; }
-        body {
-          font-family: 'Siemreap', sans-serif; /* ✅ Font ខ្លឹមសារខាងក្រោម */
-          margin: 0; padding: 15px;
-          color: #1e293b; font-size: 11px;
-        }
-        .header {
-          display: flex; justify-content: space-between;
-          align-items: flex-start; margin-bottom: 15px;
-          padding-bottom: 12px; border-bottom: 2px solid #1e40af;
-          min-height: 100px;
-        }
-        .header-left {
-          display: flex; flex-direction: column;
-          align-items: center; text-align: center; width: 250px;
-        }
-        .logo-box {
-          width: 70px; height: 70px;
-          display: flex; align-items: center; justify-content: center;
-          margin-bottom: 6px;
-        }
+        body { font-family: 'Siemreap', sans-serif; margin: 0; padding: 12px; color: #1e293b; font-size: 11px; }
+        .header { display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 12px; padding-bottom: 10px; border-bottom: 2px solid #1e40af; min-height: 95px; }
+        .header-left { display: flex; flex-direction: column; align-items: center; text-align: center; width: 250px; }
+        .logo-box { width: 70px; height: 70px; display: flex; align-items: center; justify-content: center; margin-bottom: 6px; }
         .logo-box img { width: 100%; height: 100%; object-fit: contain; }
         .company-info { text-align: center; width: 100%; }
-        .company-name-kh {
-          font-family: 'Moul', serif; /* ✅ Khmer OS Muol Light */
-          font-size: 12px;
-          color: #1e40af; margin: 0; line-height: 1.5; white-space: nowrap;
-        }
-        .company-name-en {
-          font-family: 'Moul', serif; /* ✅ Khmer OS Muol Light */
-          font-size: 10px;
-          color: #1e40af; margin: 3px 0 0; white-space: nowrap;
-        }
-        .header-right {
-          text-align: center; font-family: 'Moul', serif; /* ✅ Khmer OS Muol Light */
-          font-size: 13px; line-height: 1.8;
-          color: #1e40af; padding-top: 8px;
-        }
-        .title {
-          font-family: 'Moul', serif; /* ✅ Khmer OS Muol Light */
-          font-size: 16px;
-          margin: 15px 0 5px; text-align: center; color: #1e40af;
-        }
-        .subtitle {
-          font-family: 'Moul', serif; /* ✅ Khmer OS Muol Light */
-          font-size: 12px;
-          margin: 0 0 15px; text-align: center; color: #1e40af;
-        }
-                table {
-          width: 100%; border-collapse: collapse;
-          font-family: 'Siemreap', sans-serif; 
-          font-size: 8.5px; /* ✅ បង្កើនទំហំអក្សរបន្តិចឱ្យងាយអាន */
-          table-layout: fixed; /* ✅ បង្ខំឱ្យតារាងគោរពតាមទំហំជួរឈរដែលកំណត់ */
-        }
-        th, td {
-          border: 1px solid #333; 
-          padding: 4px 3px;
-          text-align: center; 
-          vertical-align: middle;
-          word-wrap: break-word; /* ✅ បង្ខំឱ្យអក្សរវែងៗធ្លាក់បន្ទាត់ */
-          white-space: normal; 
-        }
-        th {
-          background: #1e40af; color: white;
-          font-family: 'Moul', serif; 
-          font-size: 8px; line-height: 1.3;
-        }
+        .company-name-kh { font-family: 'Moul', serif; font-size: 12px; color: #1e40af; margin: 0; line-height: 1.5; white-space: nowrap; }
+        .company-name-en { font-family: 'Moul', serif; font-size: 10px; color: #1e40af; margin: 3px 0 0; white-space: nowrap; }
+        .header-right { text-align: center; font-family: 'Moul', serif; font-size: 13px; line-height: 1.8; color: #1e40af; padding-top: 8px; }
+        .title { font-family: 'Moul', serif; font-size: 16px; margin: 12px 0 5px; text-align: center; color: #1e40af; }
+        .subtitle { font-family: 'Moul', serif; font-size: 12px; margin: 0 0 10px; text-align: center; color: #1e40af; }
+        table { width: 100%; border-collapse: collapse; font-family: 'Siemreap', sans-serif; font-size: 8px; table-layout: fixed; }
+        th, td { border: 1px solid #333; padding: 4px 2.5px; text-align: center; vertical-align: middle; word-wrap: break-word; white-space: normal; }
+        th { background: #1e40af; color: white; font-family: 'Moul', serif; font-size: 7.5px; line-height: 1.3; }
         td.name { text-align: left; padding-left: 5px; }
-        
-                /* ✅ កំណត់ទំហំជួរឈរឱ្យសមស្រប */
-        th:nth-child(1), td:nth-child(1) { width: 4%; }  /* ល.រ */
-        th:nth-child(2), td:nth-child(2) { width: 8%; }  /* អត្តលេខ */
-        th:nth-child(3), td:nth-child(3) { width: 14%; } /* ឈ្មោះបុគ្គលិក */
-        th:nth-child(4), td:nth-child(4) { width: 4%; }  /* ភេទ */
-        th:nth-child(5), td:nth-child(5) { width: 10%; } /* លេខទូរស័ព្ទ */
-        th:nth-child(6), td:nth-child(6) { width: 10%; } /* អត្តសញ្ញាណប័ណ្ណ */
-        th:nth-child(7), td:nth-child(7) { width: 10%; } /* ប័ណ្ណបើកបរ */
-        th:nth-child(8), td:nth-child(8) { width: 5%; }  /* ប្រភេទផ្លូវ (តូច) */
-        th:nth-child(9), td:nth-child(9) { width: 5%; }  /* ប្រភេទឡាន (តូច) */
-        th:nth-child(10), td:nth-child(10) { width: 12%; } /* មុខតំណែង (ធំ) */
-        th:nth-child(11), td:nth-child(11) { width: 10%; } /* សាខា (ធំ) */
-        th:nth-child(12), td:nth-child(12) { width: 10%; } /* ថ្ងៃចូលធ្វើការ (ធំ) */
-        th:nth-child(13), td:nth-child(13) { width: 8%; }  /* ✅ រយៈពេលធ្វើការ (ថ្មី) */
-        th:nth-child(14), td:nth-child(14) { width: 7%; }  /* ប្រាក់ខែ */
-        th:nth-child(15), td:nth-child(15) { width: 5%; }  /* ស្ថានភាព */
-        td.name { text-align: left; padding-left: 6px; }
-        td.money { text-align: right; padding-right: 6px; }
-        .footer {
-          margin-top: 15px; text-align: right;
-          font-family: 'Siemreap', sans-serif; font-size: 11px;
-        }
-        .no-print {
-          text-align: center; margin-top: 25px;
-          padding-top: 15px; border-top: 1px dashed #cbd5e1;
-        }
-        .btn-print {
-          padding: 12px 30px; font-size: 14px; cursor: pointer;
-          background: #1e40af; color: white; border: none;
-          border-radius: 8px; font-family: 'Siemreap', sans-serif;
-          margin: 0 5px;
-        }
-        .btn-close {
-          padding: 12px 30px; font-size: 14px; cursor: pointer;
-          background: #64748b; color: white; border: none;
-          border-radius: 8px; font-family: 'Siemreap', sans-serif;
-          margin: 0 5px;
-        }
+        td.money { text-align: right; padding-right: 5px; }
+        th:nth-child(1), td:nth-child(1) { width: 3%; }
+        th:nth-child(2), td:nth-child(2) { width: 6%; }
+        th:nth-child(3), td:nth-child(3) { width: 10%; }
+        th:nth-child(4), td:nth-child(4) { width: 3%; }
+        th:nth-child(5), td:nth-child(5) { width: 6%; }
+        th:nth-child(6), td:nth-child(6) { width: 7%; }
+        th:nth-child(7), td:nth-child(7) { width: 6.5%; }
+        th:nth-child(8), td:nth-child(8) { width: 6%; }
+        th:nth-child(9), td:nth-child(9) { width: 4%; }
+        th:nth-child(10), td:nth-child(10) { width: 4%; }
+        th:nth-child(11), td:nth-child(11) { width: 8.5%; }
+        th:nth-child(12), td:nth-child(12) { width: 6%; }
+        th:nth-child(13), td:nth-child(13) { width: 6%; }
+        th:nth-child(14), td:nth-child(14) { width: 6.5%; }
+        th:nth-child(15), td:nth-child(15) { width: 5%; }
+        th:nth-child(16), td:nth-child(16) { width: 5%; }
+        th:nth-child(17), td:nth-child(17) { width: 4.5%; }
+        th:nth-child(18), td:nth-child(18) { width: 3%; }
+        .footer { margin-top: 15px; text-align: right; font-family: 'Siemreap', sans-serif; font-size: 11px; }
+        .no-print { text-align: center; margin-top: 25px; padding-top: 15px; border-top: 1px dashed #cbd5e1; }
+        .btn-print { padding: 12px 30px; font-size: 14px; cursor: pointer; background: #1e40af; color: white; border: none; border-radius: 8px; font-family: 'Siemreap', sans-serif; margin: 0 5px; }
+        .btn-close { padding: 12px 30px; font-size: 14px; cursor: pointer; background: #64748b; color: white; border: none; border-radius: 8px; font-family: 'Siemreap', sans-serif; margin: 0 5px; }
         @media print { .no-print { display: none; } body { padding: 0; } }
       </style>
     </head>
     <body>
       <div class="header">
         <div class="header-left">
-          <div class="logo-box">
-            ${DB.settings.companyLogo ? `<img src="${DB.settings.companyLogo}">` : ''}
-          </div>
+          <div class="logo-box">${DB.settings.companyLogo ? `<img src="${DB.settings.companyLogo}">` : ''}</div>
           <div class="company-info">
             <div class="company-name-kh">ក្រុមហ៊ុន សុកន ត្រេនស្ព័ត ឯ.ក</div>
             <div class="company-name-en">SOKAN TRANSPORT PTE., LTD.</div>
@@ -7635,17 +7692,17 @@ function exportEmployeesReportPDF2() {
       </div>
       <div class="title">បញ្ជីឈ្មោះបុគ្គលិក</div>
       <div class="subtitle">គិតត្រឹមថ្ងៃទី ${new Date().getDate()} ខែ ${new Date().getMonth()+1} ឆ្នាំ ${new Date().getFullYear()}</div>
-      <!-- ✅ បន្ថែមកូដនេះដើម្បីបង្ហាញលក្ខខណ្ឌ Filter -->
       <div style="text-align: center; font-size: 10px; margin-bottom: 10px; font-family: 'Siemreap', sans-serif; color: #475569;">
-        ${q ? `<span style="margin: 0 5px;">🔍 ស្វែងរក: <b>${q}</b></span>` : ''}
-        ${st ? `<span style="margin: 0 5px;">📌 ស្ថានភាព: <b>${st}</b></span>` : ''}
-        ${deptId ? `<span style="margin: 0 5px;">🏢 ផ្នែក: <b>${getDeptName(deptId)}</b></span>` : ''}
-        ${branchId ? `<span style="margin: 0 5px;">🏬 សាខា: <b>${DB.branches.find(b => b.id === branchId)?.name || ''}</b></span>` : ''}
+        ${q ? `<span style="margin: 0 5px;">🔍 ស្វែងរក: <b>${escapeHtml(q)}</b></span>` : ''}
+        ${st ? `<span style="margin: 0 5px;">📌 ស្ថានភាព: <b>${escapeHtml(st)}</b></span>` : ''}
+        ${deptId ? `<span style="margin: 0 5px;">🏢 ផ្នែក: <b>${escapeHtml(getDeptName(deptId))}</b></span>` : ''}
+        ${branchId ? `<span style="margin: 0 5px;">🏬 សាខា: <b>${escapeHtml(DB.branches.find(b => b.id === branchId)?.name || '')}</b></span>` : ''}
+        ${nssfF ? `<span style="margin: 0 5px;">🛡️ ប.ស.ស: <b>${nssfF === 'has' ? 'មាន ប.ស.ស' : 'គ្មាន ប.ស.ស'}</b></span>` : ''}
+        ${taxF ? `<span style="margin: 0 5px;">🧾 ប្រកាសពន្ធ: <b>${taxF === 'has' ? 'មានឈ្មោះប្រកាសពន្ធ' : 'មិនទាន់ប្រកាសពន្ធ'}</b></span>` : ''}
         ${routeF ? `<span style="margin: 0 5px;">🛣️ ផ្លូវ: <b>${routeF === 'long' ? 'ផ្លូវវែង' : 'ផ្លូវខ្លី'}</b></span>` : ''}
         ${truckF ? `<span style="margin: 0 5px;">🚚 ឡាន: <b>${truckF === '6_wheels' ? 'កង់ ៦' : truckF === '10_wheels' ? 'កង់ ១០' : 'ផ្សេងៗ'}</b></span>` : ''}
         ${yearF ? `<span style="margin: 0 5px;">⏳ រយៈពេល: <b>${yearF === 'less_1' ? 'ក្រោម ១ ឆ្នាំ' : yearF === '1_3' ? '១-៣ ឆ្នាំ' : yearF === '3_6' ? '៣-៦ ឆ្នាំ' : yearF === '6_10' ? '៦-១០ ឆ្នាំ' : yearF === '10_15' ? '១០-១៥ ឆ្នាំ' : 'លើស ១៥ ឆ្នាំ'}</b></span>` : ''}
       </div>
-      <!-- ✅ ចប់ -->
       <table>
         <thead>
           <tr>
@@ -7653,16 +7710,18 @@ function exportEmployeesReportPDF2() {
             <th>អត្តលេខ</th>
             <th>ឈ្មោះបុគ្គលិក</th>
             <th>ភេទ</th>
+            <th>ថ្ងៃខែឆ្នាំកំណើត</th>
             <th>លេខទូរស័ព្ទ</th>
             <th>អត្តសញ្ញាណប័ណ្ណ</th>
             <th>ប័ណ្ណបើកបរ</th>
-             <!-- <th>ថ្ងៃផុតសុពលភាពប័ណ្ណបើកបរ</th> -->
             <th>ប្រភេទផ្លូវ</th>
             <th>ប្រភេទឡាន</th>
             <th>មុខតំណែង</th>
             <th>សាខា</th>
             <th>ថ្ងៃចូលបម្រើការងារ</th>
-            <th>រយៈពេលធ្វើការ</th>
+            <th>អាយុកាលការងារ</th>
+            <th>ប.ស.ស</th>
+            <th>ប្រកាសពន្ធ</th>
             <th>ប្រាក់ខែគោល</th>
             <th>ស្ថានភាព</th>
           </tr>
@@ -7671,28 +7730,28 @@ function exportEmployeesReportPDF2() {
           ${list.map((e, idx) => `
             <tr>
               <td>${String(idx + 1).padStart(2, '0')}</td>
-              <td>${e.employee_id || ''}</td>
-              <td class="name">${e.full_name || ''}</td>
+              <td>${escapeHtml(e.employee_id || e.code || '')}</td>
+              <td class="name">${escapeHtml(e.full_name || '')}</td>
               <td>${e.gender === 'M' ? 'ប្រុស' : 'ស្រី'}</td>
-              <td>${e.phone || ''}</td>
-              <td>${e.national_id || '-'}</td>
-              <td>${e.driving_license_no || '-'}</td>
-               <!-- <td>${e.driving_license_expiry || '-'}</td> -->
+              <td>${escapeHtml(e.date_of_birth || '-')}</td>
+              <td>${escapeHtml(e.phone || '')}</td>
+              <td>${escapeHtml(e.national_id || '-')}</td>
+              <td>${escapeHtml(e.driving_license_no || '-')}</td>
               <td>${e.route_type === 'long' ? 'ផ្លូវវែង' : e.route_type === 'short' ? 'ផ្លូវខ្លី' : '-'}</td>
               <td>${e.truck_type === '6_wheels' ? 'កង់ ៦' : e.truck_type === '10_wheels' ? 'កង់ ១០' : e.truck_type === 'container' ? 'កុងតឺន័រ' : e.truck_type === 'other' ? 'ផ្សេងៗ' : '-'}</td>
-              <td class="name">${getPosName(e.position_id)}</td>
-              <td>${DB.branches.find(b => b.id === e.branch_id)?.name || '-'}</td>
-              <td>${e.hire_date || ''}</td>
-              <td>${calculateYearsOfService(e.hire_date)}</td>
+              <td class="name">${escapeHtml(getPosName(e.position_id))}</td>
+              <td>${escapeHtml(DB.branches.find(b => b.id === e.branch_id)?.name || '-')}</td>
+              <td>${escapeHtml(e.hire_date || '')}</td>
+              <td>${escapeHtml(calculateYearsOfService(e.hire_date))}</td>
+              <td>${_hasNssf(e) ? escapeHtml(_getNssfNo(e) || 'មាន') : 'គ្មាន'}</td>
+              <td>${_hasTax(e) ? escapeHtml(e.tax_name || e.tax_tin || 'ប្រកាសពន្ធ') : 'មិនទាន់'}</td>
               <td class="money">$${parseFloat(e.base_salary || 0).toFixed(2)}</td>
-              <td>${e.status || ''}</td>
+              <td>${escapeHtml(e.status || '')}</td>
             </tr>
           `).join('')}
         </tbody>
       </table>
-      <div class="footer">
-        បានធ្វើនៅ ថ្ងៃទី ${new Date().getDate()} ខែ ${new Date().getMonth()+1} ឆ្នាំ ${new Date().getFullYear()}
-      </div>
+      <div class="footer">បានធ្វើនៅ ថ្ងៃទី ${new Date().getDate()} ខែ ${new Date().getMonth()+1} ឆ្នាំ ${new Date().getFullYear()}</div>
       <div class="no-print">
         <button onclick="window.print()" class="btn-print">🖨️ បោះពុម្ព / Save as PDF</button>
         <button onclick="window.close()" class="btn-close">✖️ បិទ</button>
@@ -10321,7 +10380,8 @@ function generatePayroll() {
       const base = emp.base_salary || 0;
       const nssfBase = Math.min(base * EXCHANGE_RATE, 300000 * EXCHANGE_RATE);
       const nssfEmp = (nssfBase * 0.04) / EXCHANGE_RATE;
-      const taxableKHR = (base - nssfEmp) * EXCHANGE_RATE;
+      const familyReliefKHR = ((emp.tax_spouse ? 1 : 0) + (+emp.tax_children || 0)) * 150000;
+      const taxableKHR = Math.max(0, (base - nssfEmp) * EXCHANGE_RATE - familyReliefKHR);
       const taxUSD = calcTax(taxableKHR) / EXCHANGE_RATE;
       const net = base - nssfEmp - taxUSD;
       DB.payrolls.push({
@@ -16787,74 +16847,159 @@ function savePO(editId = null) {
 // =====================================================
 // ✅ REPORTS PAGE (13 Reports)
 // =====================================================
+let repPeriodType = 'monthly';
+let repDateValue = new Date().toISOString().split('T')[0];
+let repMonthValue = new Date().toISOString().slice(0, 7);
+let repYearValue = String(new Date().getFullYear());
+let repGroupFilter = 'all';
+let repNssfFilter = '';
+let repTaxFilter = '';
+
+function getReportPeriodRange() {
+  const pad = n => String(n).padStart(2, '0');
+  const fmt = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+  if (repPeriodType === 'daily') {
+    const d = repDateValue || fmt(new Date());
+    return { type: 'daily', start: d, end: d, labelKm: `ប្រចាំថ្ងៃទី ${d}`, labelEn: `Daily (${d})`, fileTag: `Daily_${d}` };
+  }
+  if (repPeriodType === 'weekly') {
+    const base = new Date((repDateValue || fmt(new Date())) + 'T00:00:00');
+    const day = base.getDay();
+    const diffToMon = (day === 0 ? -6 : 1 - day);
+    const mon = new Date(base); mon.setDate(base.getDate() + diffToMon);
+    const sun = new Date(mon); sun.setDate(mon.getDate() + 6);
+    const s = fmt(mon), e = fmt(sun);
+    return { type: 'weekly', start: s, end: e, labelKm: `ប្រចាំសប្ដាហ៍ (${s} ដល់ ${e})`, labelEn: `Weekly (${s} to ${e})`, fileTag: `Weekly_${s}_to_${e}` };
+  }
+  if (repPeriodType === 'yearly') {
+    const y = repYearValue || String(new Date().getFullYear());
+    return { type: 'yearly', start: `${y}-01-01`, end: `${y}-12-31`, labelKm: `ប្រចាំឆ្នាំ ${y}`, labelEn: `Yearly (${y})`, fileTag: `Yearly_${y}` };
+  }
+  const ym = repMonthValue || new Date().toISOString().slice(0, 7);
+  const [yr, mo] = ym.split('-').map(Number);
+  const lastDay = new Date(yr, mo, 0).getDate();
+  const s = `${yr}-${pad(mo)}-01`, e = `${yr}-${pad(mo)}-${pad(lastDay)}`;
+  return { type: 'monthly', start: s, end: e, labelKm: `ប្រចាំខែ ${pad(mo)}/${yr}`, labelEn: `Monthly (${pad(mo)}/${yr})`, fileTag: `Monthly_${yr}_${pad(mo)}` };
+}
+
+function inReportPeriod(dateStr, mode = 'period') {
+  const range = getReportPeriodRange();
+  if (!dateStr) return mode === 'asof';
+  const iso = String(dateStr).slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(iso)) return mode === 'asof';
+  return mode === 'asof' ? iso <= range.end : (iso >= range.start && iso <= range.end);
+}
+
+function setReportPeriodType(type) {
+  repPeriodType = type;
+  renderReports();
+}
+
+function getFilteredReportEmployees() {
+  return DB.employees.filter(e => {
+    if (!inReportPeriod(e.hire_date || e.created_at, 'asof')) return false;
+    if (repNssfFilter === 'has' && !hasEmpNssf(e)) return false;
+    if (repNssfFilter === 'none' && hasEmpNssf(e)) return false;
+    if (repTaxFilter === 'has' && !hasEmpTax(e)) return false;
+    if (repTaxFilter === 'none' && hasEmpTax(e)) return false;
+    return true;
+  });
+}
+
 function renderReports() {
-  const reports = [
-    { id: 'stockBalance', icon: '📦', name: 'សមតុល្យស្តុក', nameEn: 'Stock Balance', groupKm: 'ស្តុកទំនិញ', groupEn: 'Inventory', color: '#3b82f6' },
-    { id: 'assetRegister', icon: '💼', name: 'បញ្ជីសម្ភារៈ', nameEn: 'Asset Register', groupKm: 'សម្ភារៈ', groupEn: 'Assets', color: '#8b5cf6' },
-    { id: 'assetByEmployee', icon: '👤', name: 'សម្ភារៈតាមបុគ្គលិក', nameEn: 'Asset by Employee', groupKm: 'សម្ភារៈ', groupEn: 'Assets', color: '#ec4899' },
-    { id: 'assetByDepartment', icon: '🏢', name: 'សម្ភារៈតាមផ្នែក', nameEn: 'Asset by Department', groupKm: 'សម្ភារៈ', groupEn: 'Assets', color: '#10b981' },
-    { id: 'assetByLocation', icon: '📍', name: 'សម្ភារៈតាមទីតាំង', nameEn: 'Asset by Location', groupKm: 'សម្ភារៈ', groupEn: 'Assets', color: '#f59e0b' },
-    { id: 'stockMovement', icon: '📊', name: 'ចលនាស្តុក', nameEn: 'Stock Movement', groupKm: 'ស្តុកទំនិញ', groupEn: 'Inventory', color: '#06b6d4' },
-    { id: 'issueReturn', icon: '📤', name: 'ប្រគល់ & ប្រគល់ត្រឡប់', nameEn: 'Issue & Return', groupKm: 'សម្ភារៈ', groupEn: 'Assets', color: '#6366f1' },
-    { id: 'lostDamaged', icon: '⚠️', name: 'បាត់ / ខូចខាត', nameEn: 'Lost & Damaged', groupKm: 'សម្ភារៈ', groupEn: 'Assets', color: '#ef4444' },
-    { id: 'repairCost', icon: '🔧', name: 'ថ្លៃជួសជុល', nameEn: 'Repair Cost', groupKm: 'សម្ភារៈ', groupEn: 'Assets', color: '#f97316' },
-    { id: 'warrantyExpiry', icon: '🛡️', name: 'ការធានាផុតកំណត់', nameEn: 'Warranty Expiry', groupKm: 'សម្ភារៈ', groupEn: 'Assets', color: '#14b8a6' },
-    { id: 'stockCount', icon: '🔢', name: 'រាប់ផ្ទៀងផ្ទាត់ស្តុក', nameEn: 'Physical Stock Count', groupKm: 'ស្តុកទំនិញ', groupEn: 'Inventory', color: '#84cc16' },
-    { id: 'disposal', icon: '🗑️', name: 'បោះបង់សម្ភារៈ', nameEn: 'Asset Disposal', groupKm: 'សម្ភារៈ', groupEn: 'Assets', color: '#64748b' },
-    { id: 'monthlyInventory', icon: '📅', name: 'ស្តុកប្រចាំខែ', nameEn: 'Monthly Inventory', groupKm: 'ស្តុកទំនិញ', groupEn: 'Inventory', color: '#0891b2' }
+  const range = getReportPeriodRange();
+  const allReports = [
+    { id: 'empMaster', group: 'hr', icon: '👥', name: 'បញ្ជីបុគ្គលិកសរុប', nameEn: 'Employee Master List', color: '#2563eb' },
+    { id: 'nssfTax', group: 'hr', icon: '🧾', name: 'បុគ្គលិក ប.ស.ស & ប្រកាសពន្ធ', nameEn: 'NSSF & Tax Declaration', color: '#0891b2' },
+    { id: 'orgStructure', group: 'hr', icon: '🏢', name: 'រចនាសម្ព័ន្ធ សាខា ផ្នែក និងតំណែង', nameEn: 'Organization & Positions', color: '#7c3aed' },
+    { id: 'attendanceRep', group: 'ops', icon: '⏰', name: 'វត្តមានបុគ្គលិក', nameEn: 'Attendance Report', color: '#059669' },
+    { id: 'leaveRep', group: 'ops', icon: '🗓️', name: 'ការសុំច្បាប់ឈប់សម្រាក', nameEn: 'Leave Requests Report', color: '#d97706' },
+    { id: 'payrollRep', group: 'ops', icon: '💵', name: 'បើកប្រាក់បៀវត្សរ៍ និងពន្ធ', nameEn: 'Payroll & Tax Summary', color: '#16a34a' },
+    { id: 'contractsRep', group: 'hr', icon: '📝', name: 'កិច្ចសន្យាការងារ & កិច្ចព្រមព្រៀង', nameEn: 'Contracts Report', color: '#4f46e5' },
+    { id: 'documentsRep', group: 'hr', icon: '📎', name: 'បណ្ណាល័យឯកសារ', nameEn: 'Documents Report', color: '#64748b' },
+    { id: 'vehiclesRep', group: 'asset', icon: '🚚', name: 'រថយន្តដឹកជញ្ជូន & ជួសជុល', nameEn: 'Fleet & Vehicles Report', color: '#ea580c' },
+    { id: 'assetRegister', group: 'asset', icon: '💼', name: 'បញ្ជីសម្ភារៈសរុប', nameEn: 'Asset Register', color: '#8b5cf6' },
+    { id: 'assetByEmployee', group: 'asset', icon: '👤', name: 'សម្ភារៈតាមបុគ្គលិក', nameEn: 'Asset by Employee', color: '#ec4899' },
+    { id: 'assetByDepartment', group: 'asset', icon: '🏛️', name: 'សម្ភារៈតាមផ្នែក', nameEn: 'Asset by Department', color: '#10b981' },
+    { id: 'assetByLocation', group: 'asset', icon: '📍', name: 'សម្ភារៈតាមទីតាំង', nameEn: 'Asset by Location', color: '#f59e0b' },
+    { id: 'issueReturn', group: 'asset', icon: '📤', name: 'ប្រគល់ និងប្រគល់ត្រឡប់សម្ភារៈ', nameEn: 'Asset Issue & Return', color: '#6366f1' },
+    { id: 'lostDamaged', group: 'asset', icon: '⚠️', name: 'សម្ភារៈបាត់ / ខូចខាត', nameEn: 'Lost & Damaged Assets', color: '#ef4444' },
+    { id: 'repairCost', group: 'asset', icon: '🔧', name: 'ថ្លៃជួសជុលសម្ភារៈ', nameEn: 'Asset Repair Cost', color: '#f97316' },
+    { id: 'warrantyExpiry', group: 'asset', icon: '🛡️', name: 'ការធានាសម្ភារៈផុតកំណត់', nameEn: 'Warranty Expiry', color: '#14b8a6' },
+    { id: 'disposal', group: 'asset', icon: '🗑️', name: 'បោះបង់សម្ភារៈ', nameEn: 'Asset Disposal', color: '#475569' },
+    { id: 'stockBalance', group: 'inv', icon: '📦', name: 'សមតុល្យស្តុកទំនិញ', nameEn: 'Stock Balance', color: '#3b82f6' },
+    { id: 'stockMovement', group: 'inv', icon: '📊', name: 'ចលនាចេញ-ចូលស្តុក', nameEn: 'Stock Movement', color: '#06b6d4' },
+    { id: 'stockCount', group: 'inv', icon: '🔢', name: 'រាប់ផ្ទៀងផ្ទាត់ស្តុក', nameEn: 'Physical Stock Count', color: '#84cc16' },
+    { id: 'monthlyInventory', group: 'inv', icon: '📅', name: 'វាយតម្លៃស្តុកតាមគ្រា', nameEn: 'Period Inventory Valuation', color: '#0891b2' },
+    { id: 'suppliersRep', group: 'inv', icon: '🤝', name: 'បញ្ជីអ្នកផ្គត់ផ្គង់', nameEn: 'Suppliers Directory', color: '#0d9488' },
+    { id: 'purchaseOrdersRep', group: 'inv', icon: '🛒', name: 'ការបញ្ជាទិញ (Purchase Orders)', nameEn: 'Purchase Orders Report', color: '#7c2d12' },
+    { id: 'auditLogsRep', group: 'sys', icon: '🔍', name: 'ប្រវត្តិសកម្មភាពប្រព័ន្ធ (Audit)', nameEn: 'Audit Trail Report', color: '#334155' }
   ];
-  
+
+  const visibleReports = repGroupFilter === 'all' ? allReports : allReports.filter(r => r.group === repGroupFilter);
+
   document.getElementById('pageContent').innerHTML = `
-    <div class="card">
-      <div class="mb-6 pb-4 border-b">
-        <h3 class="font-bold text-lg">📈 ${t('repTitle')}</h3>
-        <p class="text-xs text-slate-500 mt-1">${t('repSubtitle')}</p>
+    <div class="card space-y-5">
+      <div class="flex flex-wrap justify-between items-start gap-3 pb-4 border-b">
+        <div>
+          <h3 class="font-bold text-lg">📈 មជ្ឈមណ្ឌលរបាយការណ៍គ្រប់ផ្នែក (Enterprise Reports Center)</h3>
+          <p class="text-xs text-slate-500 mt-1">ទាញយកទិន្នន័យគ្រប់ផ្នែកតាម ប្រចាំថ្ងៃ សប្ដាហ៍ ខែ និងឆ្នាំ (Excel / PDF)</p>
+        </div>
+        <button onclick="exportAllReportsWorkbook()" class="btn btn-primary">📦 ទាញយក Excel សរុបគ្រប់ផ្នែក (All-in-One)</button>
       </div>
-      
-      <!-- ✅ Quick Stats -->
-      <div class="grid grid-cols-2 md:grid-cols-4 gap-3 mb-6">
-        <div class="text-center p-3 bg-blue-50 rounded-lg">
-          <div class="text-2xl font-bold text-blue-600">${DB.assets.length}</div>
-          <div class="text-xs text-slate-500">${t('dashTotalAssets')}</div>
+
+      <div class="p-4 bg-slate-50 border rounded-xl flex flex-wrap items-center justify-between gap-3">
+        <div class="flex flex-wrap gap-2">
+          <button onclick="setReportPeriodType('daily')" class="btn btn-sm ${repPeriodType==='daily'?'btn-primary':'btn-secondary'}">ប្រចាំថ្ងៃ</button>
+          <button onclick="setReportPeriodType('weekly')" class="btn btn-sm ${repPeriodType==='weekly'?'btn-primary':'btn-secondary'}">ប្រចាំសប្ដាហ៍</button>
+          <button onclick="setReportPeriodType('monthly')" class="btn btn-sm ${repPeriodType==='monthly'?'btn-primary':'btn-secondary'}">ប្រចាំខែ</button>
+          <button onclick="setReportPeriodType('yearly')" class="btn btn-sm ${repPeriodType==='yearly'?'btn-primary':'btn-secondary'}">ប្រចាំឆ្នាំ</button>
         </div>
-        <div class="text-center p-3 bg-purple-50 rounded-lg">
-          <div class="text-2xl font-bold text-purple-600">${DB.inventory.length}</div>
-          <div class="text-xs text-slate-500">${t('invTotalItems')}</div>
-        </div>
-        <div class="text-center p-3 bg-green-50 rounded-lg">
-          <div class="text-2xl font-bold text-green-600">$${DB.assets.reduce((s,a) => s + (a.purchase_price || 0), 0).toLocaleString()}</div>
-          <div class="text-xs text-slate-500">${t('assetPurchasePrice')}</div>
-        </div>
-        <div class="text-center p-3 bg-yellow-50 rounded-lg">
-          <div class="text-2xl font-bold text-yellow-600">$${DB.inventory.reduce((s,i) => s + (i.quantity * (i.unit_price || 0)), 0).toLocaleString()}</div>
-          <div class="text-xs text-slate-500">${t('invValue')}</div>
+        <div class="flex flex-wrap items-center gap-2">
+          ${repPeriodType === 'daily' || repPeriodType === 'weekly'
+            ? `<input type="date" class="input" style="width:165px;" value="${repDateValue}" onchange="repDateValue=this.value;renderReports()">`
+            : repPeriodType === 'monthly'
+            ? `<input type="month" class="input" style="width:165px;" value="${repMonthValue}" onchange="repMonthValue=this.value;renderReports()">`
+            : `<input type="number" class="input" style="width:120px;" min="2020" max="2099" value="${repYearValue}" onchange="repYearValue=this.value;renderReports()">`}
+          <select class="input" style="width:155px;" onchange="repNssfFilter=this.value;renderReports()">
+            <option value="" ${repNssfFilter===''?'selected':''}>ប.ស.ស (ទាំងអស់)</option>
+            <option value="has" ${repNssfFilter==='has'?'selected':''}>មាន ប.ស.ស</option>
+            <option value="none" ${repNssfFilter==='none'?'selected':''}>គ្មាន ប.ស.ស</option>
+          </select>
+          <select class="input" style="width:175px;" onchange="repTaxFilter=this.value;renderReports()">
+            <option value="" ${repTaxFilter===''?'selected':''}>ប្រកាសពន្ធ (ទាំងអស់)</option>
+            <option value="has" ${repTaxFilter==='has'?'selected':''}>មានឈ្មោះប្រកាសពន្ធ</option>
+            <option value="none" ${repTaxFilter==='none'?'selected':''}>មិនទាន់ប្រកាសពន្ធ</option>
+          </select>
+          <span class="text-xs font-medium text-blue-700 bg-blue-50 border border-blue-200 px-3 py-1.5 rounded-lg">📅 ${escapeHtml(range.labelKm)}</span>
         </div>
       </div>
-      
-      <!-- ✅ Reports Grid -->
+
+      <div class="flex flex-wrap gap-2">
+        ${[
+          ['all', 'ទាំងអស់ (25)'],
+          ['hr', 'ធនធានមនុស្ស & ច្បាប់'],
+          ['ops', 'វត្តមាន ច្បាប់ & ប្រាក់ខែ'],
+          ['asset', 'សម្ភារៈ & រថយន្ត'],
+          ['inv', 'ស្តុក អ្នកផ្គត់ផ្គង់ & PO'],
+          ['sys', 'សវនកម្មប្រព័ន្ធ']
+        ].map(([k, lbl]) => `<button onclick="repGroupFilter='${k}';renderReports()" class="btn btn-sm ${repGroupFilter===k?'btn-primary':'btn-secondary'}">${lbl}</button>`).join('')}
+      </div>
+
       <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-        ${reports.map(r => `
-          <div class="border-2 rounded-xl p-4 hover:shadow-lg transition cursor-pointer" 
-            style="border-color: ${r.color}30;"
-            onclick="runReport('${r.id}')">
+        ${visibleReports.map(r => `
+          <div class="border rounded-xl p-4 hover:shadow-md transition bg-white" style="border-color: ${r.color}35;">
             <div class="flex items-start gap-3">
-              <div class="w-12 h-12 rounded-lg flex items-center justify-center text-2xl flex-shrink-0" 
-                style="background: ${r.color}20;">
-                ${r.icon}
-              </div>
+              <div class="w-11 h-11 rounded-lg flex items-center justify-center text-xl flex-shrink-0" style="background: ${r.color}18;">${r.icon}</div>
               <div class="flex-1 min-w-0">
-                <h4 class="font-bold text-sm">${currentLang === 'km' ? r.name : r.nameEn}</h4>
-                <p class="text-xs text-slate-500 mt-0.5">${currentLang === 'km' ? r.nameEn : r.name}</p>
-                <span class="badge mt-2 inline-block" style="background: ${r.color}20; color: ${r.color}; font-size: 10px;">
-                  ${currentLang === 'km' ? r.groupKm : r.groupEn}
-                </span>
+                <h4 class="font-bold text-sm text-slate-800">${r.name}</h4>
+                <p class="text-xs text-slate-500 mt-0.5">${r.nameEn}</p>
+                <div class="text-[11px] text-slate-400 mt-1">${escapeHtml(range.labelKm)}</div>
               </div>
             </div>
             <div class="flex gap-2 mt-3 pt-3 border-t">
-              <button onclick="event.stopPropagation();runReport('${r.id}', 'excel')" 
-                class="flex-1 btn btn-secondary btn-sm">${t('excelBtn')}</button>
-              <button onclick="event.stopPropagation();runReport('${r.id}', 'pdf')" 
-                class="flex-1 btn btn-secondary btn-sm">${t('pdfBtn')}</button>
+              <button onclick="runReport('${r.id}', 'excel')" class="flex-1 btn btn-secondary btn-sm">📊 Excel</button>
+              <button onclick="runReport('${r.id}', 'pdf')" class="flex-1 btn btn-secondary btn-sm">📕 PDF</button>
             </div>
           </div>
         `).join('')}
@@ -16863,9 +17008,9 @@ function renderReports() {
   `;
 }
 
-// ✅ Run Report
 function runReport(reportId, format = 'pdf') {
-  const reportFunctions = {
+  const range = getReportPeriodRange();
+  const existingMap = {
     stockBalance: { excel: exportStockBalanceExcel, pdf: exportStockBalancePDF },
     assetRegister: { excel: exportAssetRegisterExcel, pdf: exportAssetRegisterPDF },
     assetByEmployee: { excel: exportAssetByEmployeeExcel, pdf: exportAssetByEmployeePDF },
@@ -16880,15 +17025,248 @@ function runReport(reportId, format = 'pdf') {
     disposal: { excel: exportDisposalExcel, pdf: exportDisposalPDF },
     monthlyInventory: { excel: exportMonthlyInventoryExcel, pdf: exportMonthlyInventoryPDF }
   };
-  
-  const fn = reportFunctions[reportId]?.[format];
-  if (fn) {
-    fn();
+
+  if (existingMap[reportId]) {
+    return existingMap[reportId][format]();
+  }
+
+  const builders = {
+    empMaster: () => {
+      const rows = getFilteredReportEmployees();
+      return {
+        titleKm: `របាយការណ៍បញ្ជីបុគ្គលិក (${range.labelKm})`,
+        titleEn: `Employee Master Report - ${range.labelEn}`,
+        file: `Employees_${range.fileTag}`,
+        stats: [
+          { label: 'បុគ្គលិកសរុប', value: rows.length, color: '#1e40af' },
+          { label: 'កំពុងធ្វើការ', value: rows.filter(e => e.status === 'active').length, color: '#16a34a' },
+          { label: 'មាន ប.ស.ស', value: rows.filter(hasEmpNssf).length, color: '#0891b2' },
+          { label: 'ប្រកាសពន្ធ', value: rows.filter(hasEmpTax).length, color: '#d97706' }
+        ],
+        headers: ['អត្តលេខ', 'ឈ្មោះ', 'ថ្ងៃខែឆ្នាំកំណើត', 'ផ្នែក', 'មុខតំណែង', 'ថ្ងៃចូលធ្វើការ', 'អាយុកាលការងារ', 'ប.ស.ស', 'ប្រកាសពន្ធ', 'ស្ថានភាព'],
+        rows: rows.map(e => [
+          e.employee_id || e.code,
+          e.full_name,
+          e.date_of_birth || '-',
+          getDeptName(e.department_id),
+          getPosName(e.position_id),
+          e.hire_date || '-',
+          calculateYearsOfService(e.hire_date),
+          hasEmpNssf(e) ? (getEmpNssfNo(e) || 'មាន') : 'គ្មាន',
+          hasEmpTax(e) ? (e.tax_name || e.tax_tin || 'ប្រកាសពន្ធ') : 'មិនទាន់',
+          e.status
+        ])
+      };
+    },
+    nssfTax: () => {
+      const rows = getFilteredReportEmployees();
+      return {
+        titleKm: `របាយការណ៍ ប.ស.ស និង ប្រកាសពន្ធ (${range.labelKm})`,
+        titleEn: `NSSF & Tax Declaration Report - ${range.labelEn}`,
+        file: `NSSF_Tax_${range.fileTag}`,
+        stats: [
+          { label: 'មាន ប.ស.ស', value: rows.filter(hasEmpNssf).length, color: '#0891b2' },
+          { label: 'គ្មាន ប.ស.ស', value: rows.filter(e => !hasEmpNssf(e)).length, color: '#dc2626' },
+          { label: 'ប្រកាសពន្ធ', value: rows.filter(hasEmpTax).length, color: '#d97706' },
+          { label: 'មិនទាន់ប្រកាស', value: rows.filter(e => !hasEmpTax(e)).length, color: '#64748b' }
+        ],
+        headers: ['កូដ', 'ឈ្មោះបុគ្គលិក', 'ថ្ងៃខែឆ្នាំកំណើត', 'ផ្នែក', 'អាយុកាលការងារ', 'មាន ប.ស.ស', 'លេខ ប.ស.ស', 'ប្រកាសពន្ធ', 'ឈ្មោះប្រកាសពន្ធ', 'លេខ TIN', 'បន្ទុក(ប្ដី/ប្រពន្ធ/កូន)'],
+        rows: rows.map(e => [
+          e.code,
+          e.full_name,
+          e.date_of_birth || '-',
+          getDeptName(e.department_id),
+          calculateYearsOfService(e.hire_date),
+          hasEmpNssf(e) ? 'មាន' : 'គ្មាន',
+          getEmpNssfNo(e) || '-',
+          hasEmpTax(e) ? 'មាន' : 'គ្មាន',
+          e.tax_name || '-',
+          e.tax_tin || '-',
+          `${e.tax_spouse ? 'មានប្ដី/ប្រពន្ធ' : 'គ្មាន'} / កូន ${e.tax_children || 0}`
+        ])
+      };
+    },
+    orgStructure: () => ({
+      titleKm: `របាយការណ៍រចនាសម្ព័ន្ធ និងមុខតំណែង (${range.labelKm})`,
+      titleEn: `Organization & Positions - ${range.labelEn}`,
+      file: `Organization_${range.fileTag}`,
+      stats: [
+        { label: 'សាខា', value: DB.branches.length, color: '#1e40af' },
+        { label: 'ផ្នែក', value: DB.departments.length, color: '#7c3aed' },
+        { label: 'មុខតំណែង', value: DB.positions.length, color: '#059669' }
+      ],
+      headers: ['ផ្នែក', 'សាខា', 'ចំនួនបុគ្គលិកសកម្ម', 'ចំនួនមុខតំណែង'],
+      rows: DB.departments.map(d => [
+        locName(d),
+        locName(DB.branches.find(b => b.id === d.branch_id)) || '-',
+        DB.employees.filter(e => e.department_id === d.id && e.status !== 'resigned' && e.status !== 'terminated').length,
+        DB.positions.filter(p => p.department_id === d.id).length
+      ])
+    }),
+    attendanceRep: () => {
+      const rows = (DB.attendance || []).filter(a => inReportPeriod(a.work_date, 'period'));
+      return {
+        titleKm: `របាយការណ៍វត្តមានបុគ្គលិក (${range.labelKm})`,
+        titleEn: `Attendance Report - ${range.labelEn}`,
+        file: `Attendance_${range.fileTag}`,
+        stats: [
+          { label: 'សរុបកំណត់ត្រា', value: rows.length, color: '#1e40af' },
+          { label: 'មកធ្វើការ', value: rows.filter(a => a.status === 'present').length, color: '#16a34a' },
+          { label: 'យឺត', value: rows.filter(a => a.status === 'late').length, color: '#d97706' },
+          { label: 'អវត្តមាន', value: rows.filter(a => a.status === 'absent').length, color: '#dc2626' }
+        ],
+        headers: ['កាលបរិច្ឆេទ', 'បុគ្គលិក', 'ម៉ោងចូល', 'ម៉ោងចេញ', 'យឺត (នាទី)', 'ស្ថានភាព'],
+        rows: rows.map(a => [a.work_date, getEmpName(a.employee_id), a.check_in || '-', a.check_out || '-', a.late_minutes || 0, a.status])
+      };
+    },
+    leaveRep: () => {
+      const rows = (DB.leaves || []).filter(l => inReportPeriod(l.start_date || l.created_at, 'period'));
+      return {
+        titleKm: `របាយការណ៍សុំច្បាប់ឈប់សម្រាក (${range.labelKm})`,
+        titleEn: `Leave Report - ${range.labelEn}`,
+        file: `Leaves_${range.fileTag}`,
+        stats: [
+          { label: 'សរុបសំណើ', value: rows.length, color: '#1e40af' },
+          { label: 'អនុម័ត', value: rows.filter(l => l.status === 'approved').length, color: '#16a34a' },
+          { label: 'រង់ចាំ', value: rows.filter(l => l.status === 'pending').length, color: '#d97706' }
+        ],
+        headers: ['កូដ', 'បុគ្គលិក', 'ចាប់ពីថ្ងៃ', 'ដល់ថ្ងៃ', 'ចំនួនថ្ងៃ', 'មូលហេតុ', 'ស្ថានភាព'],
+        rows: rows.map(l => [l.code, getEmpName(l.employee_id), l.start_date, l.end_date, l.total_days, l.reason || '-', l.status])
+      };
+    },
+    payrollRep: () => {
+      const rows = (DB.payrolls || []).filter(p => {
+        const payIso = `${p.period_year}-${String(p.period_month).padStart(2, '0')}-15`;
+        return inReportPeriod(payIso, 'period');
+      });
+      const totalNet = rows.reduce((s, p) => s + (+p.net_salary || 0), 0);
+      const totalTax = rows.reduce((s, p) => s + (+p.tax_amount || 0), 0);
+      return {
+        titleKm: `របាយការណ៍បើកប្រាក់បៀវត្សរ៍ (${range.labelKm})`,
+        titleEn: `Payroll Summary - ${range.labelEn}`,
+        file: `Payroll_${range.fileTag}`,
+        stats: [
+          { label: 'ចំនួនបុគ្គលិក', value: rows.length, color: '#1e40af' },
+          { label: 'ពន្ធសរុប ($)', value: '$' + totalTax.toFixed(2), color: '#d97706' },
+          { label: 'ប្រាក់ខែសុទ្ធសរុប ($)', value: '$' + totalNet.toFixed(2), color: '#16a34a' }
+        ],
+        headers: ['ខែ/ឆ្នាំ', 'បុគ្គលិក', 'ប្រាក់គោល ($)', 'ប.ស.ស ($)', 'ពន្ធ ($)', 'ប្រាក់សុទ្ធ ($)', 'ស្ថានភាព'],
+        rows: rows.map(p => [`${p.period_month}/${p.period_year}`, getEmpName(p.employee_id), (+p.base_salary || 0).toFixed(2), (+p.nssf_employee || 0).toFixed(2), (+p.tax_amount || 0).toFixed(2), (+p.net_salary || 0).toFixed(2), p.status])
+      };
+    },
+    contractsRep: () => {
+      const rows = (DB.contracts || []).filter(c => inReportPeriod(c.start_date || c.created_at, 'asof'));
+      return {
+        titleKm: `របាយការណ៍កិច្ចសន្យា (${range.labelKm})`,
+        titleEn: `Contracts Report - ${range.labelEn}`,
+        file: `Contracts_${range.fileTag}`,
+        stats: [
+          { label: 'កិច្ចសន្យាសរុប', value: rows.length, color: '#1e40af' },
+          { label: 'សកម្ម', value: rows.filter(c => c.status === 'active').length, color: '#16a34a' }
+        ],
+        headers: ['កូដ', 'ចំណងជើង', 'ប្រភេទ', 'ភាគី', 'ថ្ងៃចាប់ផ្ដើម', 'ថ្ងៃបញ្ចប់', 'តម្លៃ ($)', 'ស្ថានភាព'],
+        rows: rows.map(c => [c.code, c.title, c.type, c.party || '-', c.start_date || '-', c.end_date || '-', (+c.value || 0).toFixed(2), c.status])
+      };
+    },
+    documentsRep: () => {
+      const rows = (DB.documents || []).filter(d => inReportPeriod(d.uploaded_at || d.created_at, 'period'));
+      return {
+        titleKm: `របាយការណ៍ឯកសារ (${range.labelKm})`,
+        titleEn: `Documents Report - ${range.labelEn}`,
+        file: `Documents_${range.fileTag}`,
+        stats: [{ label: 'ឯកសារសរុប', value: rows.length, color: '#1e40af' }],
+        headers: ['កូដ', 'ចំណងជើង', 'ឈ្មោះឯកសារ', 'ប្រភេទ', 'ទំហំ'],
+        rows: rows.map(d => [d.code, d.title, d.file_name || '-', d.category || d.type || '-', d.size || '-'])
+      };
+    },
+    vehiclesRep: () => {
+      const rows = (DB.vehicles || []).filter(v => inReportPeriod(v.maintenance_date, 'period'));
+      const totalCost = rows.reduce((s, v) => s + (+v.cost || 0), 0);
+      return {
+        titleKm: `របាយការណ៍រថយន្ត & ជួសជុល (${range.labelKm})`,
+        titleEn: `Vehicles Report - ${range.labelEn}`,
+        file: `Vehicles_${range.fileTag}`,
+        stats: [
+          { label: 'កំណត់ត្រាសរុប', value: rows.length, color: '#1e40af' },
+          { label: 'ចំណាយជួសជុល ($)', value: '$' + totalCost.toFixed(2), color: '#dc2626' }
+        ],
+        headers: ['ស្លាកលេខ', 'ប្រភេទរថយន្ត', 'អ្នកបើកបរ', 'កាលបរិច្ឆេទ', 'ប្រភេទថែទាំ', 'គីឡូម៉ែត្រ', 'ថ្លៃចំណាយ ($)', 'ស្ថានភាព'],
+        rows: rows.map(v => [v.plate_no, v.vehicle_type || '-', v.driver_name || '-', v.maintenance_date || '-', v.maint_type || '-', v.odometer || 0, (+v.cost || 0).toFixed(2), v.status])
+      };
+    },
+    suppliersRep: () => ({
+      titleKm: `បញ្ជីអ្នកផ្គត់ផ្គង់ (${range.labelKm})`,
+      titleEn: `Suppliers Directory - ${range.labelEn}`,
+      file: `Suppliers_${range.fileTag}`,
+      stats: [{ label: 'អ្នកផ្គត់ផ្គង់សរុប', value: (DB.suppliers || []).length, color: '#0d9488' }],
+      headers: ['កូដ', 'ឈ្មោះ', 'ទូរស័ព្ទ', 'អ៊ីមែល', 'អាសយដ្ឋាន', 'ស្ថានភាព'],
+      rows: (DB.suppliers || []).map(s => [s.code, s.name || locName(s), s.phone || '-', s.email || '-', s.address || '-', s.status || 'active'])
+    }),
+    purchaseOrdersRep: () => {
+      const rows = (DB.purchaseOrders || []).filter(p => inReportPeriod(p.created_at || p.expected_date, 'period'));
+      const total = rows.reduce((s, p) => s + (+p.total || 0), 0);
+      return {
+        titleKm: `របាយការណ៍ការបញ្ជាទិញ PO (${range.labelKm})`,
+        titleEn: `Purchase Orders - ${range.labelEn}`,
+        file: `PurchaseOrders_${range.fileTag}`,
+        stats: [
+          { label: 'ចំនួន PO', value: rows.length, color: '#1e40af' },
+          { label: 'ទឹកប្រាក់សរុប ($)', value: '$' + total.toFixed(2), color: '#16a34a' }
+        ],
+        headers: ['លេខ PO', 'អ្នកផ្គត់ផ្គង់', 'ចំនួនមុខ', 'ទឹកប្រាក់ ($)', 'ថ្ងៃរំពឹងទទួល', 'ស្ថានភាព'],
+        rows: rows.map(p => [p.code, (DB.suppliers.find(s => s.id === p.supplier_id)?.name || '-'), p.items || 0, (+p.total || 0).toFixed(2), p.expected_date || '-', p.status])
+      };
+    },
+    auditLogsRep: () => {
+      const rows = (DB.auditLogs || []).filter(a => inReportPeriod(a.created_at, 'period'));
+      return {
+        titleKm: `របាយការណ៍សវនកម្មប្រព័ន្ធ (${range.labelKm})`,
+        titleEn: `Audit Trail Report - ${range.labelEn}`,
+        file: `AuditLogs_${range.fileTag}`,
+        stats: [{ label: 'សកម្មភាពសរុប', value: rows.length, color: '#334155' }],
+        headers: ['កាលបរិច្ឆេទ', 'អ្នកប្រើប្រាស់', 'ផ្នែក', 'សកម្មភាព', 'ការពិពណ៌នា'],
+        rows: rows.slice(0, 300).map(a => [String(a.created_at || '').slice(0, 19).replace('T', ' '), getUserName(a.user_id) || '-', a.module, a.action, a.description || '-'])
+      };
+    }
+  };
+
+  const rep = builders[reportId]?.();
+  if (!rep) return toast('❌ មិនមានទិន្នន័យ', 'error');
+  if (!rep.rows.length) return toast(`❌ គ្មានទិន្នន័យសម្រាប់ ${range.labelKm}`, 'error');
+
+  if (format === 'excel') {
+    const excelData = rep.rows.map(r => {
+      const obj = {};
+      rep.headers.forEach((h, idx) => { obj[h] = r[idx]; });
+      return obj;
+    });
+    exportXLSX(excelData, rep.file);
   } else {
-    toast(`❌ ${reportId} (${format})`, 'error');
+    openGenericReportPDF(rep.titleKm, rep.titleEn, rep.stats, [rep.headers], rep.rows);
   }
 }
 
+function exportAllReportsWorkbook() {
+  const range = getReportPeriodRange();
+  const wb = XLSX.utils.book_new();
+  const addSheet = (name, rows) => {
+    const data = rows.length ? rows : [{ 'Info': `No data for ${range.labelEn}` }];
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(data), name.slice(0, 31));
+  };
+  const filteredEmps = getFilteredReportEmployees();
+  addSheet('Employees', filteredEmps.map(e => ({ Code: e.code, Name: e.full_name, DOB: e.date_of_birth || '', Dept: getDeptName(e.department_id), ServiceDuration: calculateYearsOfService(e.hire_date), NSSF: hasEmpNssf(e) ? (getEmpNssfNo(e) || 'Yes') : 'No', TaxDeclared: hasEmpTax(e) ? (e.tax_name || e.tax_tin || 'Yes') : 'No', Status: e.status })));
+  addSheet('Attendance', (DB.attendance || []).filter(a => inReportPeriod(a.work_date, 'period')).map(a => ({ Date: a.work_date, Employee: getEmpName(a.employee_id), CheckIn: a.check_in || '', CheckOut: a.check_out || '', Status: a.status })));
+  addSheet('Leaves', (DB.leaves || []).filter(l => inReportPeriod(l.start_date || l.created_at, 'period')).map(l => ({ Code: l.code, Employee: getEmpName(l.employee_id), Start: l.start_date, End: l.end_date, Days: l.total_days, Status: l.status })));
+  addSheet('Payroll', (DB.payrolls || []).filter(p => inReportPeriod(`${p.period_year}-${String(p.period_month).padStart(2,'0')}-15`, 'period')).map(p => ({ Month: `${p.period_month}/${p.period_year}`, Employee: getEmpName(p.employee_id), Base: p.base_salary, NSSF: p.nssf_employee, Tax: p.tax_amount, Net: p.net_salary })));
+  addSheet('Contracts', (DB.contracts || []).filter(c => inReportPeriod(c.start_date || c.created_at, 'asof')).map(c => ({ Code: c.code, Title: c.title, Party: c.party, Start: c.start_date, End: c.end_date, Status: c.status })));
+  addSheet('Assets', (DB.assets || []).filter(a => inReportPeriod(a.purchase_date || a.created_at, 'asof')).map(a => ({ Code: a.asset_id, Item: a.item_name, Category: a.category_name, Holder: a.current_holder_name || '', Price: a.purchase_price, Status: a.status })));
+  addSheet('Vehicles', (DB.vehicles || []).filter(v => inReportPeriod(v.maintenance_date, 'period')).map(v => ({ Plate: v.plate_no, Driver: v.driver_name, Date: v.maintenance_date, Cost: v.cost, Status: v.status })));
+  addSheet('Inventory', (DB.inventory || []).map(i => ({ Code: i.code, Name: locName(i), Qty: i.quantity, UnitPrice: i.unit_price, Total: (i.quantity || 0) * (i.unit_price || 0) })));
+  addSheet('PurchaseOrders', (DB.purchaseOrders || []).filter(p => inReportPeriod(p.created_at || p.expected_date, 'period')).map(p => ({ Code: p.code, Total: p.total, Expected: p.expected_date, Status: p.status })));
+  addSheet('AuditLogs', (DB.auditLogs || []).filter(a => inReportPeriod(a.created_at, 'period')).map(a => ({ Date: a.created_at, Module: a.module, Action: a.action, Description: a.description })));
+  XLSX.writeFile(wb, `SOKAN_All_Reports_${range.fileTag}.xlsx`);
+  toast('✅ ទាញយករបាយការណ៍សរុបរួចរាល់!');
+}
 // =====================================================
 // ✅ 1. STOCK BALANCE REPORT
 // =====================================================
