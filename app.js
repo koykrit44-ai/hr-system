@@ -5507,6 +5507,22 @@ function printEmployeeContract(empId) {
         print-color-adjust: exact;
       }
 
+      @media screen {
+        html {
+          background: #f1f5f9;
+          padding: 20px 12px;
+        }
+        body {
+          width: 210mm;
+          max-width: 100%;
+          margin: 0 auto;
+          padding: 17mm 14mm;
+          background: #ffffff;
+          box-shadow: 0 4px 20px rgba(15, 23, 42, 0.08);
+          border-radius: 4px;
+        }
+      }
+
       .cover-page {
         position: relative;
         width: 100%;
@@ -5682,6 +5698,13 @@ function printEmployeeContract(empId) {
       .btn-close { background: #64748b; }
 
       @media print {
+        html, body {
+          width: auto !important;
+          margin: 0 !important;
+          padding: 0 !important;
+          background: #ffffff !important;
+          box-shadow: none !important;
+        }
         .no-print { display: none !important; }
       }
     `;
@@ -5748,7 +5771,7 @@ function printEmployeeContract(empId) {
         <p class="center-line" style="margin: 3mm 0;"><b>និង</b></p>
 
         <p class="no-indent">
-          ឈ្មោះ <b>${data.fullName}</b> ភេទ <b>${data.genderKh}</b> អាយុ <b>${data.ageKh}</b> សញ្ជាតិ ខ្មែរ កាន់អត្តសញ្ញាណប័ណ្ណលេខ <b>${data.nationalId}</b> អាសយដ្ឋានបច្ចុប្បន្ន <b>${data.address}</b> ជាភាគី <b>និយោជិត</b>។
+          ឈ្មោះ <b>${data.khmerName}</b> ភេទ <b>${data.genderKh}</b> អាយុ <b>${data.ageKh}</b> សញ្ជាតិ ខ្មែរ កាន់អត្តសញ្ញាណប័ណ្ណលេខ <b>${data.nationalId}</b> អាសយដ្ឋានបច្ចុប្បន្ន <b>${data.address}</b> ជាភាគី <b>និយោជិត</b>។
         </p>
 
         <p class="center-line" style="margin: 4.5mm 0 3mm;"><b>ភាគីទាំងពីរបានព្រមព្រៀងគ្នាតាមលក្ខខណ្ឌដូចតទៅ៖</b></p>
@@ -5776,7 +5799,7 @@ function printEmployeeContract(empId) {
         <p><b>៣.២ : ប្រាក់ឈ្នួលសុទ្ធសាទ</b></p>
         <p><b>និយោជិត</b> មានសិទ្ធិទទួលបានប្រាក់ឈ្នួលគោលចំនួន <b>USD ${data.salaryFormatted} (${data.salaryWords})</b> ក្នុង <b>០១ (មួយ) ខែ</b> ។ ពន្ធលើប្រាក់បៀវត្ស នឹងត្រូវកាត់ទុកដោយ <b>និយោជក</b> ដើម្បីបង់ពន្ធជូនរដ្ឋ។</p>
 
-        <h3 class="article-heading"><span class="article-prefix">ប្រការ៤.សម្រាប់ការងារធម្មតា</span></h3>
+        <h3 class="article-heading"><span class="article-prefix">ប្រការ៤.</span>សម្រាប់ការងារធម្មតា</h3>
         <p><b>៤.១ : ពេលម៉ោងធ្វើការ និងការឈប់សម្រាក</b></p>
         <p><b>ក. និយោជិត</b> ត្រូវបំពេញការងារ <b>១២ ( ដបពីរ ) ម៉ោង</b> ក្នុងមួយថ្ងៃ។</p>
         <p><b>ថ្ងៃច័ន្ទ ដល់ថ្ងៃសៅរ៍</b></p>
@@ -6962,8 +6985,8 @@ function exportEmployeesReportPDF2() {
       <link href="https://fonts.googleapis.com/css2?family=Moul&family=Siemreap&display=swap" rel="stylesheet">
       <style>
         @page { size: A4 landscape; margin: 8mm; }
-        * { box-sizing: border-box; }
-        body { font-family: 'Siemreap', sans-serif; margin: 0; padding: 12px; color: #1e293b; font-size: 11px; }
+        * { box-sizing: border-box; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+        html, body { width: 100%; font-family: 'Siemreap', sans-serif; margin: 0; padding: 12px; color: #1e293b; font-size: 11px; background: #ffffff; }
         .header { display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 12px; padding-bottom: 10px; border-bottom: 2px solid #1e40af; min-height: 95px; }
         .header-left { display: flex; flex-direction: column; align-items: center; text-align: center; width: 250px; }
         .logo-box { width: 70px; height: 70px; display: flex; align-items: center; justify-content: center; margin-bottom: 6px; }
@@ -6975,10 +6998,12 @@ function exportEmployeesReportPDF2() {
         .title { font-family: 'Moul', serif; font-size: 16px; margin: 12px 0 5px; text-align: center; color: #1e40af; }
         .subtitle { font-family: 'Moul', serif; font-size: 12px; margin: 0 0 10px; text-align: center; color: #1e40af; }
         table { width: 100%; border-collapse: collapse; font-family: 'Siemreap', sans-serif; font-size: 8px; table-layout: fixed; }
-        th, td { border: 1px solid #333; padding: 4px 2.5px; text-align: center; vertical-align: middle; word-wrap: break-word; white-space: normal; }
-        th { background: #1e40af; color: white; font-family: 'Moul', serif; font-size: 7.5px; line-height: 1.3; }
+        thead { display: table-header-group; }
+        tbody tr { break-inside: avoid; page-break-inside: avoid; }
+        th, td { border: 1px solid #333; padding: 4px 2.5px; text-align: center; vertical-align: middle; overflow-wrap: break-word; word-wrap: break-word; white-space: normal; }
+        th { background: #1e40af; color: white; font-family: 'Moul', serif; font-size: 7.5px; line-height: 1.3; font-weight: 400; }
         td.name { text-align: left; padding-left: 5px; }
-        td.money { text-align: right; padding-right: 5px; }
+        td.money { text-align: right; padding-right: 5px; white-space: nowrap; }
         th:nth-child(1), td:nth-child(1) { width: 3%; }
         th:nth-child(2), td:nth-child(2) { width: 6%; }
         th:nth-child(3), td:nth-child(3) { width: 10%; }
@@ -7001,7 +7026,10 @@ function exportEmployeesReportPDF2() {
         .no-print { text-align: center; margin-top: 25px; padding-top: 15px; border-top: 1px dashed #cbd5e1; }
         .btn-print { padding: 12px 30px; font-size: 14px; cursor: pointer; background: #1e40af; color: white; border: none; border-radius: 8px; font-family: 'Siemreap', sans-serif; margin: 0 5px; }
         .btn-close { padding: 12px 30px; font-size: 14px; cursor: pointer; background: #64748b; color: white; border: none; border-radius: 8px; font-family: 'Siemreap', sans-serif; margin: 0 5px; }
-        @media print { .no-print { display: none; } body { padding: 0; } }
+        @media print {
+          .no-print { display: none !important; }
+          html, body { width: 100% !important; margin: 0 !important; padding: 0 !important; background: #ffffff !important; }
+        }
       </style>
     </head>
     <body>
@@ -17645,7 +17673,28 @@ function openGenericReportPDF(title, titleEn, stats, headers, rows) {
     toast(currentLang === 'km' ? '❌ Browser បិទ Popup' : '❌ Popup blocked by browser', 'error');
     return;
   }
-  
+
+  const headerCols = (headers && headers[0]) ? headers[0] : [];
+  const colCount = headerCols.length || 1;
+  const statList = Array.isArray(stats) ? stats : [];
+  const statCols = Math.max(1, Math.min(statList.length || 1, 4));
+
+  const tableFontSize = colCount >= 14 ? '8.5px' : colCount >= 10 ? '9.5px' : '10.5px';
+  const thFontSize = colCount >= 14 ? '8px' : colCount >= 10 ? '8.5px' : '9.5px';
+  const cellPad = colCount >= 14 ? '4px 3.5px' : colCount >= 10 ? '5px 5px' : '6px 7px';
+
+  const getCellClass = (raw) => {
+    const s = String(raw ?? '').trim();
+    if (!s || s === '-') return 'cell-nowrap';
+    if (/^[-+]?\$?\d[\d,]*(\.\d+)?%?$/.test(s)) return s.includes('$') ? 'cell-money' : 'cell-nowrap';
+    if (/^\d{4}-\d{2}-\d{2}/.test(s) || /^\d{1,2}\/\d{4}$/.test(s)) return 'cell-nowrap';
+    if (/^[A-Za-z0-9]{1,8}[-_]\d+/.test(s) || /^\d+-\d+/.test(s) || /^[A-Za-z]{1,5}\d{1,6}$/.test(s) || /^[+0-9][0-9\s\-/]{5,20}$/.test(s)) return 'cell-nowrap';
+    if (/^\d+\s*(ឆ្នាំ|ខែ|ថ្ងៃ|days?|months?|years?)(\s+\d+\s*(ឆ្នាំ|ខែ|ថ្ងៃ|days?|months?|years?))?$/i.test(s)) return 'cell-nowrap';
+    if (/^(active|probation|inactive|resigned|terminated|pending|approved|rejected|settled|deducting|cancelled|read|unread|មាន|គ្មាន|មិនទាន់|ផ្ទាល់|ស្វ័យប្រវត្តិ|អនុម័ត|រង់ចាំ)$/i.test(s)) return 'cell-nowrap';
+    if (s.length >= 6 || /\s/.test(s)) return 'cell-left';
+    return 'cell-nowrap';
+  };
+
   const html = `
     <!DOCTYPE html>
     <html lang="${currentLang}">
@@ -17655,40 +17704,200 @@ function openGenericReportPDF(title, titleEn, stats, headers, rows) {
       <link href="https://fonts.googleapis.com/css2?family=Moul&family=Siemreap&display=swap" rel="stylesheet">
       <style>
         @page { size: A4 landscape; margin: 8mm; }
-        * { box-sizing: border-box; }
-        body { font-family: 'Siemreap', sans-serif; margin: 0; padding: 15px; color: #1e293b; font-size: 11px; }
-        .header { display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 12px; padding-bottom: 10px; border-bottom: 2px solid #1e40af; min-height: 90px; }
-        .header-left { display: flex; flex-direction: column; align-items: center; text-align: center; width: 220px; }
-        .logo-box { width: 65px; height: 65px; display: flex; align-items: center; justify-content: center; margin-bottom: 5px; }
+        * { box-sizing: border-box; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+        html, body {
+          width: 100%;
+          margin: 0;
+          padding: 14px 16px;
+          background: #ffffff;
+          color: #1e293b;
+          font-family: 'Siemreap', sans-serif;
+          font-size: 11px;
+          line-height: 1.45;
+        }
+        .header {
+          display: flex;
+          justify-content: space-between;
+          align-items: flex-start;
+          margin-bottom: 12px;
+          padding-bottom: 10px;
+          border-bottom: 2px solid #1e40af;
+          min-height: 86px;
+        }
+        .header-left {
+          display: flex;
+          flex-direction: column;
+          align-items: center;
+          text-align: center;
+          width: 240px;
+        }
+        .logo-box {
+          width: 64px;
+          height: 64px;
+          display: flex;
+          align-items: center;
+          justify-content: center;
+          margin-bottom: 5px;
+        }
         .logo-box img { width: 100%; height: 100%; object-fit: contain; }
-        .company-name-kh { font-family: 'Moul', serif; font-size: 11px; color: #1e40af; }
-        .company-name-en { font-family: 'Moul', serif; font-size: 9px; color: #1e40af; margin-top: 3px; }
-        .header-right { text-align: center; font-family: 'Moul', serif; font-size: 12px; line-height: 1.8; color: #1e40af; padding-top: 6px; }
-        .title { font-family: 'Moul', serif; font-size: 16px; margin: 12px 0 3px; text-align: center; color: #1e40af; }
-        .subtitle { font-family: 'Moul', serif; font-size: 11px; margin: 0 0 15px; text-align: center; color: #1e40af; }
-        .stats-grid { display: grid; grid-template-columns: repeat(${stats.length}, 1fr); gap: 10px; margin-bottom: 15px; }
-        .stat-card { border-radius: 6px; padding: 10px; text-align: center; background: #f8fafc; border: 1px solid #e2e8f0; }
-        .stat-value { font-family: 'Moul', serif; font-size: 18px; font-weight: bold; line-height: 1.2; }
-        .stat-label { font-family: 'Siemreap', sans-serif; font-size: 10px; color: #64748b; margin-top: 3px; }
-        table { width: 100%; border-collapse: collapse; font-family: 'Siemreap', sans-serif; font-size: 10px; }
-        th, td { border: 1px solid #333; padding: 5px 6px; text-align: center; }
-        th { background: #1e40af; color: white; font-family: 'Moul', serif; font-size: 9px; }
-        td.name { text-align: left; padding-left: 6px; }
-        .footer { margin-top: 25px; display: flex; justify-content: space-around; font-family: 'Siemreap', sans-serif; font-size: 11px; }
+        .company-info { text-align: center; width: 100%; }
+        .company-name-kh {
+          font-family: 'Moul', serif;
+          font-size: 11.5px;
+          color: #1e40af;
+          margin: 0;
+          line-height: 1.5;
+          white-space: nowrap;
+        }
+        .company-name-en {
+          font-family: 'Moul', serif;
+          font-size: 9.5px;
+          color: #1e40af;
+          margin: 3px 0 0;
+          white-space: nowrap;
+        }
+        .header-right {
+          text-align: center;
+          font-family: 'Moul', serif;
+          font-size: 12px;
+          line-height: 1.8;
+          color: #1e40af;
+          padding-top: 6px;
+        }
+        .title {
+          font-family: 'Moul', serif;
+          font-size: 16px;
+          margin: 10px 0 3px;
+          text-align: center;
+          color: #1e40af;
+        }
+        .subtitle {
+          font-family: 'Moul', serif;
+          font-size: 11px;
+          margin: 0 0 12px;
+          text-align: center;
+          color: #475569;
+        }
+        .stats-grid {
+          display: grid;
+          grid-template-columns: repeat(${statCols}, 1fr);
+          gap: 10px;
+          margin-bottom: 14px;
+        }
+        .stat-card {
+          background: #f8fafc;
+          border: 1px solid #cbd5e1;
+          border-radius: 6px;
+          padding: 8px 10px;
+          text-align: center;
+        }
+        .stat-value {
+          font-family: 'Moul', serif;
+          font-size: 18px;
+          line-height: 1.3;
+        }
+        .stat-label {
+          font-family: 'Siemreap', sans-serif;
+          font-size: 10px;
+          color: #64748b;
+          margin-top: 2px;
+        }
+        table {
+          width: 100%;
+          max-width: 100%;
+          border-collapse: collapse;
+          table-layout: auto;
+          font-family: 'Siemreap', sans-serif;
+          font-size: ${tableFontSize};
+        }
+        thead { display: table-header-group; }
+        tbody tr { break-inside: avoid; page-break-inside: avoid; }
+        tbody tr:nth-child(even) { background: #f8fafc; }
+        th, td {
+          border: 1px solid #334155;
+          padding: ${cellPad};
+          text-align: center;
+          vertical-align: middle;
+        }
+        th {
+          background: #1e40af;
+          color: #ffffff;
+          font-family: 'Moul', serif;
+          font-size: ${thFontSize};
+          font-weight: 400;
+          line-height: 1.4;
+          white-space: normal;
+          overflow-wrap: break-word;
+        }
+        td.cell-nowrap { white-space: nowrap; }
+        td.cell-left { text-align: left; white-space: normal; overflow-wrap: break-word; }
+        td.cell-money { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+        .footer {
+          margin-top: 22px;
+          display: flex;
+          justify-content: space-around;
+          font-family: 'Siemreap', sans-serif;
+          font-size: 11px;
+        }
         .signature-box { text-align: center; width: 200px; }
-        .signature-line { border-top: 1px solid #333; margin-top: 50px; padding-top: 5px; }
-        .footer-note { text-align: center; margin-top: 20px; font-family: 'Siemreap', sans-serif; font-size: 9px; color: #94a3b8; }
-        .no-print { text-align: center; margin-top: 25px; padding-top: 15px; border-top: 1px dashed #cbd5e1; }
-        .btn-print { padding: 12px 30px; font-size: 14px; cursor: pointer; background: #1e40af; color: white; border: none; border-radius: 8px; font-family: 'Siemreap', sans-serif; margin: 0 5px; }
-        .btn-close { padding: 12px 30px; font-size: 14px; cursor: pointer; background: #64748b; color: white; border: none; border-radius: 8px; font-family: 'Siemreap', sans-serif; margin: 0 5px; }
-        @media print { .no-print { display: none; } body { padding: 0; } }
+        .signature-line { border-top: 1px solid #334155; margin-top: 48px; padding-top: 5px; }
+        .footer-note {
+          text-align: center;
+          margin-top: 16px;
+          font-family: 'Siemreap', sans-serif;
+          font-size: 9px;
+          color: #94a3b8;
+        }
+        .no-print {
+          text-align: center;
+          margin-top: 22px;
+          padding-top: 14px;
+          border-top: 1px dashed #cbd5e1;
+        }
+        .btn-print {
+          padding: 10px 26px;
+          font-size: 13px;
+          cursor: pointer;
+          background: #1e40af;
+          color: #ffffff;
+          border: none;
+          border-radius: 8px;
+          font-family: 'Siemreap', sans-serif;
+          margin: 0 5px;
+        }
+        .btn-close {
+          padding: 10px 26px;
+          font-size: 13px;
+          cursor: pointer;
+          background: #64748b;
+          color: #ffffff;
+          border: none;
+          border-radius: 8px;
+          font-family: 'Siemreap', sans-serif;
+          margin: 0 5px;
+        }
+        @media screen {
+          thead th { position: sticky; top: 0; z-index: 2; }
+        }
+        @media print {
+          html, body {
+            width: 100% !important;
+            margin: 0 !important;
+            padding: 0 !important;
+            background: #ffffff !important;
+          }
+          table { width: 100% !important; }
+          thead { display: table-header-group; }
+          tr, .stats-grid, .footer { break-inside: avoid; page-break-inside: avoid; }
+          .no-print { display: none !important; }
+        }
       </style>
     </head>
     <body>
       <div class="header">
         <div class="header-left">
           <div class="logo-box">${DB.settings.companyLogo ? `<img src="${DB.settings.companyLogo}">` : ''}</div>
-          <div>
+          <div class="company-info">
             <div class="company-name-kh">${escapeHtml(DB.settings.companyName || 'ក្រុមហ៊ុន សុកន ត្រេនស្ព័ត ឯ.ក')}</div>
             <div class="company-name-en">${escapeHtml(DB.settings.companyNameEn || 'SOKAN TRANSPORT PTE., LTD.')}</div>
           </div>
@@ -17702,23 +17911,24 @@ function openGenericReportPDF(title, titleEn, stats, headers, rows) {
       <div class="title">${escapeHtml(currentLang === 'km' ? title : titleEn)}</div>
       <div class="subtitle">${escapeHtml(currentLang === 'km' ? titleEn : title)}</div>
       
+      ${statList.length ? `
       <div class="stats-grid">
-        ${stats.map(s => `
+        ${statList.map(s => `
           <div class="stat-card">
             <div class="stat-value" style="color: ${s.color || '#1e40af'};">${escapeHtml(String(s.value))}</div>
             <div class="stat-label">${escapeHtml(String(s.label))}</div>
           </div>
         `).join('')}
-      </div>
+      </div>` : ''}
       
       <table>
         <thead>
-          <tr>${headers[0].map(h => `<th>${escapeHtml(String(h))}</th>`).join('')}</tr>
+          <tr>${headerCols.map(h => `<th>${escapeHtml(String(h))}</th>`).join('')}</tr>
         </thead>
         <tbody>
           ${rows.length ? rows.map(row => `
-            <tr>${row.map(cell => `<td>${escapeHtml(String(cell ?? ''))}</td>`).join('')}</tr>
-          `).join('') : `<tr><td colspan="${headers[0].length}" style="text-align: center; padding: 20px; color: #94a3b8;">${escapeHtml(t('empNoData'))}</td></tr>`}
+            <tr>${row.map(cell => `<td class="${getCellClass(cell)}">${escapeHtml(String(cell ?? ''))}</td>`).join('')}</tr>
+          `).join('') : `<tr><td colspan="${colCount}" style="text-align: center; padding: 20px; color: #94a3b8;">${escapeHtml(t('empNoData'))}</td></tr>`}
         </tbody>
       </table>
       
@@ -17744,7 +17954,7 @@ function openGenericReportPDF(title, titleEn, stats, headers, rows) {
     </body>
     </html>
   `;
-  
+
   printWindow.document.write(html);
   printWindow.document.close();
   toast(currentLang === 'km' ? '🖨️ ចុច Print ដើម្បី Save as PDF' : '🖨️ Click Print to Save as PDF');
@@ -19522,14 +19732,6 @@ function openInAppPrintPreview(docHtml, titleText) {
   if (m && m[1]) title = m[1];
 
   const html = String(docHtml || '');
-  const autoPrintScript =
-    '<script>(function(){window.addEventListener("load",function(){var go=function(){setTimeout(function(){try{window.focus();window.print();}catch(e){}},260);};if(document.fonts&&document.fonts.ready){document.fonts.ready.then(go).catch(go);}else{go();}});})();</' +
-    'script>';
-  const autoPrintHtml = /<\/body>/i.test(html)
-    ? html.replace(/<\/body>/i, autoPrintScript + '</body>')
-    : html + autoPrintScript;
-  const tabBlob = new Blob([autoPrintHtml], { type: 'text/html;charset=utf-8' });
-  const tabUrl = URL.createObjectURL(tabBlob);
 
   const iframeBridgeScript =
     '<script>(function(){try{window.print=function(){if(window.parent&&typeof window.parent.__triggerInAppPrint==="function"){window.parent.__triggerInAppPrint();}};}catch(e){}})();</' +
@@ -19540,17 +19742,17 @@ function openInAppPrintPreview(docHtml, titleText) {
 
   const overlay = document.createElement('div');
   overlay.id = 'inapp-print-overlay';
-  overlay.style.cssText = 'position:fixed;inset:0;z-index:99999;background:rgba(15,23,42,0.78);backdrop-filter:blur(4px);display:flex;align-items:center;justify-content:center;padding:12px;';
+  overlay.style.cssText = 'position:fixed;inset:0;z-index:99999;background:rgba(15,23,42,0.55);backdrop-filter:blur(3px);display:flex;align-items:center;justify-content:center;padding:16px;';
 
   const card = document.createElement('div');
-  card.style.cssText = 'width:100%;max-width:980px;height:92vh;background:#fff;border-radius:14px;overflow:hidden;display:flex;flex-direction:column;box-shadow:0 25px 50px -12px rgba(0,0,0,0.45);border:1px solid #cbd5e1;';
+  card.style.cssText = 'width:100%;max-width:1180px;height:92vh;background:#fff;border-radius:12px;overflow:hidden;display:flex;flex-direction:column;box-shadow:0 20px 45px -12px rgba(15,23,42,0.3);border:1px solid #e2e8f0;position:relative;';
 
   const bar = document.createElement('div');
-  bar.style.cssText = 'padding:10px 16px;background:#0f172a;color:#fff;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;';
+  bar.style.cssText = 'padding:10px 16px;background:#ffffff;color:#0f172a;border-bottom:1px solid #e2e8f0;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;';
 
   const titleEl = document.createElement('div');
-  titleEl.style.cssText = 'font-weight:700;font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;';
-  titleEl.textContent = '🖨️ ' + title;
+  titleEl.style.cssText = 'font-weight:600;font-size:13px;color:#1e293b;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;';
+  titleEl.textContent = title;
 
   const actions = document.createElement('div');
   actions.style.cssText = 'display:flex;align-items:center;gap:8px;flex-wrap:wrap;';
@@ -19558,31 +19760,15 @@ function openInAppPrintPreview(docHtml, titleText) {
   const btnPrint = document.createElement('button');
   btnPrint.type = 'button';
   btnPrint.textContent = '🖨️ បោះពុម្ព / Save PDF';
-  btnPrint.style.cssText = 'padding:7px 14px;background:#2563eb;color:#fff;border:none;border-radius:8px;font-size:12px;font-weight:600;cursor:pointer;';
-
-  const btnOpenTab = document.createElement('a');
-  btnOpenTab.href = tabUrl;
-  btnOpenTab.target = '_blank';
-  btnOpenTab.rel = 'noopener noreferrer';
-  btnOpenTab.textContent = '🌐 បើកផ្ទាំងព្រីន Chrome';
-  btnOpenTab.style.cssText = 'padding:7px 14px;background:#ea580c;color:#fff;border:none;border-radius:8px;font-size:12px;font-weight:600;cursor:pointer;text-decoration:none;display:inline-flex;align-items:center;gap:4px;';
-
-  const btnDownload = document.createElement('button');
-  btnDownload.type = 'button';
-  btnDownload.textContent = '⬇️ ទាញយក HTML';
-  btnDownload.style.cssText = 'padding:7px 14px;background:#059669;color:#fff;border:none;border-radius:8px;font-size:12px;font-weight:600;cursor:pointer;';
+  btnPrint.style.cssText = 'padding:7px 14px;background:#1e40af;color:#fff;border:none;border-radius:8px;font-size:12px;font-weight:600;cursor:pointer;';
 
   const btnClose = document.createElement('button');
   btnClose.type = 'button';
   btnClose.textContent = '✕ បិទ';
-  btnClose.style.cssText = 'padding:7px 12px;background:#334155;color:#fff;border:none;border-radius:8px;font-size:12px;font-weight:600;cursor:pointer;';
-
-  const noticeBar = document.createElement('div');
-  noticeBar.style.cssText = 'padding:6px 16px;background:#fffbeb;border-bottom:1px solid #fde68a;color:#92400e;font-size:11.5px;display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;';
-  noticeBar.innerHTML = '<span>💡 បើ Preview បិទផ្ទាំងព្រីន សូមចុច <b>«🌐 បើកផ្ទាំងព្រីន Chrome»</b> ឬ <b>«⬇️ ទាញយក HTML»</b> (រួចចុច Ctrl+P → Save as PDF)</span>';
+  btnClose.style.cssText = 'padding:7px 12px;background:#f1f5f9;color:#334155;border:1px solid #cbd5e1;border-radius:8px;font-size:12px;font-weight:600;cursor:pointer;';
 
   const iframe = document.createElement('iframe');
-  iframe.style.cssText = 'flex:1;width:100%;border:0;background:#e2e8f0;';
+  iframe.style.cssText = 'flex:1;width:100%;border:0;background:#ffffff;';
   iframe.srcdoc = iframeHtml;
 
   const cleanupDirectPrint = () => {
@@ -19590,17 +19776,57 @@ function openInAppPrintPreview(docHtml, titleText) {
     document.getElementById('__direct_print_style__')?.remove();
   };
 
+  const transformMediaBlocks = (css, rulePrefixRe, keepInner) => {
+    let out = '';
+    let i = 0;
+    while (i < css.length) {
+      const rest = css.slice(i);
+      const m = rest.match(rulePrefixRe);
+      if (!m) {
+        out += rest;
+        break;
+      }
+      const matchStart = i + m.index;
+      out += css.slice(i, matchStart);
+      let cursor = matchStart + m[0].length;
+      let depth = 1;
+      while (cursor < css.length && depth > 0) {
+        if (css[cursor] === '{') depth++;
+        else if (css[cursor] === '}') depth--;
+        cursor++;
+      }
+      if (keepInner) {
+        out += css.slice(matchStart + m[0].length, cursor - 1);
+      }
+      i = cursor;
+    }
+    return out;
+  };
+
   const injectDirectPrintHost = () => {
     cleanupDirectPrint();
     const parsed = new DOMParser().parseFromString(html, 'text/html');
-    const styleTags = Array.from(parsed.querySelectorAll('style')).map(s => s.textContent || '').join('\n');
+    const rawCss = Array.from(parsed.querySelectorAll('style')).map(s => s.textContent || '').join('\n');
+    const pageRules = [];
+    let bodyCss = rawCss.replace(/@page\s*\{[^}]*\}/gi, (match) => {
+      pageRules.push(match);
+      return '';
+    });
+    bodyCss = transformMediaBlocks(bodyCss, /@media\s+screen\s*\{/i, false);
+    bodyCss = transformMediaBlocks(bodyCss, /@media\s+print\s*\{/i, true);
+    bodyCss = bodyCss
+      .replace(/(^|[}\s;])html\s*,\s*body(?=\s*[{,])/gi, '$1#__direct_print_host__')
+      .replace(/(^|[}\s;])body(?=\s*[{,])/gi, '$1#__direct_print_host__')
+      .replace(/(^|[}\s;])html(?=\s*[{,])/gi, '$1#__direct_print_host__');
     const printStyle = document.createElement('style');
     printStyle.id = '__direct_print_style__';
     printStyle.textContent =
+      pageRules.join('\n') + '\n' +
       '#__direct_print_host__ { display:none; } ' +
-      '@media print { body > *:not(#__direct_print_host__) { display:none !important; } ' +
-      '#__direct_print_host__ { display:block !important; position:static !important; width:100% !important; background:#fff !important; } ' +
-      styleTags + ' }';
+      '@media print { html, body { width:100% !important; margin:0 !important; padding:0 !important; background:#fff !important; } ' +
+      'body > *:not(#__direct_print_host__) { display:none !important; } ' +
+      '#__direct_print_host__ { display:block !important; position:static !important; width:100% !important; margin:0 !important; padding:0 !important; background:#fff !important; } ' +
+      bodyCss + ' }';
     const host = document.createElement('div');
     host.id = '__direct_print_host__';
     host.innerHTML = parsed.body?.innerHTML || html;
@@ -19613,7 +19839,6 @@ function openInAppPrintPreview(docHtml, titleText) {
     cleanupDirectPrint();
     delete window.__triggerInAppPrint;
     overlay.remove();
-    setTimeout(() => URL.revokeObjectURL(tabUrl), 5000);
   };
   btnClose.onclick = closeOverlay;
   overlay.onclick = (e) => { if (e.target === overlay) closeOverlay(); };
@@ -19642,32 +19867,15 @@ function openInAppPrintPreview(docHtml, titleText) {
 
     if (!beforePrintFired) {
       cleanupDirectPrint();
-      btnOpenTab.click();
-      noticeBar.style.background = '#ecfdf5';
-      noticeBar.style.borderBottomColor = '#a7f3d0';
-      noticeBar.style.color = '#065f46';
-      noticeBar.innerHTML = '<span>✅ <b>បានបើកផ្ទាំងព្រីន Chrome ថ្មីរួចរាល់!</b> (ប្រសិនបើ Browser ទប់ស្កាត់ Tab ថ្មី សូមចុចប៊ូតុង <b>«🌐 បើកផ្ទាំងព្រីន Chrome»</b> ដោយផ្ទាល់)</span>';
     }
   };
 
   window.__triggerInAppPrint = triggerSmartPrint;
   btnPrint.onclick = triggerSmartPrint;
 
-  btnDownload.onclick = () => {
-    const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = (title.replace(/[^a-zA-Z0-9_-]+/g, '_') || 'document') + '.html';
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
-  };
-
-  actions.append(btnPrint, btnOpenTab, btnDownload, btnClose);
+  actions.append(btnPrint, btnClose);
   bar.append(titleEl, actions);
-  card.append(bar, noticeBar, iframe);
+  card.append(bar, iframe);
   overlay.append(card);
   document.body.appendChild(overlay);
   return overlay;
@@ -19677,6 +19885,12 @@ function openInAppPrintPreview(docHtml, titleText) {
   const nativeOpen = window.open.bind(window);
   window.open = function(url, target, features) {
     if ((!url || url === 'about:blank') && (!target || target === '_blank')) {
+      if (window.self === window.top) {
+        try {
+          const nativeWin = nativeOpen(url || '', target || '_blank', features);
+          if (nativeWin) return nativeWin;
+        } catch (e) {}
+      }
       const vDoc = {
         _buf: '',
         fonts: { ready: Promise.resolve() },
