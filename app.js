@@ -932,6 +932,8 @@ const TRANSLATIONS = {
     empLicenseStatus: 'ស្ថានភាពប័ណ្ណបើកបរ',
     empLicenseExpiry: 'ថ្ងៃផុតកំណត់ប័ណ្ណ',
     empPlateNo: 'ស្លាកលេខរថយន្ត',
+    empCarName: 'ឈ្មោះឡាន',
+    empBank: 'ធនាគារ',
     empBankName: 'ឈ្មោះធនាគារ',
     empBankAccount: 'លេខគណនីធនាគារ',
     empEmergencyName: 'ឈ្មោះអ្នកទំនាក់ទំនងបន្ទាន់',
@@ -1412,6 +1414,8 @@ const TRANSLATIONS = {
     empLicenseStatus: 'License Status',
     empLicenseExpiry: 'License Expiry',
     empPlateNo: 'Plate Number',
+    empCarName: 'Car / Truck Name',
+    empBank: 'Bank',
     empBankName: 'Bank Name',
     empBankAccount: 'Bank Account No.',
     empEmergencyName: 'Emergency Contact Name',
@@ -2012,6 +2016,7 @@ function applyStaticTranslations() {
 
 function setLanguage(lang) {
   currentLang = lang === 'en' ? 'en' : 'km';
+  window.currentLang = currentLang;
   localStorage.setItem('hr_lang', currentLang);
   applyStaticTranslations();
 
@@ -2019,11 +2024,13 @@ function setLanguage(lang) {
   if (currentPage && typeof showPage === 'function') {
     showPage(currentPage);
   }
+  window.dispatchEvent(new CustomEvent('hr-db-updated'));
   toast(currentLang === 'km' ? '✅ បានប្តូរទៅភាសាខ្មែរ' : '✅ Switched to English');
 }
 
 function initLanguage() {
   currentLang = localStorage.getItem('hr_lang') || 'km';
+  window.currentLang = currentLang;
   applyStaticTranslations();
 }
 
@@ -2420,6 +2427,9 @@ const DB = {
 };
 let currentUser = null;
 let charts = {};
+window.DB = DB;
+window.currentLang = currentLang;
+window.currentUser = currentUser;
 
 function syncMasterCatalogs() {
   if (!Array.isArray(DB.assetConditions) || !DB.assetConditions.length) {
@@ -2811,7 +2821,7 @@ function createInitialData() {
       branch_id: 1, manager_id: e.manager,
       hire_date: e.hire, employment_type: 'full_time', status: 'active',
       base_salary: e.salary, salary_currency: 'USD',
-      bank_account: '', bank_name: '',
+      bank_account: '', bank_name: '', car_name: '', plate_no: '',
       education: [], skills: ['Communication'], employment_history: [],
       documents: [], photo: null, insurances: [],
       created_at: new Date().toISOString()
@@ -3323,8 +3333,10 @@ function verifyOTP(event) {
     _pending2FA = null;
 
     currentUser = loggedUser;
+    window.currentUser = currentUser;
     sessionStorage.setItem(SESSION_KEY, JSON.stringify(currentUser));
     sessionStorage.setItem(ACTIVITY_KEY, Date.now().toString());
+    window.dispatchEvent(new CustomEvent('hr-db-updated'));
     if (typeof startSessionTimer === 'function') startSessionTimer();
 
     if (typeof closeModal === 'function') closeModal();
@@ -3409,8 +3421,10 @@ async function doLogin(event) {
     const cfg2FA = getEmailJSConfig();
     if (!cfg2FA.enabled) {
       currentUser = matchedUser;
+      window.currentUser = currentUser;
       sessionStorage.setItem(SESSION_KEY, JSON.stringify(currentUser));
       sessionStorage.setItem(ACTIVITY_KEY, Date.now().toString());
+      window.dispatchEvent(new CustomEvent('hr-db-updated'));
       if (typeof startSessionTimer === 'function') startSessionTimer();
       document.getElementById('loginScreen').classList.add('hidden');
       document.getElementById('appScreen').classList.remove('hidden');
@@ -3451,6 +3465,7 @@ function doLogout(auto = false) {
   if (!auto && !confirm(currentLang === 'km' ? 'តើអ្នកចង់ចាកចេញពីប្រព័ន្ធមែនទេ?' : 'Sign out of the system?')) return;
   if (currentUser) logAudit(currentUser.id, 'LOGOUT', 'auth', null, auto ? 'Auto logout' : 'Logout');
   currentUser = null;
+  window.currentUser = null;
   sessionStorage.removeItem(SESSION_KEY);
   sessionStorage.removeItem(ACTIVITY_KEY);
   clearTimeout(sessionTimer);
@@ -3529,6 +3544,38 @@ function renderDashboard() {
         <div><div class="text-sm text-slate-500">${t('dashActiveContract')}</div><div class="text-2xl font-bold">${DB.contracts.filter(c => c.status === 'active').length}</div><div class="text-xs text-blue-500">${t('dashClick')} →</div></div>
       </div>
     </div>
+
+    ${(() => {
+      const km = currentLang === 'km';
+      const activeList = DB.employees.filter(e => e.status !== 'resigned' && e.status !== 'terminated');
+      const bankLinked = activeList.filter(e => (e.bank_name && String(e.bank_name).trim()) || (e.bank_account && String(e.bank_account).trim()));
+      const vehicleLinked = activeList.filter(e => (e.car_name && String(e.car_name).trim()) || (e.plate_no && String(e.plate_no).trim()));
+      return `
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-4 mb-6">
+          <div onclick="showPage('employees')" class="card card-click flex items-center justify-between gap-4">
+            <div class="flex items-center gap-4">
+              <div class="w-12 h-12 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center text-2xl">🏦</div>
+              <div>
+                <div class="text-sm text-slate-500">${km ? 'បុគ្គលិកភ្ជាប់គណនីធនាគារ' : 'Staff with Bank Account'}</div>
+                <div class="text-2xl font-bold text-emerald-700 font-mono-num">${bankLinked.length} <span class="text-xs font-normal text-slate-500">/ ${activeList.length}</span></div>
+              </div>
+            </div>
+            <div class="text-xs text-blue-600 font-medium">${t('dashClick')} →</div>
+          </div>
+          <div onclick="showPage('employees')" class="card card-click flex items-center justify-between gap-4">
+            <div class="flex items-center gap-4">
+              <div class="w-12 h-12 rounded-xl bg-amber-50 text-amber-600 flex items-center justify-center text-2xl">🚗</div>
+              <div>
+                <div class="text-sm text-slate-500">${km ? 'បុគ្គលិកមានឈ្មោះឡាន & ស្លាកលេខ' : 'Staff Assigned Cars & Plates'}</div>
+                <div class="text-2xl font-bold text-amber-700 font-mono-num">${vehicleLinked.length} <span class="text-xs font-normal text-slate-500">/ ${activeList.length}</span></div>
+                ${vehicleLinked.length ? `<div class="text-[11px] text-slate-500 mt-0.5 truncate max-w-xs">${vehicleLinked.slice(0, 3).map(v => escapeHtml([v.car_name, v.plate_no].filter(Boolean).join(' · '))).join(' | ')}</div>` : ''}
+              </div>
+            </div>
+            <div class="text-xs text-blue-600 font-medium">${t('dashClick')} →</div>
+          </div>
+        </div>
+      `;
+    })()}
 
     ${(() => {
       const bStats = computeOverallBudgetStats();
@@ -3703,6 +3750,10 @@ function importEmployeesExcel(input) {
             status: 'active',
             base_salary: +row['Salary'] || 0,
             salary_currency: 'USD',
+            bank_name: String(row['BankName'] || row['bank_name'] || row['ឈ្មោះធនាគារ'] || row['ធនាគារ'] || '').trim(),
+            bank_account: String(row['BankAccount'] || row['bank_account'] || row['លេខគណនីធនាគារ'] || row['លេខគណនី'] || '').trim(),
+            car_name: String(row['CarName'] || row['car_name'] || row['ឈ្មោះឡាន'] || '').trim(),
+            plate_no: String(row['PlateNo'] || row['plate_no'] || row['ស្លាកលេខរថយន្ត'] || row['ស្លាកលេខ'] || '').trim(),
             education: [], skills: [], employment_history: [],
             documents: [], photo: null, insurances: [],
             created_at: new Date().toISOString()
@@ -3754,10 +3805,13 @@ function renderEmployees() {
   const activeEmps = DB.employees.filter(e => e.status !== 'resigned' && e.status !== 'terminated');
   const nssfCount = activeEmps.filter(hasEmpNssf).length;
   const taxCount = activeEmps.filter(hasEmpTax).length;
+  const bankCount = activeEmps.filter(e => (e.bank_name && String(e.bank_name).trim()) || (e.bank_account && String(e.bank_account).trim())).length;
+  const vehEmpCount = activeEmps.filter(e => (e.car_name && String(e.car_name).trim()) || (e.plate_no && String(e.plate_no).trim())).length;
+  const isKm = currentLang === 'km';
 
   document.getElementById('pageContent').innerHTML = `
     <div class="card">
-      <div class="grid grid-cols-2 md:grid-cols-6 gap-3 mb-4">
+      <div class="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-8 gap-3 mb-4">
         <div class="text-center p-3 bg-blue-50 rounded-lg">
           <div class="text-xl font-bold text-blue-600">${DB.employees.length}</div>
           <div class="text-xs text-slate-500">${t('dashTotalEmp')}</div>
@@ -3765,6 +3819,14 @@ function renderEmployees() {
         <div class="text-center p-3 bg-green-50 rounded-lg">
           <div class="text-xl font-bold text-green-600">${DB.employees.filter(e => e.status === 'active').length}</div>
           <div class="text-xs text-slate-500">${t('stActive')}</div>
+        </div>
+        <div class="text-center p-3 bg-emerald-50 rounded-lg">
+          <div class="text-xl font-bold text-emerald-600">${bankCount}</div>
+          <div class="text-xs text-slate-500">🏦 ${isKm ? 'មានធនាគារ' : 'Has Bank'}</div>
+        </div>
+        <div class="text-center p-3 bg-indigo-50 rounded-lg">
+          <div class="text-xl font-bold text-indigo-600">${vehEmpCount}</div>
+          <div class="text-xs text-slate-500">🚗 ${isKm ? 'មានរថយន្ត/ស្លាកលេខ' : 'Has Car/Plate'}</div>
         </div>
         <div class="text-center p-3 bg-cyan-50 rounded-lg">
           <div class="text-xl font-bold text-cyan-600">${nssfCount}</div>
@@ -3786,7 +3848,7 @@ function renderEmployees() {
 
       <div class="flex flex-wrap justify-between items-center gap-3 mb-4">
         <div class="flex gap-2 flex-wrap">
-          <input id="empSearch" oninput="debounceFilterEmployees()" placeholder="ស្វែងរកឈ្មោះ, លេខ ប.ស.ស, លេខពន្ធ..." class="input" style="width:240px;">
+          <input id="empSearch" oninput="debounceFilterEmployees()" placeholder="${isKm ? 'ស្វែងរកឈ្មោះ, ធនាគារ, ឈ្មោះឡាន, ស្លាកលេខ...' : 'Search name, bank, car, plate...'}" class="input" style="width:260px;">
           <select id="empStatusF" onchange="empPage=1;filterEmployees()" class="input" style="width:150px;">
             <option value="">${t('empAllStatus')}</option>
             ${renderCatalogOptions(MASTER_CATALOGS.empStatus)}
@@ -3856,8 +3918,9 @@ function renderEmployees() {
               <th class="text-left p-3">${t('empName')}</th>
               <th class="text-left p-3">${t('empDept')}</th>
               <th class="text-left p-3">${t('empPosition')}</th>
+              <th class="text-left p-3">🏦 ${t('empBank')}</th>
               <th class="text-left p-3">ប.ស.ស & ប្រកាសពន្ធ</th>
-              <th class="text-left p-3">ផ្លូវ / រថយន្ត</th>
+              <th class="text-left p-3">🚗 រថយន្ត / ស្លាកលេខ</th>
               <th class="text-left p-3">${t('empServiceYears')}</th>
               <th class="text-left p-3">${t('empStatus')}</th>
               <th class="text-center p-3">📎 ${t('documents')}</th>
@@ -3913,7 +3976,7 @@ function getFilteredEmployeesList() {
     const routeText = e.route_type ? getCatalogLabel(MASTER_CATALOGS.routeType, e.route_type, '') : '';
     const truckText = e.truck_type ? getCatalogLabel(MASTER_CATALOGS.truckType, e.truck_type, '') : '';
     const nssfNo = getEmpNssfNo(e);
-    const searchString = `${e.full_name} ${e.employee_id} ${e.code} ${nssfNo} ${e.tax_name || ''} ${e.tax_tin || ''} ${routeText} ${truckText} ${yearsOfService}`.toLowerCase();
+    const searchString = `${e.full_name} ${e.employee_id} ${e.code} ${nssfNo} ${e.tax_name || ''} ${e.tax_tin || ''} ${e.bank_name || ''} ${e.bank_account || ''} ${e.car_name || ''} ${e.plate_no || ''} ${routeText} ${truckText} ${yearsOfService}`.toLowerCase();
 
     const m = !q || searchString.includes(q);
     const matchStatus = !st || e.status === st;
@@ -3959,8 +4022,11 @@ function filterEmployees() {
 
   document.getElementById('empTableBody').innerHTML = paginated.map(e => {
     const svc = getServiceDuration(e.hire_date);
-    const routeLabel = e.route_type ? ('🛣️ ' + escapeHtml(getCatalogLabel(MASTER_CATALOGS.routeType, e.route_type))) : '-';
+    const routeLabel = e.route_type ? ('🛣️ ' + escapeHtml(getCatalogLabel(MASTER_CATALOGS.routeType, e.route_type))) : '';
     const truckLabel = e.truck_type ? ('🚚 ' + escapeHtml(getCatalogLabel(MASTER_CATALOGS.truckType, e.truck_type))) : '';
+    const carLabel = e.car_name ? ('🚗 ' + escapeHtml(e.car_name)) : '';
+    const plateLabel = e.plate_no ? (`<span class="inline-block px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 font-mono font-bold text-[11px]">🔢 ${escapeHtml(e.plate_no)}</span>`) : '';
+    const vehicleLines = [carLabel, plateLabel, truckLabel, routeLabel].filter(Boolean);
     const empNssf = hasEmpNssf(e);
     const nssfNo = getEmpNssfNo(e);
     const empTax = hasEmpTax(e);
@@ -3978,6 +4044,10 @@ function filterEmployees() {
       <td class="p-3">${escapeHtml(getDeptName(e.department_id))}</td>
       <td class="p-3">${escapeHtml(getPosName(e.position_id))}</td>
       <td class="p-3 text-xs leading-5">
+        <div class="${e.bank_name ? 'font-semibold text-emerald-700' : 'text-slate-400'}">${e.bank_name ? '🏦 ' + escapeHtml(e.bank_name) : '-'}</div>
+        ${e.bank_account ? `<div class="font-mono text-[11px] text-slate-600">${escapeHtml(e.bank_account)}</div>` : ''}
+      </td>
+      <td class="p-3 text-xs leading-5">
         <div class="${empNssf ? 'text-cyan-700 font-semibold' : 'text-slate-400'}">
           ប.ស.ស: ${empNssf ? (escapeHtml(nssfNo) || 'មាន') : 'គ្មាន'}
         </div>
@@ -3985,7 +4055,7 @@ function filterEmployees() {
           ពន្ធ: ${empTax ? escapeHtml(e.tax_name || e.tax_tin || 'ប្រកាសពន្ធ') : 'មិនទាន់ប្រកាស'}
         </div>
       </td>
-      <td class="p-3 text-xs">${routeLabel}${truckLabel ? '<br>' + truckLabel : ''}</td>
+      <td class="p-3 text-xs leading-5">${vehicleLines.length ? vehicleLines.join('<br>') : '<span class="text-slate-400">-</span>'}</td>
       <td class="p-3 text-xs font-medium ${svc.years >= 1 ? 'text-blue-600' : 'text-slate-500'}">${calculateYearsOfService(e.hire_date)}</td>
       <td class="p-3">${statusBadge(e.status)}</td>
       <td class="p-3 text-center">${renderDocBadges(e.documents, e.id)}</td>
@@ -3996,7 +4066,7 @@ function filterEmployees() {
         ${canDelete() ? `<button onclick="deleteEmp(${e.id})" class="text-red-600 hover:bg-red-50 px-2 py-1 rounded text-xs" title="${t('delete')}">🗑</button>` : ''}
       </td>
     </tr>`;
-  }).join('') || `<tr><td colspan="12" class="text-center p-8 text-slate-400">${t('empNoData')}</td></tr>`;
+  }).join('') || `<tr><td colspan="13" class="text-center p-8 text-slate-400">${t('empNoData')}</td></tr>`;
 
   let pag = `<div class="text-sm text-slate-500">${t('empShowing')} ` + (total ? start + 1 : 0) + '-' + Math.min(start + empLimit, total) + ' ' + t('empOf') + ' ' + total + '</div><div class="pagination">';
   pag += `<button onclick="empPage=1;filterEmployees()" ${empPage === 1 ? 'disabled' : ''}>«</button>`;
@@ -4043,7 +4113,7 @@ function exportEmployeesReportExcel() {
     const routeText = e.route_type ? getCatalogLabel(MASTER_CATALOGS.routeType, e.route_type, '') : '';
     const truckText = e.truck_type ? getCatalogLabel(MASTER_CATALOGS.truckType, e.truck_type, '') : '';
     const nssfNo = _getNssfNo(e);
-    const searchString = `${e.full_name} ${e.employee_id} ${e.code} ${nssfNo} ${e.tax_name || ''} ${e.tax_tin || ''} ${routeText} ${truckText} ${yearsOfService}`.toLowerCase();
+    const searchString = `${e.full_name} ${e.employee_id} ${e.code} ${nssfNo} ${e.tax_name || ''} ${e.tax_tin || ''} ${e.bank_name || ''} ${e.bank_account || ''} ${e.car_name || ''} ${e.plate_no || ''} ${routeText} ${truckText} ${yearsOfService}`.toLowerCase();
 
     const m = !q || searchString.includes(q);
     const matchStatus = !st || e.status === st;
@@ -4085,7 +4155,7 @@ function exportEmployeesReportExcel() {
     'ឈ្មោះអ្នកបន្ទាន់', 'ត្រូវជាមួយ', 'ទូរស័ព្ទបន្ទាន់', 'ចំនួនកូនប្រុស', 'ចំនួនកូនស្រី',
     'ការសិក្សា', 'ជំនាញ',
     'សាខា', 'ផ្នែក', 'មុខតំណែង', 'កម្រិត', 'ថ្ងៃចូលបម្រើការងារ', 'អាយុកាលការងារ', 'ស្ថានភាព',
-    'ប្រាក់ខែគោល', 'ប្រភេទផ្លូវ', 'ប្រភេទឡាន',
+    'ប្រាក់ខែគោល', 'ឈ្មោះធនាគារ', 'លេខគណនីធនាគារ', 'ប្រភេទផ្លូវ', 'ប្រភេទឡាន', 'ឈ្មោះឡាន', 'ស្លាកលេខរថយន្ត',
     'មាន ប.ស.ស', 'លេខ ប.ស.ស', 'ប្រកាសពន្ធ', 'ឈ្មោះប្រកាសពន្ធ', 'លេខពន្ធ (TIN)',
     'ធានារ៉ាប់រង', 'ប្រវត្តិការងារ'
   ] : [
@@ -4095,7 +4165,7 @@ function exportEmployeesReportExcel() {
     'Emergency Name', 'Relationship', 'Emergency Phone', 'Sons', 'Daughters',
     'Education', 'Skills',
     'Branch', 'Department', 'Position', 'Grade', 'Hire Date', 'Tenure', 'Status',
-    'Base Salary', 'Route Type', 'Truck Type',
+    'Base Salary', 'Bank Name', 'Bank Account', 'Route Type', 'Truck Type', 'Car / Truck Name', 'Plate Number',
     'Has NSSF', 'NSSF No.', 'Tax Declared', 'Tax Name', 'TIN',
     'Insurance', 'Employment History'
   ];
@@ -4141,8 +4211,12 @@ function exportEmployeesReportExcel() {
       calculateYearsOfService(e.hire_date),
       getCatalogLabel(MASTER_CATALOGS.empStatus, e.status, e.status || ''),
       parseFloat(e.base_salary || 0).toFixed(2),
+      e.bank_name || '',
+      e.bank_account || '',
       e.route_type ? getCatalogLabel(MASTER_CATALOGS.routeType, e.route_type, '-') : '-',
       e.truck_type ? getCatalogLabel(MASTER_CATALOGS.truckType, e.truck_type, '-') : '-',
+      e.car_name || '',
+      e.plate_no || '',
       _hasNssf(e) ? 'មាន' : 'គ្មាន',
       _getNssfNo(e) || '',
       _hasTax(e) ? 'ប្រកាសពន្ធរួច' : 'មិនទាន់',
@@ -4169,16 +4243,16 @@ function exportEmployeesReportExcel() {
     { wch: 15 }, { wch: 15 }, { wch: 14 }, { wch: 15 }, { wch: 15 }, { wch: 14 },
     { wch: 15 }, { wch: 15 }, { wch: 25 }, { wch: 30 }, { wch: 20 }, { wch: 15 }, { wch: 15 },
     { wch: 10 }, { wch: 10 }, { wch: 40 }, { wch: 30 }, { wch: 22 }, { wch: 30 }, { wch: 30 },
-    { wch: 10 }, { wch: 15 }, { wch: 18 }, { wch: 14 }, { wch: 12 }, { wch: 16 }, { wch: 16 },
+    { wch: 10 }, { wch: 15 }, { wch: 18 }, { wch: 14 }, { wch: 12 }, { wch: 18 }, { wch: 18 }, { wch: 16 }, { wch: 16 }, { wch: 20 }, { wch: 18 },
     { wch: 12 }, { wch: 16 }, { wch: 15 }, { wch: 22 }, { wch: 16 },
     { wch: 30 }, { wch: 40 }
   ];
 
   ws['!merges'] = [
-    { s: { r: 0, c: 0 }, e: { r: 0, c: 41 } },
-    { s: { r: 1, c: 0 }, e: { r: 1, c: 41 } },
-    { s: { r: 2, c: 0 }, e: { r: 2, c: 41 } },
-    { s: { r: 3, c: 0 }, e: { r: 3, c: 41 } }
+    { s: { r: 0, c: 0 }, e: { r: 0, c: 45 } },
+    { s: { r: 1, c: 0 }, e: { r: 1, c: 45 } },
+    { s: { r: 2, c: 0 }, e: { r: 2, c: 45 } },
+    { s: { r: 3, c: 0 }, e: { r: 3, c: 45 } }
   ];
 
   const wb = XLSX.utils.book_new();
@@ -4215,7 +4289,7 @@ function openEmpForm(id) {
       <button type="button" class="tab-btn" onclick="switchTab(event, 'tab-family')">👨‍👩‍👧 ${isKm ? 'គ្រួសារ' : 'Family'}</button>
       <button type="button" class="tab-btn" onclick="switchTab(event, 'tab-education')">🎓 ${t('empEducation')}</button>
       <button type="button" class="tab-btn" onclick="switchTab(event, 'tab-skills')">🎯 ${t('empSkills')}</button>
-      <button type="button" class="tab-btn" onclick="switchTab(event, 'tab-employment')">💼 ${t('empTabWork')}</button>
+      <button type="button" id="empTabWorkBtn" class="tab-btn" onclick="switchTab(event, 'tab-employment')">💼 ${t('empTabWork')} · 🏦 ${t('empTabBank')} & 🚗</button>
       <button type="button" class="tab-btn" onclick="switchTab(event, 'tab-insurance')">🛡️ ${isKm ? 'ធានារ៉ាប់រង' : 'Insurance'}</button>
       <button type="button" class="tab-btn" onclick="switchTab(event, 'tab-history')">📜 ${t('empHistory')}</button>
       <button type="button" class="tab-btn" onclick="switchTab(event, 'tab-documents')">📎 ${t('empTabDocs')}</button>
@@ -4256,6 +4330,16 @@ function openEmpForm(id) {
           <div><label class="text-sm font-medium">${t('empLicenseStatus')}</label>
             <select id="f_dl_status" class="input">${renderCatalogOptions(MASTER_CATALOGS.licenseStatus, emp.driving_license_status || 'none')}</select>
           </div>
+        </div>
+
+        <div class="mt-5 p-3.5 rounded-lg border border-emerald-200 bg-emerald-50/70 flex flex-wrap items-center justify-between gap-3">
+          <div class="text-xs text-emerald-900">
+            <span class="font-bold">🏦 ${isKm ? 'ធនាគារ' : 'Bank'} & 🚗 ${isKm ? 'ឈ្មោះឡាន / ស្លាកលេខរថយន្ត' : 'Car Name / Plate No.'}:</span>
+            <span class="text-emerald-700 ml-1">${escapeHtml([emp.bank_name, emp.bank_account, emp.car_name, emp.plate_no].filter(Boolean).join(' · ') || (isKm ? 'បំពេញនៅក្នុង Tab ការងារ · ធនាគារ & រថយន្ត' : 'Fill in Employment · Bank & Vehicle tab'))}</span>
+          </div>
+          <button type="button" onclick="document.getElementById('empTabWorkBtn')?.click();setTimeout(()=>document.getElementById('f_bank_name')?.focus(),80);" class="btn btn-primary btn-sm">
+            ${isKm ? 'បំពេញធនាគារ & រថយន្ត →' : 'Edit Bank & Vehicle →'}
+          </button>
         </div>
       </div>
 
@@ -4397,8 +4481,61 @@ function openEmpForm(id) {
             <select id="f_truck_type" class="input">${renderCatalogOptions(MASTER_CATALOGS.truckType, emp.truck_type || '', false, t('selectPrompt'))}</select>
           </div>
         </div>
-      </div>
-      <div class="col-span-full mt-2 p-3 bg-slate-50 border rounded-lg">
+
+        <div class="col-span-full mt-4 p-4 bg-emerald-50/70 border border-emerald-200 rounded-lg">
+          <div class="font-bold text-sm text-emerald-800 mb-3">🏦 ${isKm ? 'ព័ត៌មានធនាគារ (Bank Information)' : 'Bank Information'}</div>
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div>
+              <label class="text-sm font-medium">${t('empBankName')}</label>
+              <input id="f_bank_name" list="empBankSuggestions" class="input" value="${escapeHtml(emp.bank_name || '')}" placeholder="${isKm ? 'ឧ. ABA Bank, ACLEDA Bank, Wing Bank...' : 'e.g. ABA Bank, ACLEDA Bank...'}">
+              <datalist id="empBankSuggestions">
+                <option value="ABA Bank">
+                <option value="ACLEDA Bank">
+                <option value="Wing Bank">
+                <option value="Canadia Bank">
+                <option value="Sathapana Bank">
+                <option value="Phillip Bank">
+                <option value="Prince Bank">
+                <option value="FTB Bank">
+                <option value="Chip Mong Bank">
+                <option value="Vattanac Bank">
+              </datalist>
+            </div>
+            <div>
+              <label class="text-sm font-medium">${t('empBankAccount')}</label>
+              <input id="f_bank_account" class="input font-mono" value="${escapeHtml(emp.bank_account || '')}" placeholder="${isKm ? 'ឧ. 001 234 567' : 'e.g. 001 234 567'}">
+            </div>
+          </div>
+        </div>
+
+        <div class="col-span-full mt-4 p-4 bg-amber-50/70 border border-amber-200 rounded-lg">
+          <div class="font-bold text-sm text-amber-800 mb-3">🚗 ${isKm ? 'ព័ត៌មានរថយន្តប្រចាំបុគ្គលិក (Vehicle / Fleet)' : 'Assigned Vehicle Information'}</div>
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div>
+              <label class="text-sm font-medium">${t('empCarName')}</label>
+              <input id="f_car_name" list="empCarSuggestions" class="input" value="${escapeHtml(emp.car_name || '')}" placeholder="${isKm ? 'ឧ. Hino 500, Hyundai Mighty, Isuzu...' : 'e.g. Hino 500, Hyundai Mighty...'}">
+              <datalist id="empCarSuggestions">
+                <option value="Hino 500">
+                <option value="Hino 700">
+                <option value="Hyundai Mighty">
+                <option value="Hyundai Xcient">
+                <option value="Isuzu NPR">
+                <option value="Isuzu FVR">
+                <option value="Dongfeng">
+                <option value="Howo Sinotruk">
+                <option value="Fuso Fighter">
+                <option value="Toyota Hilux">
+                <option value="Ford Ranger">
+              </datalist>
+            </div>
+            <div>
+              <label class="text-sm font-medium">${t('empPlateNo')}</label>
+              <input id="f_plate_no" class="input font-mono font-bold" value="${escapeHtml(emp.plate_no || '')}" placeholder="${isKm ? 'ឧ. ភ្នំពេញ 3A-8899' : 'e.g. PP 3A-8899'}">
+            </div>
+          </div>
+        </div>
+
+        <div class="col-span-full mt-4 p-3 bg-slate-50 border rounded-lg">
             <div class="font-bold text-sm text-slate-700 mb-3">🧾 ប.ស.ស (NSSF) និង បុគ្គលិកប្រកាសពន្ធ (Tax Declaration)</div>
             <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
               <label class="flex items-center gap-2 text-sm font-medium cursor-pointer">
@@ -4440,7 +4577,8 @@ function openEmpForm(id) {
                 <input id="f_tax_children" type="number" min="0" class="input" value="${emp.tax_children || 0}">
               </div>
             </div>
-          </div>
+        </div>
+      </div>
       <div id="tab-insurance" class="tab-content hidden">
         <div class="flex justify-between items-center mb-3">
           <h4 class="font-bold text-slate-700">🛡️ ${isKm ? 'ធានារ៉ាប់រង និង ប.ស.ស' : 'Insurance & NSSF'}</h4>
@@ -5179,6 +5317,10 @@ current_address: document.getElementById('f_addr')?.value || '',
       photo: window._tempPhoto,
       route_type: document.getElementById('f_route_type').value,
       truck_type: document.getElementById('f_truck_type').value,
+      bank_name: document.getElementById('f_bank_name')?.value.trim() || '',
+      bank_account: document.getElementById('f_bank_account')?.value.trim() || '',
+      car_name: document.getElementById('f_car_name')?.value.trim() || '',
+      plate_no: document.getElementById('f_plate_no')?.value.trim() || '',
       has_nssf: document.getElementById('f_has_nssf')?.checked || !!(document.getElementById('f_nssf_no')?.value.trim()),
       nssf_no: document.getElementById('f_nssf_no')?.value.trim() || '',
       nssf_date: document.getElementById('f_nssf_date')?.value || '',
@@ -5316,12 +5458,18 @@ function viewEmpProfile(id) {
           <div class="info-row"><span class="info-label">${t('empServiceYears')}</span><span class="info-value text-blue-600 font-bold">${calculateYearsOfService(e.hire_date)}</span></div>
           <div class="info-row"><span class="info-label">${t('empRouteType')}</span><span class="info-value">${e.route_type ? escapeHtml(getCatalogLabel(MASTER_CATALOGS.routeType, e.route_type, '-')) : '-'}</span></div>
           <div class="info-row"><span class="info-label">${t('empTruckType')}</span><span class="info-value">${e.truck_type ? escapeHtml(getCatalogLabel(MASTER_CATALOGS.truckType, e.truck_type, '-')) : '-'}</span></div>
+          <div class="info-row"><span class="info-label">${t('empCarName')}</span><span class="info-value">${escapeHtml(e.car_name || '-')}</span></div>
+          <div class="info-row"><span class="info-label">${t('empPlateNo')}</span><span class="info-value font-mono font-bold text-amber-700">${escapeHtml(e.plate_no || '-')}</span></div>
         </div>
       </div>
 
       <div class="card">
-        <h3 class="font-bold mb-3 pb-2 border-b">💰 ${t('salary')}</h3>
-        <div class="info-row"><span class="info-label">${t('payBase')}</span><span class="info-value text-lg text-green-600">$${e.base_salary || 0}</span></div>
+        <h3 class="font-bold mb-3 pb-2 border-b">💰 ${t('salary')} & 🏦 ${t('empBank')}</h3>
+        <div class="space-y-1">
+          <div class="info-row"><span class="info-label">${t('payBase')}</span><span class="info-value text-lg text-green-600">$${e.base_salary || 0}</span></div>
+          <div class="info-row"><span class="info-label">${t('empBankName')}</span><span class="info-value">${escapeHtml(e.bank_name || '-')}</span></div>
+          <div class="info-row"><span class="info-label">${t('empBankAccount')}</span><span class="info-value font-mono">${escapeHtml(e.bank_account || '-')}</span></div>
+        </div>
       </div>
     </div>
 
@@ -5463,6 +5611,8 @@ function printEmployeeContract(empId) {
     }
 
     const endDateObj = addMonthsSafe(startDateObj, 12);
+    // បញ្ចប់រយៈពេល ០១ ឆ្នាំពេញ (ឧ. ០១/០១/២០២៦ ដល់ ៣១/១២/២០២៦)
+    endDateObj.setDate(endDateObj.getDate() - 1);
 
     return {
       sign: formatKhmerDate(signDateObj),
@@ -6635,16 +6785,24 @@ function printProfilePDF(id) {
           </div>
           <div class="info-pair">
             <span class="info-label">ប្រភេទផ្លូវ:</span>
-            <span class="info-value">${e.route_type === 'long' ? 'ផ្លូវវែង' : e.route_type === 'short' ? 'ផ្លូវខ្លី' : '-'}</span>
+            <span class="info-value">${e.route_type ? escapeHtml(getCatalogLabel(MASTER_CATALOGS.routeType, e.route_type, '-')) : '-'}</span>
           </div>
           <div class="info-pair">
             <span class="info-label">ប្រភេទឡាន:</span>
-            <span class="info-value">${e.truck_type === '6_wheels' ? 'កង់ ៦' : e.truck_type === '10_wheels' ? 'កង់ ១០' : e.truck_type === 'container' ? 'កុងតឺន័រ' : e.truck_type === 'other' ? 'ផ្សេងៗ' : '-'}</span>
+            <span class="info-value">${e.truck_type ? escapeHtml(getCatalogLabel(MASTER_CATALOGS.truckType, e.truck_type, '-')) : '-'}</span>
+          </div>
+          <div class="info-pair">
+            <span class="info-label">ឈ្មោះឡាន:</span>
+            <span class="info-value">${escapeHtml(e.car_name || '-')}</span>
+          </div>
+          <div class="info-pair">
+            <span class="info-label">ស្លាកលេខរថយន្ត:</span>
+            <span class="info-value">${escapeHtml(e.plate_no || '-')}</span>
           </div>
         </div>
         
         <div class="info-card">
-          <h3>💰 ប្រាក់ខែ & ធានារ៉ាប់រង</h3>
+          <h3>💰 ប្រាក់ខែ ធនាគារ & ធានារ៉ាប់រង</h3>
           <div class="info-pair">
             <span class="info-label">ប្រាក់ខែគោល:</span>
             <span class="info-value money">$${parseFloat(e.base_salary || 0).toFixed(2)}</span>
@@ -6652,6 +6810,14 @@ function printProfilePDF(id) {
           <div class="info-pair">
             <span class="info-label">រូបិយប័ណ្ណ:</span>
             <span class="info-value">${e.salary_currency || 'USD'}</span>
+          </div>
+          <div class="info-pair">
+            <span class="info-label">ធនាគារ:</span>
+            <span class="info-value">${escapeHtml(e.bank_name || '-')}</span>
+          </div>
+          <div class="info-pair">
+            <span class="info-label">លេខគណនី:</span>
+            <span class="info-value">${escapeHtml(e.bank_account || '-')}</span>
           </div>
           <div class="info-pair">
             <span class="info-label">ធានារ៉ាប់រង:</span>
@@ -6865,7 +7031,7 @@ function exportEmployeesReportPDF2() {
     const routeText = e.route_type === 'long' ? 'ផ្លូវវែង' : e.route_type === 'short' ? 'ផ្លូវខ្លី' : '';
     const truckText = e.truck_type === '6_wheels' ? 'កង់ ៦' : e.truck_type === '10_wheels' ? 'កង់ ១០' : e.truck_type === 'container' ? 'កុងតឺន័រ' : '';
     const nssfNo = _getNssfNo(e);
-    const searchString = `${e.full_name} ${e.employee_id} ${e.code} ${nssfNo} ${e.tax_name || ''} ${e.tax_tin || ''} ${routeText} ${truckText} ${yearsOfService}`.toLowerCase();
+    const searchString = `${e.full_name} ${e.employee_id} ${e.code} ${nssfNo} ${e.tax_name || ''} ${e.tax_tin || ''} ${e.bank_name || ''} ${e.bank_account || ''} ${e.car_name || ''} ${e.plate_no || ''} ${routeText} ${truckText} ${yearsOfService}`.toLowerCase();
 
     const m = !q || searchString.includes(q);
     const matchStatus = !st || e.status === st;
@@ -7004,24 +7170,27 @@ function exportEmployeesReportPDF2() {
         th { background: #1e40af; color: white; font-family: 'Moul', serif; font-size: 7.5px; line-height: 1.3; font-weight: 400; }
         td.name { text-align: left; padding-left: 5px; }
         td.money { text-align: right; padding-right: 5px; white-space: nowrap; }
-        th:nth-child(1), td:nth-child(1) { width: 3%; }
-        th:nth-child(2), td:nth-child(2) { width: 6%; }
-        th:nth-child(3), td:nth-child(3) { width: 10%; }
-        th:nth-child(4), td:nth-child(4) { width: 3%; }
-        th:nth-child(5), td:nth-child(5) { width: 6%; }
-        th:nth-child(6), td:nth-child(6) { width: 7%; }
-        th:nth-child(7), td:nth-child(7) { width: 6.5%; }
-        th:nth-child(8), td:nth-child(8) { width: 6%; }
-        th:nth-child(9), td:nth-child(9) { width: 4%; }
+        th:nth-child(1), td:nth-child(1) { width: 2.5%; }
+        th:nth-child(2), td:nth-child(2) { width: 5%; }
+        th:nth-child(3), td:nth-child(3) { width: 8.5%; }
+        th:nth-child(4), td:nth-child(4) { width: 2.5%; }
+        th:nth-child(5), td:nth-child(5) { width: 5%; }
+        th:nth-child(6), td:nth-child(6) { width: 6%; }
+        th:nth-child(7), td:nth-child(7) { width: 5.5%; }
+        th:nth-child(8), td:nth-child(8) { width: 5%; }
+        th:nth-child(9), td:nth-child(9) { width: 3.5%; }
         th:nth-child(10), td:nth-child(10) { width: 4%; }
-        th:nth-child(11), td:nth-child(11) { width: 8.5%; }
-        th:nth-child(12), td:nth-child(12) { width: 6%; }
-        th:nth-child(13), td:nth-child(13) { width: 6%; }
-        th:nth-child(14), td:nth-child(14) { width: 6.5%; }
+        th:nth-child(11), td:nth-child(11) { width: 5%; }
+        th:nth-child(12), td:nth-child(12) { width: 5.5%; }
+        th:nth-child(13), td:nth-child(13) { width: 7%; }
+        th:nth-child(14), td:nth-child(14) { width: 4.5%; }
         th:nth-child(15), td:nth-child(15) { width: 5%; }
         th:nth-child(16), td:nth-child(16) { width: 5%; }
-        th:nth-child(17), td:nth-child(17) { width: 4.5%; }
-        th:nth-child(18), td:nth-child(18) { width: 3%; }
+        th:nth-child(17), td:nth-child(17) { width: 6.5%; }
+        th:nth-child(18), td:nth-child(18) { width: 4%; }
+        th:nth-child(19), td:nth-child(19) { width: 4%; }
+        th:nth-child(20), td:nth-child(20) { width: 4%; }
+        th:nth-child(21), td:nth-child(21) { width: 2%; }
         .footer { margin-top: 15px; text-align: right; font-family: 'Siemreap', sans-serif; font-size: 11px; }
         .no-print { text-align: center; margin-top: 25px; padding-top: 15px; border-top: 1px dashed #cbd5e1; }
         .btn-print { padding: 12px 30px; font-size: 14px; cursor: pointer; background: #1e40af; color: white; border: none; border-radius: 8px; font-family: 'Siemreap', sans-serif; margin: 0 5px; }
@@ -7072,10 +7241,13 @@ function exportEmployeesReportPDF2() {
             <th>ប័ណ្ណបើកបរ</th>
             <th>ប្រភេទផ្លូវ</th>
             <th>ប្រភេទឡាន</th>
+            <th>ឈ្មោះឡាន</th>
+            <th>ស្លាកលេខរថយន្ត</th>
             <th>មុខតំណែង</th>
             <th>សាខា</th>
             <th>ថ្ងៃចូលបម្រើការងារ</th>
             <th>អាយុកាលការងារ</th>
+            <th>ធនាគារ</th>
             <th>ប.ស.ស</th>
             <th>ប្រកាសពន្ធ</th>
             <th>ប្រាក់ខែគោល</th>
@@ -7093,12 +7265,15 @@ function exportEmployeesReportPDF2() {
               <td>${escapeHtml(e.phone || '')}</td>
               <td>${escapeHtml(e.national_id || '-')}</td>
               <td>${escapeHtml(e.driving_license_no || '-')}</td>
-              <td>${e.route_type === 'long' ? 'ផ្លូវវែង' : e.route_type === 'short' ? 'ផ្លូវខ្លី' : '-'}</td>
-              <td>${e.truck_type === '6_wheels' ? 'កង់ ៦' : e.truck_type === '10_wheels' ? 'កង់ ១០' : e.truck_type === 'container' ? 'កុងតឺន័រ' : e.truck_type === 'other' ? 'ផ្សេងៗ' : '-'}</td>
+              <td>${e.route_type ? escapeHtml(getCatalogLabel(MASTER_CATALOGS.routeType, e.route_type, '-')) : '-'}</td>
+              <td>${e.truck_type ? escapeHtml(getCatalogLabel(MASTER_CATALOGS.truckType, e.truck_type, '-')) : '-'}</td>
+              <td>${escapeHtml(e.car_name || '-')}</td>
+              <td>${escapeHtml(e.plate_no || '-')}</td>
               <td class="name">${escapeHtml(getPosName(e.position_id))}</td>
               <td>${escapeHtml(DB.branches.find(b => b.id === e.branch_id)?.name || '-')}</td>
               <td>${escapeHtml(e.hire_date || '')}</td>
               <td>${escapeHtml(calculateYearsOfService(e.hire_date))}</td>
+              <td>${e.bank_name || e.bank_account ? `${escapeHtml(e.bank_name || '')}${e.bank_name && e.bank_account ? '<br>' : ''}${escapeHtml(e.bank_account || '')}` : '-'}</td>
               <td>${_hasNssf(e) ? escapeHtml(_getNssfNo(e) || 'មាន') : 'គ្មាន'}</td>
               <td>${_hasTax(e) ? escapeHtml(e.tax_name || e.tax_tin || 'ប្រកាសពន្ធ') : 'មិនទាន់'}</td>
               <td class="money">$${parseFloat(e.base_salary || 0).toFixed(2)}</td>
@@ -9145,6 +9320,7 @@ function renderPayroll() {
           <th class="p-2 text-left">${t('payGender')}</th>
           <th class="p-2 text-left">${t('payHireDate')}</th>
           <th class="p-2 text-left">${t('payPosition')}</th>
+          <th class="p-2 text-left">🏦 ${t('empBank')}</th>
           <th class="p-2 text-right">${t('payBase')}</th>
           <th class="p-2 text-right">${t('payDeduction')}</th>
           <th class="p-2 text-right">${t('payGross')}</th>
@@ -9170,12 +9346,12 @@ function exportPayrollReportExcel() {
   const isKm = currentLang === 'km';
   const headerRow = isKm ? [
     'ល.រ', 'អត្តលេខ', 'ឈ្មោះបុគ្គលិក', 'ថ្ងៃចូលបម្រើការងារ',
-    'មុខតំណែង', 'ភេទ', 'ប្រាក់ខែគោល', 'ប្រាក់ខែសរុប',
+    'មុខតំណែង', 'ភេទ', 'ឈ្មោះធនាគារ', 'លេខគណនីធនាគារ', 'ប្រាក់ខែគោល', 'ប្រាក់ខែសរុប',
     'ប្រាក់បន្ថែម', 'កាត់ប្រាក់ផ្សេងៗ',
     'NSSF', 'ពន្ធប្រាក់បៀវត្ស', 'ប្រាក់ខែសុទ្ធ', 'ស្នាមមេដៃ'
   ] : [
     'No.', 'Employee ID', 'Employee Name', 'Hire Date',
-    'Position', 'Gender', 'Base Salary', 'Gross Salary',
+    'Position', 'Gender', 'Bank Name', 'Bank Account', 'Base Salary', 'Gross Salary',
     'Allowance', 'Other Deduction',
     'NSSF', 'Tax', 'Net Salary', 'Signature'
   ];
@@ -9189,6 +9365,8 @@ function exportPayrollReportExcel() {
       e?.hire_date || '',
       getPosName(e?.position_id) || '',
       getCatalogLabel(MASTER_CATALOGS.gender, e?.gender, '-'),
+      e?.bank_name || '',
+      e?.bank_account || '',
       parseFloat(p.base_salary || 0).toFixed(2),
       parseFloat(p.gross_salary || 0).toFixed(2),
       '0.00', '0.00',
@@ -9210,13 +9388,13 @@ function exportPayrollReportExcel() {
   const ws = XLSX.utils.aoa_to_sheet(wsData);
   ws['!cols'] = [
     { wch: 6 }, { wch: 14 }, { wch: 25 }, { wch: 18 },
-    { wch: 30 }, { wch: 10 }, { wch: 14 }, { wch: 16 },
+    { wch: 30 }, { wch: 10 }, { wch: 18 }, { wch: 18 }, { wch: 14 }, { wch: 16 },
     { wch: 16 }, { wch: 18 }, { wch: 12 }, { wch: 14 },
     { wch: 16 }, { wch: 20 }
   ];
   ws['!merges'] = [
-    { s: { r: 0, c: 0 }, e: { r: 0, c: 13 } },
-    { s: { r: 1, c: 0 }, e: { r: 1, c: 13 } }
+    { s: { r: 0, c: 0 }, e: { r: 0, c: 15 } },
+    { s: { r: 1, c: 0 }, e: { r: 1, c: 15 } }
   ];
   ws['!rows'] = [{ hpt: 25 }, { hpt: 22 }, { hpt: 5 }, { hpt: 30 }, ...dataRows.map(() => ({ hpt: 32 }))];
 
@@ -9712,6 +9890,7 @@ function renderPayTable() {
       <td class="p-2">${e?.gender === 'M' ? t('payMale') : t('payFemale')}</td>
       <td class="p-2 text-xs">${e?.hire_date || '-'}</td>
       <td class="p-2 text-xs">${escapeHtml(getPosName(e?.position_id))}</td>
+      <td class="p-2 text-xs">${e?.bank_name || e?.bank_account ? `${escapeHtml(e?.bank_name || '')}${e?.bank_name && e?.bank_account ? ' · ' : ''}<span class="font-mono">${escapeHtml(e?.bank_account || '')}</span>` : '-'}</td>
       <td class="p-2 text-right">$${parseFloat(p.base_salary).toFixed(2)}</td>
       <td class="p-2 text-right text-red-600">-$${deduction.toFixed(2)}</td>
       <td class="p-2 text-right font-medium">$${parseFloat(gross).toFixed(2)}</td>
@@ -9723,7 +9902,7 @@ function renderPayTable() {
   <button onclick="printPayslip(${p.id})" class="text-blue-600 hover:bg-blue-50 px-2 py-1 rounded text-xs" title="Print Payslip">🖨️</button>
 </td>
     </tr>`;
-  }).join('') || `<tr><td colspan="14" class="text-center p-8 text-slate-400">${t('payClickCalculate')}</td></tr>`;
+  }).join('') || `<tr><td colspan="15" class="text-center p-8 text-slate-400">${t('payClickCalculate')}</td></tr>`;
 }
 
 function generatePayroll() {
@@ -16780,16 +16959,20 @@ function runReport(reportId, format = 'pdf') {
         stats: [
           { label: 'បុគ្គលិកសរុប', value: rows.length, color: '#1e40af' },
           { label: 'កំពុងធ្វើការ', value: rows.filter(e => e.status === 'active').length, color: '#16a34a' },
-          { label: 'មាន ប.ស.ស', value: rows.filter(hasEmpNssf).length, color: '#0891b2' },
-          { label: 'ប្រកាសពន្ធ', value: rows.filter(hasEmpTax).length, color: '#d97706' }
+          { label: 'មានធនាគារ', value: rows.filter(e => e.bank_name || e.bank_account).length, color: '#059669' },
+          { label: 'មានឡាន/ស្លាកលេខ', value: rows.filter(e => e.car_name || e.plate_no).length, color: '#d97706' }
         ],
-        headers: ['អត្តលេខ', 'ឈ្មោះ', 'ថ្ងៃខែឆ្នាំកំណើត', 'ផ្នែក', 'មុខតំណែង', 'ថ្ងៃចូលធ្វើការ', 'អាយុកាលការងារ', 'ប.ស.ស', 'ប្រកាសពន្ធ', 'ស្ថានភាព'],
+        headers: ['អត្តលេខ', 'ឈ្មោះ', 'ថ្ងៃខែឆ្នាំកំណើត', 'ផ្នែក', 'មុខតំណែង', 'ធនាគារ', 'លេខគណនី', 'ឈ្មោះឡាន', 'ស្លាកលេខរថយន្ត', 'ថ្ងៃចូលធ្វើការ', 'អាយុកាលការងារ', 'ប.ស.ស', 'ប្រកាសពន្ធ', 'ស្ថានភាព'],
         rows: rows.map(e => [
           e.employee_id || e.code,
           e.full_name,
           e.date_of_birth || '-',
           getDeptName(e.department_id),
           getPosName(e.position_id),
+          e.bank_name || '-',
+          e.bank_account || '-',
+          e.car_name || '-',
+          e.plate_no || '-',
           e.hire_date || '-',
           calculateYearsOfService(e.hire_date),
           hasEmpNssf(e) ? (getEmpNssfNo(e) || 'មាន') : 'គ្មាន',
@@ -16890,8 +17073,11 @@ function runReport(reportId, format = 'pdf') {
           { label: 'ពន្ធសរុប ($)', value: '$' + totalTax.toFixed(2), color: '#d97706' },
           { label: 'ប្រាក់ខែសុទ្ធសរុប ($)', value: '$' + totalNet.toFixed(2), color: '#16a34a' }
         ],
-        headers: ['ខែ/ឆ្នាំ', 'បុគ្គលិក', 'ប្រាក់គោល ($)', 'ប.ស.ស ($)', 'ពន្ធ ($)', 'ប្រាក់សុទ្ធ ($)', 'ស្ថានភាព'],
-        rows: rows.map(p => [`${p.period_month}/${p.period_year}`, getEmpName(p.employee_id), (+p.base_salary || 0).toFixed(2), (+p.nssf_employee || 0).toFixed(2), (+p.tax_amount || 0).toFixed(2), (+p.net_salary || 0).toFixed(2), p.status])
+        headers: ['ខែ/ឆ្នាំ', 'បុគ្គលិក', 'ធនាគារ', 'លេខគណនី', 'ប្រាក់គោល ($)', 'ប.ស.ស ($)', 'ពន្ធ ($)', 'ប្រាក់សុទ្ធ ($)', 'ស្ថានភាព'],
+        rows: rows.map(p => {
+          const emp = DB.employees.find(x => x.id === p.employee_id);
+          return [`${p.period_month}/${p.period_year}`, getEmpName(p.employee_id), emp?.bank_name || '-', emp?.bank_account || '-', (+p.base_salary || 0).toFixed(2), (+p.nssf_employee || 0).toFixed(2), (+p.tax_amount || 0).toFixed(2), (+p.net_salary || 0).toFixed(2), p.status];
+        })
       };
     },
     deductionsRep: () => {
@@ -17069,10 +17255,10 @@ function exportAllReportsWorkbook() {
     XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(data), name.slice(0, 31));
   };
   const filteredEmps = getFilteredReportEmployees();
-  addSheet('Employees', filteredEmps.map(e => ({ Code: e.code, Name: e.full_name, DOB: e.date_of_birth || '', Dept: getDeptName(e.department_id), ServiceDuration: calculateYearsOfService(e.hire_date), NSSF: hasEmpNssf(e) ? (getEmpNssfNo(e) || 'Yes') : 'No', TaxDeclared: hasEmpTax(e) ? (e.tax_name || e.tax_tin || 'Yes') : 'No', Status: e.status })));
+  addSheet('Employees', filteredEmps.map(e => ({ Code: e.code, Name: e.full_name, DOB: e.date_of_birth || '', Dept: getDeptName(e.department_id), BankName: e.bank_name || '', BankAccount: e.bank_account || '', CarName: e.car_name || '', PlateNo: e.plate_no || '', ServiceDuration: calculateYearsOfService(e.hire_date), NSSF: hasEmpNssf(e) ? (getEmpNssfNo(e) || 'Yes') : 'No', TaxDeclared: hasEmpTax(e) ? (e.tax_name || e.tax_tin || 'Yes') : 'No', Status: e.status })));
   addSheet('Attendance', (DB.attendance || []).filter(a => inReportPeriod(a.work_date, 'period')).map(a => ({ Date: a.work_date, Employee: getEmpName(a.employee_id), CheckIn: a.check_in || '', CheckOut: a.check_out || '', Status: a.status })));
   addSheet('Leaves', (DB.leaves || []).filter(l => inReportPeriod(l.start_date || l.created_at, 'period')).map(l => ({ Code: l.code, Employee: getEmpName(l.employee_id), Start: l.start_date, End: l.end_date, Days: l.total_days, Status: l.status })));
-  addSheet('Payroll', (DB.payrolls || []).filter(p => inReportPeriod(`${p.period_year}-${String(p.period_month).padStart(2,'0')}-15`, 'period')).map(p => ({ Month: `${p.period_month}/${p.period_year}`, Employee: getEmpName(p.employee_id), Base: p.base_salary, NSSF: p.nssf_employee, Tax: p.tax_amount, Net: p.net_salary })));
+  addSheet('Payroll', (DB.payrolls || []).filter(p => inReportPeriod(`${p.period_year}-${String(p.period_month).padStart(2,'0')}-15`, 'period')).map(p => { const emp = DB.employees.find(x => x.id === p.employee_id); return { Month: `${p.period_month}/${p.period_year}`, Employee: getEmpName(p.employee_id), BankName: emp?.bank_name || '', BankAccount: emp?.bank_account || '', Base: p.base_salary, NSSF: p.nssf_employee, Tax: p.tax_amount, Net: p.net_salary }; }));
   addSheet('SalaryDeductions', (DB.employeeDeductions || []).filter(d => inReportPeriod(d.incident_date || d.created_at, 'period')).map(d => ({ Code: d.code, EmployeeCode: d.employee_code || '', Employee: d.employee_name, Department: d.department_name || '', PlateNo: d.plate_no || '', AssetCode: d.asset_code || '', Asset: d.asset_name, Type: d.incident_type, UsageMonths: d.usage_months, OriginalPrice: d.original_price, ChargePct: d.charge_percent, DeductionAmount: d.deduction_amount, MonthlyDeduction: d.monthly_deduction, Months: d.installment_months, PayrollAuto: d.apply_to_payroll ? 'Yes' : 'No', Status: d.status, IncidentDate: d.incident_date, Reason: d.reason || '' })));
   addSheet('Contracts', (DB.contracts || []).filter(c => inReportPeriod(c.start_date || c.created_at, 'asof')).map(c => ({ Code: c.code, Title: c.title, Party: c.party, Start: c.start_date, End: c.end_date, Status: c.status })));
   addSheet('Assets', (DB.assets || []).filter(a => inReportPeriod(a.purchase_date || a.created_at, 'asof')).map(a => ({ Code: a.asset_id, Item: a.item_name, Category: a.category_name, Holder: a.current_holder_name || '', Price: a.purchase_price, Status: a.status })));
@@ -18536,6 +18722,9 @@ document.addEventListener('DOMContentLoaded', () => {
   if (savedSession && elapsed < SESSION_TIMEOUT) {
     try {
       currentUser = JSON.parse(savedSession);
+      window.currentUser = currentUser;
+      window.currentLang = currentLang;
+      window.dispatchEvent(new CustomEvent('hr-db-updated'));
       document.getElementById('loginScreen').classList.add('hidden');
       document.getElementById('appScreen').classList.remove('hidden');
       document.getElementById('userName').textContent = currentUser.name;
@@ -19524,12 +19713,12 @@ function previewReport(reportId) {
     // Trigger runReport builders capture cleanly via silent helper if needed
     const empRows = getFilteredReportEmployees();
     const fallbacks = {
-      empMaster: () => ({ titleKm: `បញ្ជីបុគ្គលិក (${range.labelKm})`, titleEn: 'Employee Master', stats: [{ label: 'សរុប', value: empRows.length, color: '#1e40af' }], headers: ['អត្តលេខ','ឈ្មោះ','ផ្នែក','តំណែង','ស្ថានភាព'], rows: empRows.map(e=>[e.employee_id||e.code,e.full_name,getDeptName(e.department_id),getPosName(e.position_id),e.status]) }),
+      empMaster: () => ({ titleKm: `បញ្ជីបុគ្គលិក (${range.labelKm})`, titleEn: 'Employee Master', stats: [{ label: 'សរុប', value: empRows.length, color: '#1e40af' }, { label: 'មានធនាគារ', value: empRows.filter(e=>e.bank_name||e.bank_account).length, color: '#059669' }, { label: 'មានឡាន/ស្លាកលេខ', value: empRows.filter(e=>e.car_name||e.plate_no).length, color: '#d97706' }], headers: ['អត្តលេខ','ឈ្មោះ','ផ្នែក','តំណែង','ធនាគារ','លេខគណនី','ឈ្មោះឡាន','ស្លាកលេខរថយន្ត','ស្ថានភាព'], rows: empRows.map(e=>[e.employee_id||e.code,e.full_name,getDeptName(e.department_id),getPosName(e.position_id),e.bank_name||'-',e.bank_account||'-',e.car_name||'-',e.plate_no||'-',e.status]) }),
       nssfTax: () => ({ titleKm: `ប.ស.ស & ពន្ធ (${range.labelKm})`, titleEn: 'NSSF & Tax', stats: [{ label: 'មាន ប.ស.ស', value: empRows.filter(hasEmpNssf).length, color: '#0891b2' }, { label: 'ប្រកាសពន្ធ', value: empRows.filter(hasEmpTax).length, color: '#d97706' }], headers: ['កូដ','ឈ្មោះ','ប.ស.ស','លេខ ប.ស.ស','ប្រកាសពន្ធ','TIN'], rows: empRows.map(e=>[e.code,e.full_name,hasEmpNssf(e)?'មាន':'គ្មាន',getEmpNssfNo(e)||'-',hasEmpTax(e)?'មាន':'គ្មាន',e.tax_tin||'-']) }),
       orgStructure: () => ({ titleKm: 'រចនាសម្ព័ន្ធ & តំណែង', titleEn: 'Organization', stats: [{ label: 'ផ្នែក', value: DB.departments.length, color: '#7c3aed' }], headers: ['ផ្នែក','សាខា','បុគ្គលិក','មុខតំណែង'], rows: DB.departments.map(d=>[locName(d),locName(DB.branches.find(b=>b.id===d.branch_id))||'-',DB.employees.filter(e=>e.department_id===d.id).length,DB.positions.filter(p=>p.department_id===d.id).length]) }),
       attendanceRep: () => { const r=(DB.attendance||[]).filter(a=>inReportPeriod(a.work_date,'period')); return { titleKm: `វត្តមាន (${range.labelKm})`, titleEn: 'Attendance', stats: [{ label: 'សរុប', value: r.length, color: '#059669' }], headers: ['ថ្ងៃ','បុគ្គលិក','ចូល','ចេញ','ស្ថានភាព'], rows: r.map(a=>[a.work_date,getEmpName(a.employee_id),a.check_in||'-',a.check_out||'-',a.status]) }; },
       leaveRep: () => { const r=(DB.leaves||[]).filter(l=>inReportPeriod(l.start_date||l.created_at,'period')); return { titleKm: `សុំច្បាប់ (${range.labelKm})`, titleEn: 'Leave Requests', stats: [{ label: 'សរុប', value: r.length, color: '#d97706' }], headers: ['កូដ','បុគ្គលិក','ចាប់ពី','ដល់','ថ្ងៃ','ស្ថានភាព'], rows: r.map(l=>[l.code,getEmpName(l.employee_id),l.start_date,l.end_date,l.total_days,l.status]) }; },
-      payrollRep: () => { const r=(DB.payrolls||[]).filter(p=>inReportPeriod(`${p.period_year}-${String(p.period_month).padStart(2,'0')}-15`,'period')); return { titleKm: `ប្រាក់បៀវត្សរ៍ (${range.labelKm})`, titleEn: 'Payroll', stats: [{ label: 'ប្រាក់សុទ្ធសរុប', value: '$'+r.reduce((s,p)=>s+(+p.net_salary||0),0).toFixed(2), color: '#16a34a' }], headers: ['ខែ/ឆ្នាំ','បុគ្គលិក','គោល','ប.ស.ស','ពន្ធ','សុទ្ធ'], rows: r.map(p=>[`${p.period_month}/${p.period_year}`,getEmpName(p.employee_id),p.base_salary,p.nssf_employee,p.tax_amount,p.net_salary]) }; },
+      payrollRep: () => { const r=(DB.payrolls||[]).filter(p=>inReportPeriod(`${p.period_year}-${String(p.period_month).padStart(2,'0')}-15`,'period')); return { titleKm: `ប្រាក់បៀវត្សរ៍ (${range.labelKm})`, titleEn: 'Payroll', stats: [{ label: 'ប្រាក់សុទ្ធសរុប', value: '$'+r.reduce((s,p)=>s+(+p.net_salary||0),0).toFixed(2), color: '#16a34a' }], headers: ['ខែ/ឆ្នាំ','បុគ្គលិក','ធនាគារ','លេខគណនី','គោល','ប.ស.ស','ពន្ធ','សុទ្ធ'], rows: r.map(p=>{ const emp=DB.employees.find(x=>x.id===p.employee_id); return [`${p.period_month}/${p.period_year}`,getEmpName(p.employee_id),emp?.bank_name||'-',emp?.bank_account||'-',p.base_salary,p.nssf_employee,p.tax_amount,p.net_salary]; }) }; },
       deductionsRep: () => { const r=(DB.employeeDeductions||[]).filter(d=>inReportPeriod(d.incident_date||d.created_at,'period')); const lost=r.filter(d=>d.incident_type==='lost').length; const dmg=r.filter(d=>d.incident_type==='damaged').length; const tot=r.reduce((s,d)=>s+(+d.deduction_amount||0),0); const actMo=r.filter(d=>d.status==='deducting').reduce((s,d)=>s+(+d.monthly_deduction||0),0); return { titleKm: `របាយការណ៍កាត់លុយបុគ្គលិក (${range.labelKm})`, titleEn: `Salary Deductions - ${range.labelEn}`, stats: [{ label: 'ករណីសរុប', value: r.length, color: '#1e40af' }, { label: 'បាត់ / ខូច', value: `${lost} / ${dmg}`, color: '#ea580c' }, { label: 'កាត់សរុប ($)', value: '$'+tot.toFixed(2), color: '#dc2626' }, { label: 'កាត់/ខែសកម្ម ($)', value: '$'+actMo.toFixed(2), color: '#7c3aed' }], headers: ['កូដ','បុគ្គលិក','ស្លាកលេខ','សម្ភារៈ','ប្រភេទ','ប្រើប្រាស់','តម្លៃដើម ($)','អត្រា','កាត់សរុប ($)','កាត់/ខែ ($)','ស្ថានភាព','ថ្ងៃកើតហេតុ'], rows: r.map(d=>[d.code,d.employee_name,d.plate_no||'-',d.asset_name,d.incident_type==='lost'?'ធ្វើបាត់':'ធ្វើខូច',`${d.usage_months||0} ខែ`,(+d.original_price||0).toFixed(2),`${+d.charge_percent||0}%`,(+d.deduction_amount||0).toFixed(2),(+d.monthly_deduction||0).toFixed(2),d.status==='settled'?'ទូទាត់រួច':d.status==='deducting'?'កំពុងកាត់':d.status,d.incident_date||'-']) }; },
       contractsRep: () => { const r=(DB.contracts||[]).filter(c=>inReportPeriod(c.start_date||c.created_at,'asof')); return { titleKm: 'កិច្ចសន្យា', titleEn: 'Contracts', stats: [{ label: 'សរុប', value: r.length, color: '#4f46e5' }], headers: ['កូដ','ចំណងជើង','ភាគី','ចាប់ផ្ដើម','បញ្ចប់','ស្ថានភាព'], rows: r.map(c=>[c.code,c.title,c.party||'-',c.start_date||'-',c.end_date||'-',c.status]) }; },
       documentsRep: () => { const r=(DB.documents||[]).filter(d=>inReportPeriod(d.uploaded_at||d.created_at,'period')); return { titleKm: 'ឯកសារ', titleEn: 'Documents', stats: [{ label: 'សរុប', value: r.length, color: '#64748b' }], headers: ['កូដ','ចំណងជើង','ឯកសារ','ប្រភេទ'], rows: r.map(d=>[d.code,d.title,d.file_name||'-',d.category||'-']) }; },
