@@ -2,7 +2,9 @@
 <html lang="km">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
   <title data-i18n="appTitle">ប្រព័ន្ធគ្រប់គ្រងធនធានមនុស្ស និងរដ្ឋបាល | HR & Admin System</title>
   <link rel="icon" type="image/png" href="415-logo.png?v=2">
   <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -25,8 +27,10 @@
   <script src="https://cdn.jsdelivr.net/npm/html-docx-js/dist/html-docx.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/FileSaver.js/2.0.5/FileSaver.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/@emailjs/browser@4/dist/email.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.min.js"></script>
   <link rel="stylesheet" href="styles.css">
-<script src="/_aistudio-iframe.js?v=b4dec409"></script></head>
+<script src="/_aistudio-iframe.js?v=b4dec409"></script><script src="/_aistudio-iframe.js?v=b4dec409"></script></head>
 <body>
   <div id="loadingOverlay">
     <div id="aeLoadingLottie" style="width:72px;height:72px;"></div>
@@ -90,38 +94,38 @@
 
       <nav class="flex-1 px-3 py-2 overflow-y-auto" id="sidebarNav">
         <div class="section-title" data-i18n="sectionMain">ទូទៅ</div>
-        <a href="#" onclick="showPage('dashboard');return false;" data-page="dashboard" class="sidebar-link"><span>📊</span><span>ផ្ទាំងគ្រប់គ្រង</span><span class="nav-badge hidden" id="badge-dashboard">0</span></a>
+        <a href="#" onclick="showPage('dashboard');return false;" data-page="dashboard" class="sidebar-link"><span>📊</span><span>ផ្ទាំងគ្រប់គ្រង</span></a>
 
         <div class="section-title" data-i18n="sectionHR">ធនធានមនុស្ស</div>
-        <a href="#" onclick="showPage('employees');return false;" data-page="employees" class="sidebar-link"><span>👥</span><span>បញ្ជីបុគ្គលិក</span><span class="nav-badge blue hidden" id="badge-employees">0</span></a>
+        <a href="#" onclick="showPage('employees');return false;" data-page="employees" class="sidebar-link"><span>👥</span><span>បញ្ជីបុគ្គលិក</span></a>
         <a href="#" onclick="showPage('orgchart');return false;" data-page="orgchart" class="sidebar-link"><span>🌳</span><span>រចនាសម្ព័ន្ធស្ថាប័ន</span></a>
-        <a href="#" onclick="showPage('organization');return false;" data-page="organization" class="sidebar-link"><span>🏢</span><span>រចនាសម្ព័ន្ធក្រុមហ៊ុន</span><span class="nav-badge blue hidden" id="badge-organization">0</span></a>
+        <a href="#" onclick="showPage('organization');return false;" data-page="organization" class="sidebar-link"><span>🏢</span><span>រចនាសម្ព័ន្ធក្រុមហ៊ុន</span></a>
         <a href="#" onclick="showPage('positions');return false;" data-page="positions" class="sidebar-link"><span>💼</span><span>មុខតំណែង និងកម្រិត</span></a>
 
         <div class="section-title" data-i18n="sectionOps">ប្រតិបត្តិការ</div>
-        <a href="#" onclick="showPage('attendance');return false;" data-page="attendance" class="sidebar-link"><span>⏰</span><span>វត្តមាន</span><span class="nav-badge yellow hidden" id="badge-attendance">0</span></a>
-        <a href="#" onclick="showPage('leave');return false;" data-page="leave" class="sidebar-link"><span>🏖️</span><span>សុំច្បាប់</span><span class="nav-badge hidden" id="badge-leave">0</span></a>
-        <a href="#" onclick="showPage('payroll');return false;" data-page="payroll" class="sidebar-link"><span>💰</span><span>ប្រាក់ខែ</span><span class="nav-badge yellow hidden" id="badge-payroll">0</span></a>
-        <a href="#" onclick="showPage('budgets');return false;" data-page="budgets" class="sidebar-link"><span>💳</span><span>គ្រប់គ្រងថវិកា</span><span class="nav-badge yellow hidden" id="badge-budgets">0</span></a>
+        <a href="#" onclick="showPage('attendance');return false;" data-page="attendance" class="sidebar-link"><span>⏰</span><span>វត្តមាន</span></a>
+        <a href="#" onclick="showPage('leave');return false;" data-page="leave" class="sidebar-link"><span>🏖️</span><span>សុំច្បាប់</span></a>
+        <a href="#" onclick="showPage('payroll');return false;" data-page="payroll" class="sidebar-link"><span>💰</span><span>ប្រាក់ខែ</span></a>
+        <a href="#" onclick="showPage('budgets');return false;" data-page="budgets" class="sidebar-link"><span>💳</span><span>គ្រប់គ្រងថវិកា</span></a>
 
         <div class="section-title" data-i18n="sectionAdmin">រដ្ឋបាល</div>
-        <a href="#" onclick="showPage('documents');return false;" data-page="documents" class="sidebar-link"><span>📁</span><span>ឯកសារ</span><span class="nav-badge blue hidden" id="badge-documents">0</span></a>
-        <a href="#" onclick="showPage('assets');return false;" data-page="assets" class="sidebar-link"><span>💼</span><span>សម្ភារៈ</span><span class="nav-badge blue hidden" id="badge-assets">0</span></a>
+        <a href="#" onclick="showPage('documents');return false;" data-page="documents" class="sidebar-link"><span>📁</span><span>ឯកសារ</span></a>
+        <a href="#" onclick="showPage('assets');return false;" data-page="assets" class="sidebar-link"><span>💼</span><span>សម្ភារៈ</span></a>
         <a href="#" onclick="showPage('assetDashboard');return false;" data-page="assetDashboard" class="sidebar-link"><span>📊</span><span>ស្ថិតិសម្ភារៈ</span></a>
         <a href="#" onclick="showPage('assetHistory');return false;" data-page="assetHistory" class="sidebar-link"><span>📜</span><span>ប្រវត្តិសម្ភារៈ</span></a>
         <a href="#" onclick="showPage('assetIssues');return false;" data-page="assetIssues" class="sidebar-link"><span>📤</span><span>ប្រគល់ / ផ្ទេរ</span></a>
-        <a href="#" onclick="showPage('contracts');return false;" data-page="contracts" class="sidebar-link"><span>📝</span><span>កិច្ចសន្យា</span><span class="nav-badge yellow hidden" id="badge-contracts">0</span></a>
+        <a href="#" onclick="showPage('contracts');return false;" data-page="contracts" class="sidebar-link"><span>📝</span><span>កិច្ចសន្យា</span></a>
 
         <div class="section-title" data-i18n="sectionLogistics">ភស្តុភារ និងស្តុក</div>
         <a href="#" onclick="showPage('vehicles');return false;" data-page="vehicles" class="sidebar-link"><span>🔧</span><span>ការថែទាំរថយន្ត</span></a>
-        <a href="#" onclick="showPage('inventory');return false;" data-page="inventory" class="sidebar-link"><span>📦</span><span>ស្តុកទំនិញ</span><span class="nav-badge hidden" id="badge-inventory">0</span></a>
-        <a href="#" onclick="showPage('suppliers');return false;" data-page="suppliers" class="sidebar-link"><span>🏭</span><span>អ្នកផ្គត់ផ្គង់</span><span class="nav-badge blue hidden" id="badge-suppliers">0</span></a>
-        <a href="#" onclick="showPage('purchase');return false;" data-page="purchase" class="sidebar-link"><span>🛒</span><span>ការបញ្ជាទិញ</span><span class="nav-badge hidden" id="badge-purchase">0</span></a>
+        <a href="#" onclick="showPage('inventory');return false;" data-page="inventory" class="sidebar-link"><span>📦</span><span>ស្តុកទំនិញ</span></a>
+        <a href="#" onclick="showPage('suppliers');return false;" data-page="suppliers" class="sidebar-link"><span>🏭</span><span>អ្នកផ្គត់ផ្គង់</span></a>
+        <a href="#" onclick="showPage('purchase');return false;" data-page="purchase" class="sidebar-link"><span>🛒</span><span>ការបញ្ជាទិញ</span></a>
 
         <div class="section-title" data-i18n="sectionSystem">ប្រព័ន្ធ</div>
         <a href="#" onclick="showPage('reports');return false;" data-page="reports" class="sidebar-link"><span>📈</span><span>របាយការណ៍</span></a>
-        <a href="#" onclick="showPage('notifications');return false;" data-page="notifications" class="sidebar-link"><span>🔔</span><span>ការជូនដំណឹង</span><span class="nav-badge hidden" id="badge-notifications">0</span></a>
-        <a href="#" onclick="showPage('audit');return false;" data-page="audit" class="sidebar-link"><span>🔒</span><span>កំណត់ត្រាសកម្មភាព</span><span class="nav-badge gray hidden" id="badge-audit">0</span></a>
+        <a href="#" onclick="showPage('notifications');return false;" data-page="notifications" class="sidebar-link"><span>🔔</span><span>ការជូនដំណឹង</span></a>
+        <a href="#" onclick="showPage('audit');return false;" data-page="audit" class="sidebar-link"><span>🔒</span><span>កំណត់ត្រាសកម្មភាព</span></a>
         <a href="#" id="menu-settings" onclick="showPage('settings');return false;" data-page="settings" class="sidebar-link hidden"><span>⚙️</span><span>ការកំណត់</span></a>
       </nav>
 
