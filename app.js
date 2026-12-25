@@ -1125,6 +1125,9 @@ const TRANSLATIONS = {
     stPresent: 'មានវត្តមាន',
     stLate: 'យឺត',
     stAbsent: 'អវត្តមាន',
+    stMission: 'ចេញបេសកកម្ម',
+    stEarlyLeave: 'ចេញមុនម៉ោង',
+    stOvertime: 'ថែមម៉ោង',
     stPaid: 'បានបង់',
     stDraft: 'ព្រាង',
     stOrdered: 'បានបញ្ជាទិញ',
@@ -1607,6 +1610,9 @@ const TRANSLATIONS = {
     stPresent: 'Present',
     stLate: 'Late',
     stAbsent: 'Absent',
+    stMission: 'On Mission',
+    stEarlyLeave: 'Early Leave',
+    stOvertime: 'Overtime',
     stPaid: 'Paid',
     stDraft: 'Draft',
     stOrdered: 'Ordered',
@@ -2714,6 +2720,12 @@ function initDB() {
             if (currentPage && typeof showPage === 'function') showPage(currentPage);
           }, 200);
         }
+        if (typeof refreshKioskEmployeeList === 'function') {
+          refreshKioskEmployeeList();
+        }
+        if (typeof startQRAttendanceQueueListener === 'function') {
+          startQRAttendanceQueueListener();
+        }
       } else {
         createInitialData();
         saveDB();
@@ -3016,38 +3028,10 @@ function uploadCompanyLogo(input) {
 function updateBadges() {
   const autoAlerts = typeof generateAutoNotifications === 'function' ? generateAutoNotifications() : [];
   const unreadAlerts = autoAlerts.filter(a => !a.isRead).length;
-  const budgetAlerts = (DB.budgets || []).filter(b => b.status === 'active').filter(b => {
-    const sum = typeof computeBudgetActualBreakdown === 'function' ? computeBudgetActualBreakdown(b) : { pct: 0 };
-    return sum.pct >= (b.alert_threshold || 80);
-  }).length;
 
-  const badges = {
-    'badge-dashboard': getDashboardBadgeCount(),
-    'badge-employees': DB.employees.length,
-    'badge-organization': DB.branches.length + DB.departments.length,
-    'badge-attendance': getTodayAbsentCount(),
-    'badge-leave': DB.leaves.filter(l => l.status === 'pending').length,
-    'badge-payroll': getPendingPayrollCount(),
-    'badge-budgets': budgetAlerts,
-    'badge-documents': DB.documents.length,
-    'badge-assets': DB.assets.length,
-    'badge-contracts': DB.contracts.filter(c => c.status === 'active').length,
-    'badge-inventory': DB.inventory.filter(i => i.quantity <= i.min_stock).length,
-    'badge-suppliers': DB.suppliers.length,
-    'badge-purchase': DB.purchaseOrders.filter(p => p.status === 'pending').length,
-    'badge-notifications': unreadAlerts,
-    'badge-audit': Math.min(DB.auditLogs.length, 99)
-  };
-
-  Object.entries(badges).forEach(([id, count]) => {
-    const el = document.getElementById(id);
-    if (!el) return;
-    if (count > 0) {
-      el.textContent = count > 99 ? '99+' : count;
-      el.classList.remove('hidden');
-    } else {
-      el.classList.add('hidden');
-    }
+  // Sidebar navigation count badges removed by user request
+  document.querySelectorAll('#sidebarNav .nav-badge, .sidebar-link .nav-badge').forEach(el => {
+    el.classList.add('hidden');
   });
 
   const notifBadge = document.getElementById('notifBadge');
@@ -3524,18 +3508,16 @@ function renderDashboard() {
     <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
       ${kpiCardWithBadge('👥', t('dashTotalEmp'), totalEmp, `${activeEmp} ${t('dashActiveEmp')}`, '#3b82f6', 'employees', 0)}
       ${kpiCardWithBadge('🏢', t('dashDept'), DB.departments.length, `${DB.branches.length} ${t('dashBranch')}`, '#10b981', 'organization', 0)}
-      ${kpiCardWithBadge('💰', t('dashTotalSalary'), '$'+totalSalary.toLocaleString(), pendingPayrolls > 0 ? `${pendingPayrolls} ${t('dashPending')}` : t('dashMonthly'), '#8b5cf6', 'payroll', pendingPayrolls)}
-      ${kpiCardWithBadge('⚠️', t('dashLowStock'), lowStock, lowStock > 0 ? t('dashNeedOrder') : t('dashEnough'), '#ef4444', 'inventory', lowStock)}
+      ${kpiCardWithBadge('💰', t('dashTotalSalary'), '$'+totalSalary.toLocaleString(), pendingPayrolls > 0 ? `${pendingPayrolls} ${t('dashPending')}` : t('dashMonthly'), '#8b5cf6', 'payroll', 0)}
+      ${kpiCardWithBadge('⚠️', t('dashLowStock'), lowStock, lowStock > 0 ? t('dashNeedOrder') : t('dashEnough'), '#ef4444', 'inventory', 0)}
     </div>
 
     <div class="grid grid-cols-1 md:grid-cols-3 gap-4 mb-6">
       <div onclick="showPage('leave')" class="card card-click flex items-center gap-4 relative">
-        ${pendingLeaves > 0 ? `<div class="kpi-badge">${pendingLeaves}</div>` : ''}
         <div class="w-14 h-14 text-yellow-600 bg-yellow-50 rounded-xl flex items-center justify-center text-2xl">🏖️</div>
         <div><div class="text-sm text-slate-500">${t('dashPendingLeave')}</div><div class="text-2xl font-bold">${pendingLeaves}</div><div class="text-xs text-blue-500">${t('dashClick')} →</div></div>
       </div>
       <div onclick="showPage('purchase')" class="card card-click flex items-center gap-4 relative">
-        ${pendingPOs > 0 ? `<div class="kpi-badge">${pendingPOs}</div>` : ''}
         <div class="w-14 h-14 text-blue-600 bg-blue-50 rounded-xl flex items-center justify-center text-2xl">🛒</div>
         <div><div class="text-sm text-slate-500">${t('dashPendingPO')}</div><div class="text-2xl font-bold">${pendingPOs}</div><div class="text-xs text-blue-500">${t('dashClick')} →</div></div>
       </div>
@@ -3830,11 +3812,11 @@ function renderEmployees() {
         </div>
         <div class="text-center p-3 bg-cyan-50 rounded-lg">
           <div class="text-xl font-bold text-cyan-600">${nssfCount}</div>
-          <div class="text-xs text-slate-500">មាន ប.ស.ស (NSSF)</div>
+          <div class="text-xs text-slate-500">${isKm ? 'មាន ប.ស.ស (NSSF)' : 'Has NSSF'}</div>
         </div>
         <div class="text-center p-3 bg-amber-50 rounded-lg">
           <div class="text-xl font-bold text-amber-600">${taxCount}</div>
-          <div class="text-xs text-slate-500">បុគ្គលិកប្រកាសពន្ធ</div>
+          <div class="text-xs text-slate-500">${isKm ? 'បុគ្គលិកប្រកាសពន្ធ' : 'Tax Declared'}</div>
         </div>
         <div class="text-center p-3 bg-purple-50 rounded-lg">
           <div class="text-xl font-bold text-purple-600">${DB.departments.length}</div>
@@ -3858,14 +3840,14 @@ function renderEmployees() {
             ${DB.departments.map(d => `<option value="${d.id}">${escapeHtml(locName(d))}</option>`).join('')}
           </select>
           <select id="empNssfF" onchange="empPage=1;filterEmployees()" class="input" style="width:165px;">
-            <option value="">-- ប.ស.ស (ទាំងអស់) --</option>
-            <option value="has">មាន ប.ស.ស (NSSF)</option>
-            <option value="none">គ្មាន ប.ស.ស</option>
+            <option value="">-- ${isKm ? 'ប.ស.ស (ទាំងអស់)' : 'NSSF (All)'} --</option>
+            <option value="has">${isKm ? 'មាន ប.ស.ស (NSSF)' : 'Has NSSF'}</option>
+            <option value="none">${isKm ? 'គ្មាន ប.ស.ស' : 'No NSSF'}</option>
           </select>
           <select id="empTaxF" onchange="empPage=1;filterEmployees()" class="input" style="width:185px;">
-            <option value="">-- ប្រកាសពន្ធ (ទាំងអស់) --</option>
-            <option value="has">មានឈ្មោះប្រកាសពន្ធ</option>
-            <option value="none">មិនទាន់ប្រកាសពន្ធ</option>
+            <option value="">-- ${isKm ? 'ប្រកាសពន្ធ (ទាំងអស់)' : 'Tax Status (All)'} --</option>
+            <option value="has">${isKm ? 'មានឈ្មោះប្រកាសពន្ធ' : 'Tax Declared'}</option>
+            <option value="none">${isKm ? 'មិនទាន់ប្រកាសពន្ធ' : 'Not Declared'}</option>
           </select>
           <select id="empRouteF" onchange="empPage=1;filterEmployees()" class="input" style="width:150px;">
             <option value="">-- ${t('empRouteType')} --</option>
@@ -3877,12 +3859,12 @@ function renderEmployees() {
           </select>
           <select id="empYearF" onchange="empPage=1;filterEmployees()" class="input" style="width:150px;">
             <option value="">-- ${t('empServiceYears')} --</option>
-            <option value="less_1">ក្រោម ១ ឆ្នាំ</option>
-            <option value="1_3">១ ដល់ ៣ ឆ្នាំ</option>
-            <option value="3_6">៣ ដល់ ៦ ឆ្នាំ</option>
-            <option value="6_10">៦ ដល់ ១០ ឆ្នាំ</option>
-            <option value="10_15">១០ ដល់ ១៥ ឆ្នាំ</option>
-            <option value="over_15">លើសពី ១៥ ឆ្នាំ</option>
+            <option value="less_1">${isKm ? 'ក្រោម ១ ឆ្នាំ' : '< 1 Year'}</option>
+            <option value="1_3">${isKm ? '១ ដល់ ៣ ឆ្នាំ' : '1 - 3 Years'}</option>
+            <option value="3_6">${isKm ? '៣ ដល់ ៦ ឆ្នាំ' : '3 - 6 Years'}</option>
+            <option value="6_10">${isKm ? '៦ ដល់ ១០ ឆ្នាំ' : '6 - 10 Years'}</option>
+            <option value="10_15">${isKm ? '១០ ដល់ ១៥ ឆ្នាំ' : '10 - 15 Years'}</option>
+            <option value="over_15">${isKm ? 'លើសពី ១៥ ឆ្នាំ' : '> 15 Years'}</option>
           </select>
           <select id="empBranchF" onchange="empPage=1;filterEmployees()" class="input" style="width:160px;">
             <option value="">-- ${t('empBranch')} (${t('all')}) --</option>
@@ -3893,16 +3875,17 @@ function renderEmployees() {
             <option value="20">20 ${t('empPerPage')}</option>
             <option value="50">50 ${t('empPerPage')}</option>
           </select>
-          <button onclick="resetEmpFilters()" class="btn btn-secondary">🔄 សម្អាត Filter</button>
+          <button onclick="resetEmpFilters()" class="btn btn-secondary">🔄 ${isKm ? 'សម្អាត Filter' : 'Reset Filters'}</button>
         </div>
         <div class="flex gap-2 flex-wrap">
+          <button onclick="openQRProfileScannerModal()" class="btn btn-secondary">📷 ${isKm ? 'ស្កេន QR ប្រវត្តិរូប' : 'Scan QR Profile'}</button>
           ${canCreate() ? `
           <label class="btn btn-secondary cursor-pointer">
             📤 ${t('import')}
             <input type="file" accept=".xlsx,.xls,.csv" class="hidden" onchange="importEmployeesExcel(this)">
           </label>` : ''}
-          <button onclick="exportEmployeesReportExcel()" class="btn btn-secondary">📊 របាយការណ៍ Excel</button>
-          <button onclick="exportEmployeesReportPDF2()" class="btn btn-secondary">📕 របាយការណ៍ PDF</button>
+          <button onclick="exportEmployeesReportExcel()" class="btn btn-secondary">${t('excelBtn')}</button>
+          <button onclick="exportEmployeesReportPDF2()" class="btn btn-secondary">${t('pdfBtn')}</button>
           ${canCreate() ? `<button onclick="openEmpForm()" class="btn btn-primary">${t('empAdd')}</button>` : ''}
           ${canEdit() ? `<button onclick="openBulkTransferModal()" class="btn btn-warning">${t('empBulkTransfer')}</button>` : ''}
         </div>
@@ -3919,8 +3902,8 @@ function renderEmployees() {
               <th class="text-left p-3">${t('empDept')}</th>
               <th class="text-left p-3">${t('empPosition')}</th>
               <th class="text-left p-3">🏦 ${t('empBank')}</th>
-              <th class="text-left p-3">ប.ស.ស & ប្រកាសពន្ធ</th>
-              <th class="text-left p-3">🚗 រថយន្ត / ស្លាកលេខ</th>
+              <th class="text-left p-3">${isKm ? 'ប.ស.ស & ប្រកាសពន្ធ' : 'NSSF & Tax'}</th>
+              <th class="text-left p-3">🚗 ${isKm ? 'រថយន្ត / ស្លាកលេខ' : 'Car / Plate No.'}</th>
               <th class="text-left p-3">${t('empServiceYears')}</th>
               <th class="text-left p-3">${t('empStatus')}</th>
               <th class="text-center p-3">📎 ${t('documents')}</th>
@@ -4061,6 +4044,7 @@ function filterEmployees() {
       <td class="p-3 text-center">${renderDocBadges(e.documents, e.id)}</td>
       <td class="p-3 text-right whitespace-nowrap">
         <button onclick="viewEmpProfile(${e.id})" class="text-blue-600 hover:bg-blue-50 px-2 py-1 rounded text-xs" title="${t('view')}">👁</button>
+        <button onclick="printEmployeeQRCardPDF(${e.id})" class="text-indigo-700 hover:bg-indigo-50 px-2 py-1 rounded text-xs" title="ID Card">🪪</button>
         <button onclick="printEmployeeContract(${e.id})" class="text-green-600 hover:bg-green-50 px-2 py-1 rounded text-xs" title="${t('contracts')}">📄</button>
         ${canEdit() ? `<button onclick="openEmpForm(${e.id})" class="text-amber-600 hover:bg-amber-50 px-2 py-1 rounded text-xs" title="${t('edit')}">✏️</button>` : ''}
         ${canDelete() ? `<button onclick="deleteEmp(${e.id})" class="text-red-600 hover:bg-red-50 px-2 py-1 rounded text-xs" title="${t('delete')}">🗑</button>` : ''}
@@ -5401,60 +5385,102 @@ function viewEmpProfile(id) {
   const e = DB.employees.find(x => x.id === id);
   if (!e) return;
   const isKm = currentLang === 'km';
-  document.getElementById('modalContainer').classList.add('modal-lg');
-  document.getElementById('modalContainer').classList.remove('modal-xl', 'modal-md');
+  document.getElementById('modalContainer').classList.add('modal-xl');
+  document.getElementById('modalContainer').classList.remove('modal-lg', 'modal-md');
   document.getElementById('modalTitle').textContent = t('empProfileTitle');
-  const att = DB.attendance.filter(a => a.employee_id === id).slice(-7).reverse();
+  const att = (DB.attendance || []).filter(a => a.employee_id === id).slice(-7).reverse();
+  const branchObj = (DB.branches || []).find(b => b.id === e.branch_id);
+  const branchLabel = branchObj ? locName(branchObj) : '-';
+  const ageVal = calculateEmpAge(e.date_of_birth);
+  const fullAddress = getEmployeeFullAddress(e);
+  const qrPayload = buildEmployeeQRPayload(e);
+  const qrHtml = generateQRCodeSVG(qrPayload, 118);
+  const hasNssf = hasEmpNssf(e);
+  const nssfNo = getEmpNssfNo(e);
+  const hasTax = hasEmpTax(e);
+  const empTypeLabel = e.employment_type ? getCatalogLabel(MASTER_CATALOGS.employmentType, e.employment_type, e.employment_type) : '-';
+  const nidStatusLabel = e.national_id_status ? getCatalogLabel(MASTER_CATALOGS.idStatus, e.national_id_status, e.national_id_status) : '-';
+  const dlStatusLabel = e.driving_license_status ? getCatalogLabel(MASTER_CATALOGS.licenseStatus, e.driving_license_status, e.driving_license_status) : '-';
+  const relLabel = e.emergency_relationship ? getCatalogLabel(MASTER_CATALOGS.relationship, e.emergency_relationship, e.emergency_relationship) : '';
 
   document.getElementById('modalBody').innerHTML = `
-    <div class="flex items-start gap-6 mb-6 p-5 bg-gradient-to-br from-blue-50 to-indigo-50 rounded-xl">
+    <div class="flex flex-wrap items-start gap-5 mb-6 p-5 bg-gradient-to-br from-blue-50 to-indigo-50 rounded-xl border border-blue-100">
       ${e.photo
-        ? `<img src="${e.photo}" class="w-24 h-24 rounded-full object-cover border-4 border-white shadow-lg">`
-        : `<div class="avatar-circle w-24 h-24 text-4xl border-4 border-white shadow-lg">${escapeHtml(e.full_name.charAt(0))}</div>`}
-      <div class="flex-1">
-        <h2 class="text-2xl font-bold text-slate-800">${escapeHtml(e.full_name)}</h2>
-        <p class="text-green-600 font-mono text-sm">${t('empID')}: ${escapeHtml(e.employee_id || '-')}</p>
-        <p class="text-blue-600 font-mono text-sm">${escapeHtml(e.code)}</p>
+        ? `<img src="${e.photo}" class="w-24 h-24 rounded-full object-cover border-4 border-white shadow-lg shrink-0">`
+        : `<div class="avatar-circle w-24 h-24 text-4xl border-4 border-white shadow-lg shrink-0">${escapeHtml((e.full_name || 'E').charAt(0))}</div>`}
+      <div class="flex-1 min-w-[200px]">
+        <h2 class="text-2xl font-bold text-slate-800">${escapeHtml(e.full_name || '-')}</h2>
+        <div class="flex flex-wrap gap-x-4 gap-y-0.5 text-sm mt-1">
+          <span class="text-green-700 font-mono font-semibold">${t('empID')}: ${escapeHtml(e.employee_id || '-')}</span>
+          <span class="text-blue-700 font-mono font-semibold">${t('code')}: ${escapeHtml(e.code || '-')}</span>
+        </div>
         <div class="mt-2 flex flex-wrap gap-2">
           ${statusBadge(e.status)}
           <span class="badge badge-blue">${escapeHtml(getDeptName(e.department_id))}</span>
           <span class="badge badge-purple">${escapeHtml(getPosName(e.position_id))}</span>
+          ${branchObj ? `<span class="badge badge-gray">🏢 ${escapeHtml(branchLabel)}</span>` : ''}
+        </div>
+        <div class="mt-3 flex flex-wrap gap-2">
+          <button onclick="printProfilePDF(${e.id})" class="btn btn-primary btn-sm">🖨️ ${t('empPrintProfile')}</button>
+          <button onclick="printEmployeeContract(${e.id})" class="btn btn-secondary btn-sm">📝 ${t('empPrintContract')}</button>
         </div>
       </div>
-      <div class="flex flex-col gap-2">
-        <button onclick="printProfilePDF(${e.id})" class="btn btn-primary btn-sm">${t('empPrintProfile')}</button>
-        <button onclick="printEmployeeContract(${e.id})" class="btn btn-secondary btn-sm">${t('empPrintContract')}</button>
+      <div class="flex flex-col items-center bg-white p-2.5 rounded-xl border border-slate-200 shadow-sm shrink-0">
+        <div class="w-[124px] h-[124px] flex items-center justify-center bg-white rounded-lg p-1 border border-slate-100">${qrHtml}</div>
+        <div class="text-[10px] font-semibold text-slate-600 mt-1">📱 ${isKm ? 'ស្កេន QR មើលប្រវត្តិរូប' : 'Scan QR for Profile'}</div>
+        <div class="flex gap-1 mt-1.5">
+          <button type="button" onclick="openQRProfileScannerModal(${e.id})" class="px-2 py-0.5 text-[10px] font-semibold rounded bg-blue-600 hover:bg-blue-700 text-white cursor-pointer">📷 ${isKm ? 'ស្កេនមើល' : 'Scan'}</button>
+          <button type="button" onclick="printEmployeeQRCardPDF(${e.id})" class="px-2 py-0.5 text-[10px] font-semibold rounded bg-slate-700 hover:bg-slate-800 text-white cursor-pointer">🪪 ${isKm ? 'កាត' : 'Card'}</button>
+          <button type="button" onclick="copyTextToClipboard(buildEmployeeQRPayload(DB.employees.find(x=>x.id===${e.id})))" class="px-2 py-0.5 text-[10px] font-semibold rounded bg-slate-200 hover:bg-slate-300 text-slate-700 cursor-pointer">📋</button>
+        </div>
       </div>
     </div>
+
+    <details class="mb-4 bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 text-xs">
+      <summary class="cursor-pointer font-semibold text-slate-700">📋 ${isKm ? 'មើលព័ត៌មានជាក់ស្ដែងដែលបង្កប់ក្នុង QR Code' : 'View Real Embedded QR Code Data'}</summary>
+      <pre class="mt-2 p-2.5 bg-white border border-slate-200 rounded text-[11px] font-mono whitespace-pre-wrap break-all text-slate-700">${escapeHtml(qrPayload)}</pre>
+    </details>
 
     <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
       <div class="card">
         <h3 class="font-bold mb-3 pb-2 border-b">👤 ${t('empTabBasic')}</h3>
-        <div class="space-y-1">
+        <div class="space-y-1 text-sm">
+          <div class="info-row"><span class="info-label">${isKm ? 'ឈ្មោះខ្មែរ' : 'First Name'}</span><span class="info-value">${escapeHtml(e.first_name || '-')}</span></div>
+          <div class="info-row"><span class="info-label">${isKm ? 'ឈ្មោះឡាតាំង' : 'Last Name'}</span><span class="info-value">${escapeHtml(e.last_name || '-')}</span></div>
           <div class="info-row"><span class="info-label">${t('empGender')}</span><span class="info-value">${escapeHtml(getCatalogLabel(MASTER_CATALOGS.gender, e.gender, '-'))}</span></div>
-          <div class="info-row"><span class="info-label">${t('empDOB')}</span><span class="info-value">${e.date_of_birth || '-'}</span></div>
+          <div class="info-row"><span class="info-label">${t('empDOB')}</span><span class="info-value">${escapeHtml(e.date_of_birth || '-')} ${ageVal !== null ? `(${ageVal} ${isKm ? 'ឆ្នាំ' : 'yrs'})` : ''}</span></div>
           <div class="info-row"><span class="info-label">${isKm ? 'សញ្ជាតិ' : 'Nationality'}</span><span class="info-value">${escapeHtml(e.nationality || '-')}</span></div>
           <div class="info-row"><span class="info-label">${t('empMaritalStatus')}</span><span class="info-value">${escapeHtml(getCatalogLabel(MASTER_CATALOGS.maritalStatus, e.marital_status, '-'))}</span></div>
-          <div class="info-row"><span class="info-label">${t('empNationalId')}</span><span class="info-value">${escapeHtml(e.national_id || '-')}</span></div>
+          <div class="info-row"><span class="info-label">${isKm ? 'កូន (ប្រុស / ស្រី)' : 'Children (Son / Dau)'}</span><span class="info-value">${Number(e.children_son || 0)} / ${Number(e.children_daughter || 0)}</span></div>
+          <div class="info-row"><span class="info-label">${t('empNationalId')}</span><span class="info-value font-mono">${escapeHtml(e.national_id || '-')}</span></div>
+          <div class="info-row"><span class="info-label">${isKm ? 'ផុតកំណត់ / ស្ថានភាព អ.ប' : 'ID Expiry / Status'}</span><span class="info-value">${escapeHtml(e.national_id_expiry || '-')} · ${escapeHtml(nidStatusLabel)}</span></div>
+          <div class="info-row"><span class="info-label">${isKm ? 'ប័ណ្ណបើកបរ' : 'Driving License'}</span><span class="info-value font-mono">${escapeHtml(e.driving_license_no || '-')}</span></div>
+          <div class="info-row"><span class="info-label">${isKm ? 'ផុតកំណត់ / ស្ថានភាពប័ណ្ណ' : 'DL Expiry / Status'}</span><span class="info-value">${escapeHtml(e.driving_license_expiry || '-')} · ${escapeHtml(dlStatusLabel)}</span></div>
         </div>
       </div>
 
       <div class="card">
         <h3 class="font-bold mb-3 pb-2 border-b">📞 ${t('empTabContact')}</h3>
-        <div class="space-y-1">
-          <div class="info-row"><span class="info-label">${t('phone')}</span><span class="info-value">${escapeHtml(e.phone || '-')}</span></div>
-          <div class="info-row"><span class="info-label">${t('email')}</span><span class="info-value">${escapeHtml(e.email || '-')}</span></div>
-          <div class="info-row"><span class="info-label">${t('empTabEmergency')}</span><span class="info-value">${escapeHtml(e.emergency_name || '-')} ${escapeHtml(e.emergency_phone || '')}</span></div>
+        <div class="space-y-1 text-sm">
+          <div class="info-row"><span class="info-label">${t('phone')} 1</span><span class="info-value font-mono">${escapeHtml(e.phone || '-')}</span></div>
+          <div class="info-row"><span class="info-label">${t('phone')} 2</span><span class="info-value font-mono">${escapeHtml(e.phone2 || '-')}</span></div>
+          <div class="info-row"><span class="info-label">${t('email')}</span><span class="info-value break-all">${escapeHtml(e.email || '-')}</span></div>
+          <div class="info-row"><span class="info-label">${isKm ? 'អាសយដ្ឋានបច្ចុប្បន្ន' : 'Address'}</span><span class="info-value">${escapeHtml(fullAddress || '-')}</span></div>
+          <div class="info-row"><span class="info-label">${isKm ? 'លេខកូដប្រៃសណីយ៍' : 'Postal Code'}</span><span class="info-value font-mono">${escapeHtml(e.postal_code || '-')}</span></div>
+          <div class="info-row"><span class="info-label">${t('empTabEmergency')}</span><span class="info-value">${escapeHtml(e.emergency_name || '-')}${relLabel ? ` (${escapeHtml(relLabel)})` : ''}</span></div>
+          <div class="info-row"><span class="info-label">${isKm ? 'ទូរស័ព្ទបន្ទាន់' : 'Emergency Phone'}</span><span class="info-value font-mono">${escapeHtml(e.emergency_phone || '-')}</span></div>
         </div>
       </div>
 
       <div class="card">
         <h3 class="font-bold mb-3 pb-2 border-b">💼 ${t('empTabWork')}</h3>
-        <div class="space-y-1">
+        <div class="space-y-1 text-sm">
+          <div class="info-row"><span class="info-label">${isKm ? 'សាខា' : 'Branch'}</span><span class="info-value">${escapeHtml(branchLabel)}</span></div>
           <div class="info-row"><span class="info-label">${t('department')}</span><span class="info-value">${escapeHtml(getDeptName(e.department_id))}</span></div>
           <div class="info-row"><span class="info-label">${t('position')}</span><span class="info-value">${escapeHtml(getPosName(e.position_id))}</span></div>
           <div class="info-row"><span class="info-label">${t('empGrade')}</span><span class="info-value">${escapeHtml(getGradeName(e.grade_id))}</span></div>
-          <div class="info-row"><span class="info-label">${t('empHireDate')}</span><span class="info-value">${e.hire_date || '-'}</span></div>
+          <div class="info-row"><span class="info-label">${isKm ? 'ប្រភេទការងារ' : 'Employment Type'}</span><span class="info-value">${escapeHtml(empTypeLabel)}</span></div>
+          <div class="info-row"><span class="info-label">${t('empHireDate')}</span><span class="info-value">${escapeHtml(e.hire_date || '-')}</span></div>
           <div class="info-row"><span class="info-label">${t('empServiceYears')}</span><span class="info-value text-blue-600 font-bold">${calculateYearsOfService(e.hire_date)}</span></div>
           <div class="info-row"><span class="info-label">${t('empRouteType')}</span><span class="info-value">${e.route_type ? escapeHtml(getCatalogLabel(MASTER_CATALOGS.routeType, e.route_type, '-')) : '-'}</span></div>
           <div class="info-row"><span class="info-label">${t('empTruckType')}</span><span class="info-value">${e.truck_type ? escapeHtml(getCatalogLabel(MASTER_CATALOGS.truckType, e.truck_type, '-')) : '-'}</span></div>
@@ -5464,28 +5490,35 @@ function viewEmpProfile(id) {
       </div>
 
       <div class="card">
-        <h3 class="font-bold mb-3 pb-2 border-b">💰 ${t('salary')} & 🏦 ${t('empBank')}</h3>
-        <div class="space-y-1">
-          <div class="info-row"><span class="info-label">${t('payBase')}</span><span class="info-value text-lg text-green-600">$${e.base_salary || 0}</span></div>
+        <h3 class="font-bold mb-3 pb-2 border-b">💰 ${t('salary')} · 🏦 ${t('empBank')} · ប.ស.ស & ពន្ធ</h3>
+        <div class="space-y-1 text-sm">
+          <div class="info-row"><span class="info-label">${t('payBase')}</span><span class="info-value text-lg text-green-600 font-bold">$${Number(e.base_salary || 0).toFixed(2)} ${escapeHtml(e.salary_currency || 'USD')}</span></div>
           <div class="info-row"><span class="info-label">${t('empBankName')}</span><span class="info-value">${escapeHtml(e.bank_name || '-')}</span></div>
           <div class="info-row"><span class="info-label">${t('empBankAccount')}</span><span class="info-value font-mono">${escapeHtml(e.bank_account || '-')}</span></div>
+          <div class="info-row"><span class="info-label">${isKm ? 'ប.ស.ស (NSSF)' : 'NSSF Status'}</span><span class="info-value">${hasNssf ? (isKm ? '✅ មាន ប.ស.ស' : '✅ Registered') : (isKm ? '❌ គ្មាន' : '❌ No')}</span></div>
+          <div class="info-row"><span class="info-label">${isKm ? 'លេខ / ថ្ងៃចុះ ប.ស.ស' : 'NSSF No. / Date'}</span><span class="info-value font-mono">${escapeHtml(nssfNo || '-')} ${e.nssf_date ? `(${escapeHtml(e.nssf_date)})` : ''}</span></div>
+          <div class="info-row"><span class="info-label">${isKm ? 'ប្រកាសពន្ធ (GDT)' : 'Tax Declared'}</span><span class="info-value">${hasTax ? (isKm ? '✅ បានប្រកាស' : '✅ Declared') : (isKm ? '❌ មិនទាន់' : '❌ No')}</span></div>
+          <div class="info-row"><span class="info-label">${isKm ? 'ឈ្មោះ / លេខ TIN' : 'Tax Name / TIN'}</span><span class="info-value">${escapeHtml(e.tax_name || '-')} ${e.tax_tin ? `· <span class="font-mono">${escapeHtml(e.tax_tin)}</span>` : ''}</span></div>
+          <div class="info-row"><span class="info-label">${isKm ? 'ថ្ងៃប្រកាស / ប្តីប្រពន្ធ / កូន' : 'Tax Date / Spouse / Child'}</span><span class="info-value">${escapeHtml(e.tax_date || '-')} · ${e.tax_spouse ? (isKm ? 'មានប្តី/ប្រពន្ធ' : 'Spouse') : '-'} · ${Number(e.tax_children || 0)} ${isKm ? 'កូន' : 'child'}</span></div>
         </div>
       </div>
     </div>
 
     ${e.insurances?.length ? `
       <div class="card mt-4">
-        <h3 class="font-bold mb-3 pb-2 border-b">🛡️ ${isKm ? 'ធានារ៉ាប់រង' : 'Insurance'}</h3>
-        <div class="grid grid-cols-2 gap-2">
-          ${e.insurances.map(i => `<div class="p-2 border rounded"><div class="font-medium">${escapeHtml(i.type)}</div><div class="text-xs">${escapeHtml(i.card_no || '-')} · ${escapeHtml(i.status)}</div></div>`).join('')}
+        <h3 class="font-bold mb-3 pb-2 border-b">🛡️ ${isKm ? 'ធានារ៉ាប់រង' : 'Insurance'} (${e.insurances.length})</h3>
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-2">
+          ${e.insurances.map(i => `<div class="p-2.5 border rounded-lg bg-slate-50"><div class="font-semibold text-sm">${escapeHtml(i.type || '-')}</div><div class="text-xs text-slate-600">${isKm ? 'លេខកាត' : 'Card'}: <span class="font-mono">${escapeHtml(i.card_no || '-')}</span> · ${isKm ? 'ស្ថានភាព' : 'Status'}: ${escapeHtml(i.status || '-')}</div></div>`).join('')}
         </div>
       </div>
     ` : ''}
 
     ${e.education?.length ? `
       <div class="card mt-4">
-        <h3 class="font-bold mb-3 pb-2 border-b">🎓 ${t('empEducation')}</h3>
-        ${e.education.map(ed => `<div class="p-2 border-l-4 border-blue-500 bg-blue-50 rounded mb-2"><div class="font-medium">${escapeHtml(getCatalogLabel(MASTER_CATALOGS.educationLevel, ed.level, ed.level))} - ${escapeHtml(ed.field || ed.degree || '')}</div><div class="text-sm">${escapeHtml(ed.school || '')} · ${escapeHtml(ed.year || '')}</div></div>`).join('')}
+        <h3 class="font-bold mb-3 pb-2 border-b">🎓 ${t('empEducation')} (${e.education.length})</h3>
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-2">
+          ${e.education.map(ed => `<div class="p-2.5 border-l-4 border-blue-500 bg-blue-50 rounded"><div class="font-medium text-sm">${escapeHtml(getCatalogLabel(MASTER_CATALOGS.educationLevel, ed.level, ed.level || ed.degree || '-'))}${ed.field || ed.degree ? ` - ${escapeHtml(ed.field || ed.degree)}` : ''}</div><div class="text-xs text-slate-600">${escapeHtml(ed.school || '-')} · ${escapeHtml(ed.year || '-')}</div></div>`).join('')}
+        </div>
       </div>
     ` : ''}
 
@@ -5495,6 +5528,16 @@ function viewEmpProfile(id) {
         <div>${e.skills.map(s => `<span class="skill-chip">${escapeHtml(s)}</span>`).join('')}</div>
       </div>
     ` : ''}
+
+    ${e.employment_history?.length ? `
+      <div class="card mt-4">
+        <h3 class="font-bold mb-3 pb-2 border-b">📜 ${isKm ? 'ប្រវត្តិការងារ' : 'Employment History'} (${e.employment_history.length})</h3>
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-2">
+          ${e.employment_history.map(h => `<div class="p-2.5 border rounded-lg bg-slate-50"><div class="font-semibold text-sm">${escapeHtml(h.position || '-')}</div><div class="text-xs text-slate-600">${escapeHtml(h.company || '-')} · ${escapeHtml(h.from || '-')} → ${escapeHtml(h.to || '-')}${h.salary ? ` · $${escapeHtml(h.salary)}` : ''}</div></div>`).join('')}
+        </div>
+      </div>
+    ` : ''}
+
     ${e.documents && e.documents.length > 0 ? `
       <div class="card mt-4">
         <h3 class="font-bold mb-3 pb-2 border-b">📎 ${t('empTabDocs')} (${e.documents.length})</h3>
@@ -5512,6 +5555,7 @@ function viewEmpProfile(id) {
         </div>
       </div>
     ` : ''}
+
     <div class="card mt-4">
       <h3 class="font-bold mb-3 pb-2 border-b">⏰ ${t('attendance')}</h3>
       <table class="w-full text-sm">
@@ -5522,6 +5566,7 @@ function viewEmpProfile(id) {
   `;
   openModal();
 }
+
 function printEmployeeContract(empId) {
   const emp = DB.employees.find(x => x.id === empId);
   if (!emp) {
@@ -5593,8 +5638,6 @@ function printEmployeeContract(empId) {
 
   function computeContractDates(hireDateStr, today = new Date()) {
     const todayLocal = new Date(today.getFullYear(), today.getMonth(), today.getDate());
-    // ✅ ដាក់ថ្ងៃទី ០១ ខែ ០១ ជារៀងរាល់ឆ្នាំ (ឆ្នាំប្តូរស្វ័យប្រវត្តិ)
-    const signDateObj = new Date(todayLocal.getFullYear(), 0, 1);
     let startDateObj;
 
     const hireDate = parseLocalDate(hireDateStr);
@@ -5609,6 +5652,9 @@ function printEmployeeContract(empId) {
     } else {
       startDateObj = todayLocal;
     }
+
+    // ✅ កាលបរិច្ឆេទធ្វើកិច្ចសន្យា ត្រូវដាក់ដូចគ្នានឹងថ្ងៃចាប់ផ្ដើមការងាររបស់និយោជិត (ឧ. ០៧ ខែ ១០ ឆ្នាំ ២០២៦)
+    const signDateObj = new Date(startDateObj.getTime());
 
     const endDateObj = addMonthsSafe(startDateObj, 12);
     // បញ្ចប់រយៈពេល ០១ ឆ្នាំពេញ (ឧ. ០១/០១/២០២៦ ដល់ ៣១/១២/២០២៦)
@@ -6251,7 +6297,2093 @@ function numberToKhmerWords(num) {
   return result;
 }
 // =====================================================
-// ✅ EMPLOYEE PROFILE PDF (Fixed QR, Barcode, Info Layout)
+// ✅ EMPLOYEE HELPERS & REAL SCANNABLE QR PAYLOADS
+// =====================================================
+function calculateEmpAge(dobStr) {
+  if (!dobStr) return null;
+  const dob = new Date(dobStr);
+  if (isNaN(dob.getTime())) return null;
+  const now = new Date();
+  let age = now.getFullYear() - dob.getFullYear();
+  const m = now.getMonth() - dob.getMonth();
+  if (m < 0 || (m === 0 && now.getDate() < dob.getDate())) age--;
+  return age >= 0 && age < 120 ? age : null;
+}
+
+function getEmployeeFullAddress(e) {
+  if (!e) return '';
+  const direct = (e.current_address || e.address || '').trim();
+  if (direct) return direct;
+  return [e.street_house, e.village, e.commune, e.district, e.province].map(x => (x || '').trim()).filter(Boolean).join(', ');
+}
+
+function buildEmployeeQRPayload(e) {
+  if (!e) return '';
+  const branchObj = (DB.branches || []).find(b => b.id === e.branch_id);
+  const ageVal = calculateEmpAge(e.date_of_birth);
+  const fullAddr = getEmployeeFullAddress(e);
+  const lines = [
+    `[${DB.settings?.companyNameEn || 'SOKAN TRANSPORT'}] EMPLOYEE PROFILE`,
+    `ID: ${e.employee_id || e.code || '-'}`,
+    `Code: ${e.code || '-'}`,
+    `Name: ${e.full_name || '-'}`,
+    `Gender: ${e.gender === 'M' ? 'Male' : e.gender === 'F' ? 'Female' : (e.gender || '-')}`
+  ];
+  if (e.date_of_birth) lines.push(`DOB: ${e.date_of_birth}${ageVal !== null ? ` (${ageVal}y)` : ''}`);
+  if (e.nationality) lines.push(`Nat: ${e.nationality}`);
+  if (e.marital_status) lines.push(`Marital: ${e.marital_status}`);
+  if (e.national_id) lines.push(`NID: ${e.national_id}${e.national_id_expiry ? ` (exp ${e.national_id_expiry})` : ''}`);
+  if (e.driving_license) lines.push(`DL: ${e.driving_license}${e.driving_license_expiry ? ` (exp ${e.driving_license_expiry})` : ''}`);
+  if (e.phone) lines.push(`Tel: ${e.phone}${e.phone2 ? ' / ' + e.phone2 : ''}`);
+  if (e.email) lines.push(`Email: ${e.email}`);
+  if (fullAddr) lines.push(`Addr: ${fullAddr}`);
+  if (branchObj) lines.push(`Branch: ${branchObj.name_en || branchObj.name || '-'}`);
+  lines.push(`Dept: ${locName(DB.departments.find(d => d.id === e.department_id)) || '-'}`);
+  lines.push(`Pos: ${locTitle(DB.positions.find(p => p.id === e.position_id)) || '-'}`);
+  if (e.grade_id) lines.push(`Grade: ${getGradeName(e.grade_id)}`);
+  if (e.hire_date) lines.push(`Hire: ${e.hire_date}`);
+  lines.push(`Status: ${e.status || 'active'}`);
+  if (e.bank_name || e.bank_account) lines.push(`Bank: ${[e.bank_name, e.bank_account].filter(Boolean).join(' / ')}`);
+  if (e.car_name || e.plate_no) lines.push(`Vehicle: ${[e.car_name, e.plate_no].filter(Boolean).join(' | ')}`);
+  const nssfNo = getEmpNssfNo(e);
+  if (nssfNo) lines.push(`NSSF: ${nssfNo}`);
+  if (e.tax_tin) lines.push(`TIN: ${e.tax_tin}`);
+  if (e.emergency_name || e.emergency_phone) lines.push(`ICE: ${[e.emergency_name, e.emergency_phone].filter(Boolean).join(' - ')}`);
+  return lines.join('\n');
+}
+
+function copyTextToClipboard(text) {
+  const km = currentLang === 'km';
+  if (!text) return;
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(text)
+      .then(() => toast(km ? '✅ បានចម្លងព័ត៌មាន QR រួចរាល់' : '✅ QR info copied'))
+      .catch(() => toast(km ? '❌ មិនអាចចម្លងបាន' : '❌ Copy failed', 'error'));
+  } else {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    document.body.appendChild(ta);
+    ta.select();
+    document.execCommand('copy');
+    ta.remove();
+    toast(km ? '✅ បានចម្លងព័ត៌មាន QR រួចរាល់' : '✅ QR info copied');
+  }
+}
+
+function findEmployeeByScanInput(rawInput) {
+  const raw = String(rawInput || '').trim();
+  if (!raw) return null;
+  const emps = DB.employees || [];
+  // 1. Check URL hash param (?emp=... or #emp-profile=...)
+  const urlMatch = /[?#&]emp=([^&#\n]+)/i.exec(raw) || /#emp-profile=([^&#\n]+)/i.exec(raw);
+  if (urlMatch) {
+    const decoded = decodeURIComponent(urlMatch[1]).trim().toLowerCase();
+    const byUrl = emps.find(e =>
+      String(e.employee_id || '').toLowerCase() === decoded ||
+      String(e.code || '').toLowerCase() === decoded ||
+      String(e.id) === decoded
+    );
+    if (byUrl) return byUrl;
+  }
+  // 2. Check structured lines (ID: ..., Code: ..., Name: ...)
+  const idMatch = /^\s*ID:\s*(.+)$/im.exec(raw);
+  const codeMatch = /^\s*Code:\s*(.+)$/im.exec(raw);
+  const nameMatch = /^\s*Name:\s*(.+)$/im.exec(raw);
+  const candidates = [idMatch?.[1], codeMatch?.[1], nameMatch?.[1], raw]
+    .map(v => String(v || '').trim().toLowerCase())
+    .filter(v => v && v !== '-');
+  for (const c of candidates) {
+    const hit = emps.find(e =>
+      String(e.employee_id || '').toLowerCase() === c ||
+      String(e.code || '').toLowerCase() === c ||
+      String(e.id) === c ||
+      String(e.full_name || '').toLowerCase() === c
+    );
+    if (hit) return hit;
+  }
+  return null;
+}
+
+function parseRawQRKeyValues(rawText) {
+  return String(rawText || '')
+    .split(/\r?\n/)
+    .map(l => l.trim())
+    .filter(Boolean)
+    .map(line => {
+      const idx = line.indexOf(':');
+      if (idx > 0 && idx < 22) {
+        return { k: line.slice(0, idx).trim(), v: line.slice(idx + 1).trim() };
+      }
+      return { k: '', v: line };
+    });
+}
+
+function stopActiveQRVideoStream() {
+  window._qrScanActive = false;
+  if (window._qrScanStream) {
+    try { window._qrScanStream.getTracks().forEach(t => t.stop()); } catch (e) {}
+    window._qrScanStream = null;
+  }
+  if (window._qrScanRaf) {
+    cancelAnimationFrame(window._qrScanRaf);
+    window._qrScanRaf = null;
+  }
+  if (window._qrScanTimer) {
+    clearTimeout(window._qrScanTimer);
+    window._qrScanTimer = null;
+  }
+}
+
+function detectClientDeviceLabel() {
+  const ua = navigator.userAgent || '';
+  if (/iPad|iPhone|iPod/i.test(ua)) return 'iOS';
+  if (/Android/i.test(ua)) return 'Android';
+  return 'Desktop';
+}
+
+async function startUniversalQRScanner(videoEl, statusEl, onDecoded) {
+  const isKm = currentLang === 'km';
+  stopActiveQRVideoStream();
+
+  if (!videoEl) return false;
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    if (statusEl) {
+      statusEl.textContent = isKm
+        ? '⚠️ Browser នេះមិនគាំទ្រកាមេរ៉ាផ្ទាល់ (សូមប្រើ HTTPS ឬប៊ូតុង "ថតរូប QR")'
+        : '⚠️ Live camera requires HTTPS — tap "Photo QR" to scan with your phone camera.';
+    }
+    return false;
+  }
+
+  // Mandatory attributes for iOS Safari / iOS Chrome / WebView
+  videoEl.setAttribute('playsinline', '');
+  videoEl.setAttribute('webkit-playsinline', '');
+  videoEl.setAttribute('autoplay', '');
+  videoEl.setAttribute('muted', '');
+  videoEl.muted = true;
+
+  const constraintsList = [
+    { video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false },
+    { video: { facingMode: 'environment' }, audio: false },
+    { video: true, audio: false }
+  ];
+
+  let stream = null;
+  let lastErr = null;
+  for (const c of constraintsList) {
+    try {
+      stream = await navigator.mediaDevices.getUserMedia(c);
+      if (stream) break;
+    } catch (err) {
+      lastErr = err;
+    }
+  }
+
+  if (!stream) {
+    const msg = lastErr?.message || 'Camera permission denied';
+    if (statusEl) {
+      statusEl.textContent = isKm
+        ? `❌ មិនអាចបើកកាមេរ៉ាបានទេ (${msg}) — សូមចុច "ថតរូប QR"`
+        : `❌ Camera unavailable (${msg}) — tap "Photo QR" instead.`;
+    }
+    toast(isKm ? '❌ សូមអនុញ្ញាតសិទ្ធិប្រើកាមេរ៉ា ឬចុច "ថតរូប QR"' : '❌ Allow camera permission or use "Photo QR"', 'error');
+    return false;
+  }
+
+  window._qrScanStream = stream;
+  window._qrScanActive = true;
+  videoEl.srcObject = stream;
+  try {
+    await videoEl.play();
+  } catch (e) {}
+
+  if (statusEl) {
+    statusEl.textContent = isKm
+      ? '🟢 កំពុងស្កេន (គាំទ្រ iOS & Android គ្រប់ម៉ូដែល)...'
+      : '🟢 Scanning (works on all iOS & Android phones)...';
+  }
+
+  const canvas = document.createElement('canvas');
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  let nativeDetector = null;
+  if ('BarcodeDetector' in window) {
+    try {
+      nativeDetector = new BarcodeDetector({ formats: ['qr_code'] });
+    } catch (e) {
+      nativeDetector = null;
+    }
+  }
+
+  const scanFrame = async () => {
+    if (!window._qrScanActive || !window._qrScanStream) return;
+    if (videoEl.readyState >= 2 && videoEl.videoWidth > 0 && videoEl.videoHeight > 0) {
+      let decoded = null;
+
+      // Fast path: native BarcodeDetector (Android Chrome, etc.)
+      if (nativeDetector) {
+        try {
+          const found = await nativeDetector.detect(videoEl);
+          if (found && found.length && found[0].rawValue) {
+            decoded = found[0].rawValue;
+          }
+        } catch (e) {}
+      }
+
+      // Universal fallback: pure JS jsQR (works on 100% of iOS Safari, Chrome, LINE, Telegram & all Androids)
+      if (!decoded && typeof window.jsQR === 'function' && ctx) {
+        const vw = videoEl.videoWidth;
+        const vh = videoEl.videoHeight;
+        const scale = Math.min(1, 640 / Math.max(vw, vh));
+        canvas.width = Math.max(1, Math.floor(vw * scale));
+        canvas.height = Math.max(1, Math.floor(vh * scale));
+        try {
+          ctx.drawImage(videoEl, 0, 0, canvas.width, canvas.height);
+          const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+          const code = window.jsQR(imgData.data, imgData.width, imgData.height, { inversionAttempts: 'dontInvert' });
+          if (code && code.data) {
+            decoded = code.data;
+          }
+        } catch (e) {}
+      }
+
+      if (decoded) {
+        stopActiveQRVideoStream();
+        try { if (navigator.vibrate) navigator.vibrate(120); } catch (e) {}
+        onDecoded(decoded);
+        return;
+      }
+    }
+    window._qrScanRaf = requestAnimationFrame(scanFrame);
+  };
+
+  window._qrScanRaf = requestAnimationFrame(scanFrame);
+  return true;
+}
+
+function decodeQRFromImageFile(inputEl, onDecoded, statusEl = null) {
+  const isKm = currentLang === 'km';
+  const file = inputEl?.files?.[0];
+  if (!file) return;
+  if (typeof window.jsQR !== 'function') {
+    toast(isKm ? '❌ មិនទាន់ផ្ទុក jsQR Library' : '❌ QR decoder library not loaded', 'error');
+    inputEl.value = '';
+    return;
+  }
+  const reader = new FileReader();
+  reader.onload = () => {
+    const img = new Image();
+    img.onload = () => {
+      const canvas = document.createElement('canvas');
+      const maxDim = 1024;
+      const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
+      canvas.width = Math.max(1, Math.floor(img.width * scale));
+      canvas.height = Math.max(1, Math.floor(img.height * scale));
+      const ctx = canvas.getContext('2d', { willReadFrequently: true });
+      ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+      const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+      const code = window.jsQR(imgData.data, imgData.width, imgData.height, { inversionAttempts: 'attemptBoth' });
+      inputEl.value = '';
+      if (code && code.data) {
+        try { if (navigator.vibrate) navigator.vibrate(120); } catch (e) {}
+        if (statusEl) statusEl.textContent = isKm ? '✅ ស្កេន QR ជោគជ័យ!' : '✅ QR detected!';
+        onDecoded(code.data);
+      } else {
+        const msg = isKm ? '❌ រកមិនឃើញ QR Code ក្នុងរូបភាពនេះទេ — សូមថតឱ្យច្បាស់ជាងនេះ' : '❌ No QR code found in this photo — please try a clearer shot.';
+        if (statusEl) statusEl.textContent = msg;
+        toast(msg, 'error');
+      }
+    };
+    img.onerror = () => {
+      inputEl.value = '';
+      toast(isKm ? '❌ មិនអាចអានរូបភាពបានទេ' : '❌ Cannot read image file', 'error');
+    };
+    img.src = reader.result;
+  };
+  reader.readAsDataURL(file);
+}
+
+function openQRProfileScannerModal(prefillEmpId = null) {
+  stopActiveQRVideoStream();
+  const isKm = currentLang === 'km';
+  const emp = prefillEmpId ? DB.employees.find(x => x.id === prefillEmpId) : null;
+  const prefillText = emp ? buildEmployeeQRPayload(emp) : '';
+
+  document.getElementById('modalContainer').classList.add('modal-lg');
+  document.getElementById('modalContainer').classList.remove('modal-xl', 'modal-md');
+  document.getElementById('modalTitle').textContent = isKm
+    ? '📷 ស្កេន QR មើលប្រវត្តិរូបបុគ្គលិក (iOS & Android)'
+    : '📷 Scan Employee Profile QR (iOS & Android)';
+
+  document.getElementById('modalBody').innerHTML = `
+    <div class="space-y-4">
+      <div class="p-3 bg-blue-50 border border-blue-200 rounded-xl flex flex-wrap items-center justify-between gap-2 text-xs text-blue-900">
+        <span>${isKm ? 'ស្កេនបានគ្រប់ទូរសព្ទ iOS & Android, USB Scanner ឬថតរូប QR' : 'Works on all iOS & Android phones, USB scanners, or photo capture.'}</span>
+        <div class="flex flex-wrap gap-1.5">
+          <button type="button" onclick="startQRProfileCamera()" class="btn btn-primary btn-sm">📸 ${isKm ? 'បើកកាមេរ៉ាស្កេន' : 'Open Camera'}</button>
+          <label class="btn btn-secondary btn-sm cursor-pointer mb-0">
+            🖼️ ${isKm ? 'ថត/រើសរូប QR' : 'Photo QR'}
+            <input type="file" accept="image/*" capture="environment" class="hidden" onchange="decodeQRFromImageFile(this, (val)=>{document.getElementById('qrScanInput').value=val;processEmployeeQRScan(val);}, document.getElementById('qrCamStatus'))">
+          </label>
+        </div>
+      </div>
+
+      <div id="qrCamWrap" class="hidden space-y-2">
+        <div class="qr-scan-frame">
+          <video id="qrCamVideo" playsinline webkit-playsinline autoplay muted></video>
+          <div class="qr-scan-reticle"><div class="qr-scan-line"></div></div>
+        </div>
+        <div class="p-2 flex justify-between items-center bg-slate-900 rounded-lg text-white text-xs">
+          <span id="qrCamStatus">${isKm ? 'កំពុងស្វែងរក QR Code...' : 'Scanning for QR code...'}</span>
+          <button type="button" onclick="stopActiveQRVideoStream();document.getElementById('qrCamWrap')?.classList.add('hidden');" class="px-2.5 py-1 rounded bg-red-600 text-white cursor-pointer">${isKm ? 'បិទកាមេរ៉ា' : 'Stop'}</button>
+        </div>
+      </div>
+
+      <div class="grid grid-cols-1 md:grid-cols-3 gap-2 items-end">
+        <div class="md:col-span-2">
+          <label class="text-xs font-semibold text-slate-600">${isKm ? 'អត្តលេខ / កូដ / ទិន្នន័យ QR Code' : 'Employee ID / Code / Raw QR Text'}</label>
+          <textarea id="qrScanInput" rows="2" class="input font-mono text-xs mt-1" placeholder="${isKm ? 'ឧ. EMP001 ឬបិទភ្ជាប់ទិន្នន័យ QR Code...' : 'e.g. EMP001 or paste QR payload...'}">${escapeHtml(prefillText)}</textarea>
+        </div>
+        <div class="flex flex-col gap-1.5">
+          <button type="button" onclick="processEmployeeQRScan(document.getElementById('qrScanInput').value)" class="btn btn-primary w-full">🔍 ${isKm ? 'បង្ហាញព័ត៌មានជាក់ស្ដែង' : 'Decode & View Info'}</button>
+          <select class="input text-xs" onchange="if(this.value){document.getElementById('qrScanInput').value=this.value;processEmployeeQRScan(this.value);}">
+            <option value="">-- ${isKm ? 'ឬជ្រើសបុគ្គលិក' : 'Or pick employee'} --</option>
+            ${(DB.employees || []).map(x => `<option value="${escapeHtml(x.employee_id || x.code || x.id)}">${escapeHtml(x.employee_id || x.code)} - ${escapeHtml(x.full_name)}</option>`).join('')}
+          </select>
+        </div>
+      </div>
+
+      <div id="qrScanResultBox" class="border rounded-xl p-4 bg-slate-50 min-h-[120px]"></div>
+    </div>
+  `;
+  openModal();
+  if (prefillText) {
+    processEmployeeQRScan(prefillText);
+  } else {
+    document.getElementById('qrScanResultBox').innerHTML = `<div class="text-center text-slate-400 text-sm py-6">${isKm ? 'រង់ចាំការស្កេន QR Code ឬជ្រើសរើសបុគ្គលិក...' : 'Waiting for QR scan or employee selection...'}</div>`;
+  }
+}
+
+async function startQRProfileCamera() {
+  const wrap = document.getElementById('qrCamWrap');
+  const video = document.getElementById('qrCamVideo');
+  const statusEl = document.getElementById('qrCamStatus');
+  if (!wrap || !video) return;
+  wrap.classList.remove('hidden');
+  const ok = await startUniversalQRScanner(video, statusEl, (val) => {
+    const inp = document.getElementById('qrScanInput');
+    if (inp) inp.value = val;
+    wrap.classList.add('hidden');
+    processEmployeeQRScan(val);
+  });
+  if (!ok && (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia)) {
+    wrap.classList.remove('hidden');
+  }
+}
+
+function processEmployeeQRScan(rawText) {
+  const box = document.getElementById('qrScanResultBox');
+  if (!box) return;
+  const isKm = currentLang === 'km';
+  const emp = findEmployeeByScanInput(rawText);
+  if (emp) {
+    const branchObj = (DB.branches || []).find(b => b.id === emp.branch_id);
+    const ageVal = calculateEmpAge(emp.date_of_birth);
+    const fullAddr = getEmployeeFullAddress(emp);
+    const nssfNo = getEmpNssfNo(emp);
+    box.innerHTML = `
+      <div class="bg-white rounded-xl border border-emerald-200 p-4 space-y-3">
+        <div class="flex flex-wrap items-center justify-between gap-3 pb-3 border-b">
+          <div class="flex items-center gap-3">
+            ${emp.photo
+              ? `<img src="${emp.photo}" class="w-16 h-16 rounded-full object-cover border-2 border-emerald-500">`
+              : `<div class="avatar-circle w-16 h-16 text-2xl">${escapeHtml((emp.full_name || 'E').charAt(0))}</div>`}
+            <div>
+              <div class="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-md mb-1">✅ ${isKm ? 'ផ្ទៀងផ្ទាត់ព័ត៌មានជាក់ស្ដែងជោគជ័យ' : 'Verified Real Employee Record'}</div>
+              <div class="text-lg font-bold text-slate-900">${escapeHtml(emp.full_name || '-')}</div>
+              <div class="text-xs text-slate-500 font-mono">${escapeHtml(emp.employee_id || emp.code)} · ${escapeHtml(getPosName(emp.position_id))} · ${escapeHtml(getDeptName(emp.department_id))}</div>
+            </div>
+          </div>
+          <div class="flex gap-2">
+            <button type="button" onclick="viewEmpProfile(${emp.id})" class="btn btn-primary btn-sm">👤 ${isKm ? 'បើកប្រវត្តិរូបពេញ' : 'Full Profile'}</button>
+            <button type="button" onclick="printProfilePDF(${emp.id})" class="btn btn-secondary btn-sm">🖨️ ${isKm ? 'ព្រីន' : 'Print'}</button>
+          </div>
+        </div>
+        <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2 text-xs">
+          <div class="p-2 bg-slate-50 rounded"><b>${t('empGender')}:</b> ${escapeHtml(getCatalogLabel(MASTER_CATALOGS.gender, emp.gender, '-'))}</div>
+          <div class="p-2 bg-slate-50 rounded"><b>${t('empDOB')}:</b> ${escapeHtml(emp.date_of_birth || '-')}${ageVal !== null ? ` (${ageVal})` : ''}</div>
+          <div class="p-2 bg-slate-50 rounded"><b>${t('empNationalId')}:</b> ${escapeHtml(emp.national_id || '-')}</div>
+          <div class="p-2 bg-slate-50 rounded"><b>${t('empPhone')}:</b> ${escapeHtml([emp.phone, emp.phone2].filter(Boolean).join(' / ') || '-')}</div>
+          <div class="p-2 bg-slate-50 rounded"><b>${t('empEmail')}:</b> ${escapeHtml(emp.email || '-')}</div>
+          <div class="p-2 bg-slate-50 rounded"><b>${t('empBranch')}:</b> ${escapeHtml(branchObj ? locName(branchObj) : '-')}</div>
+          <div class="p-2 bg-slate-50 rounded"><b>${t('empHireDate')}:</b> ${escapeHtml(emp.hire_date || '-')}</div>
+          <div class="p-2 bg-slate-50 rounded"><b>${t('empStatus')}:</b> ${statusBadge(emp.status)}</div>
+          <div class="p-2 bg-slate-50 rounded"><b>🏦 ${t('empBank')}:</b> ${escapeHtml([emp.bank_name, emp.bank_account].filter(Boolean).join(' / ') || '-')}</div>
+          <div class="p-2 bg-slate-50 rounded"><b>🚗 ${isKm ? 'រថយន្ត/ស្លាកលេខ' : 'Vehicle/Plate'}:</b> ${escapeHtml([emp.car_name, emp.plate_no].filter(Boolean).join(' | ') || '-')}</div>
+          <div class="p-2 bg-slate-50 rounded"><b>NSSF / TIN:</b> ${escapeHtml([nssfNo, emp.tax_tin].filter(Boolean).join(' / ') || '-')}</div>
+          <div class="p-2 bg-slate-50 rounded"><b>${t('empEmergencyPhone')}:</b> ${escapeHtml([emp.emergency_name, emp.emergency_phone].filter(Boolean).join(' - ') || '-')}</div>
+          <div class="p-2 bg-slate-50 rounded md:col-span-2 lg:col-span-3"><b>${t('address')}:</b> ${escapeHtml(fullAddr || '-')}</div>
+        </div>
+      </div>
+    `;
+    return;
+  }
+
+  // Fallback: render actual embedded text lines cleanly even if scanned offline from another system
+  const pairs = parseRawQRKeyValues(rawText);
+  if (!pairs.length) {
+    box.innerHTML = `<div class="text-center text-red-500 text-sm py-4">❌ ${isKm ? 'រកមិនឃើញព័ត៌មានបុគ្គលិកទេ' : 'No employee info found'}</div>`;
+    return;
+  }
+  box.innerHTML = `
+    <div class="bg-white rounded-xl border border-amber-200 p-4 space-y-2">
+      <div class="text-xs font-bold text-amber-700 mb-2">📋 ${isKm ? 'ទិន្នន័យជាក់ស្ដែងពី QR Code (ក្រៅបញ្ជីបច្ចុប្បន្ន)' : 'Decoded QR Payload (Not matched in local DB)'}</div>
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-1.5 text-xs">
+        ${pairs.map(p => `<div class="p-2 bg-slate-50 rounded">${p.k ? `<b>${escapeHtml(p.k)}:</b> ` : ''}${escapeHtml(p.v)}</div>`).join('')}
+      </div>
+    </div>
+  `;
+}
+
+function printEmployeeQRCardPDF(id, opts) {
+  const e = DB.employees.find(x => x.id === id);
+  if (!e) return toast('❌ Employee not found', 'error');
+  const options = opts || {};
+  const showBack = !!options.showBack;
+  const hasCustomLogo = !!(DB.settings && DB.settings.companyLogo);
+  const useCustomLogo = !!options.useCustomLogo && hasCustomLogo;
+
+  const w = window.open('', '_blank');
+  if (!w) return toast('❌ Popup blocked', 'error');
+  const km = currentLang === 'km';
+
+  const companyNameDisplay = String(DB.settings?.companyNameEn || 'SOKAN TRANSPORT Pte. Ltd.').trim();
+  const empFullName = String(e.full_name || '-').trim().toUpperCase();
+  const empIdCode = String(e.employee_id || e.code || '-').trim();
+  const empPosition = String(getPosName(e.position_id) || '-').trim();
+  const empDept = String(getDeptName(e.department_id) || '-').trim();
+  const empPhone = String(e.phone || '-').trim();
+  const empHireDate = String(e.hire_date || '-').trim();
+  const empVehicle = [e.car_name, e.plate_no].filter(Boolean).join(' • ');
+  const companyAddr = String(DB.settings?.companyAddress || DB.settings?.address || 'Phnom Penh, Cambodia').trim();
+  const companyPhone = String(DB.settings?.companyPhone || DB.settings?.phone || '').trim();
+  const qrSvg = generateQRCodeSVG(buildEmployeeQRPayload(e), 130);
+
+  // Embedded symmetrically-trimmed transparent SKID gold logo (works offline & in downloaded app.js)
+  const skidLogoDataUri = 'data:image/png;base64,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';
+  window.__SKID_ID_LOGO_DATA_URI__ = skidLogoDataUri;
+  const topHeaderBrand = useCustomLogo
+    ? `<div class="custom-logo-wrap"><img src="${DB.settings.companyLogo}" alt="${escapeHtml(companyNameDisplay)}"></div>`
+    : `<div class="skid-logo-wrap"><img class="skid-logo-img" src="${skidLogoDataUri}" alt="SOKAN Transport"></div>`;
+
+  // Exact shared SVG waves (logo sits snugly against top wave; NO yellow stripe cutting across bottom wave)
+  const makeTopWaveSvg = (suf) => `
+    <svg class="wave-top" viewBox="0 0 324 120" preserveAspectRatio="none" xmlns="http://www.w3.org/2000/svg">
+      <defs>
+        <linearGradient id="navyTop_${suf}" x1="0%" y1="0%" x2="100%" y2="100%">
+          <stop offset="0%" stop-color="#111c40"/>
+          <stop offset="52%" stop-color="#1b2a5b"/>
+          <stop offset="100%" stop-color="#243875"/>
+        </linearGradient>
+        <linearGradient id="goldTop_${suf}" x1="0%" y1="0%" x2="100%" y2="0%">
+          <stop offset="0%" stop-color="#e3970a"/>
+          <stop offset="48%" stop-color="#f5ab1b"/>
+          <stop offset="78%" stop-color="#ffcf54"/>
+          <stop offset="100%" stop-color="#e89e0e"/>
+        </linearGradient>
+        <pattern id="diagLines_${suf}" width="18" height="18" patternUnits="userSpaceOnUse" patternTransform="rotate(-24)">
+          <line x1="0" y1="0" x2="0" y2="18" stroke="#f5ab1b" stroke-width="0.9" stroke-opacity="0.06"/>
+        </pattern>
+      </defs>
+      <!-- Outer satin gold sweeping ribbon -->
+      <path d="M0,0 L324,0 L324,96 C272,94 222,99 158,107 C96,115 42,116 0,104 Z" fill="url(#goldTop_${suf})"/>
+      <!-- Deep royal navy curved header hugging right under SKID logo -->
+      <path d="M0,0 L324,0 L324,90 C272,88 222,92 158,98 C98,105 42,106 0,95 Z" fill="url(#navyTop_${suf})"/>
+      <!-- Subtle diagonal sheen inside header -->
+      <path d="M0,0 L324,0 L324,90 C272,88 222,92 158,98 C98,105 42,106 0,95 Z" fill="url(#diagLines_${suf})"/>
+      <!-- Left inner navy double-wave accent swoosh -->
+      <path d="M0,97 C44,108 96,108 148,93 C94,103 44,102 0,93 Z" fill="#f5ab1b"/>
+      <path d="M0,98 C46,111 98,110 150,92 C98,106 48,109 0,103 Z" fill="#16244f"/>
+      <!-- Crisp gold lower edge ribbon -->
+      <path d="M0,103 C46,115 98,115 158,104 C222,93 276,89 324,92 L324,97 C276,94 222,99 158,110 C98,120 44,120 0,108 Z" fill="url(#goldTop_${suf})"/>
+    </svg>`;
+
+  // Clean bottom waves — NO yellow stripe running across the top edge of the navy wave!
+  const makeBottomWaveSvg = (suf) => `
+    <svg class="wave-bottom" viewBox="0 0 324 84" preserveAspectRatio="none" xmlns="http://www.w3.org/2000/svg">
+      <defs>
+        <linearGradient id="navyBot_${suf}" x1="0%" y1="0%" x2="100%" y2="100%">
+          <stop offset="0%" stop-color="#1f3168"/>
+          <stop offset="55%" stop-color="#1b2a5b"/>
+          <stop offset="100%" stop-color="#111c40"/>
+        </linearGradient>
+        <linearGradient id="goldBot_${suf}" x1="0%" y1="100%" x2="100%" y2="0%">
+          <stop offset="0%" stop-color="#e3970a"/>
+          <stop offset="55%" stop-color="#f5ab1b"/>
+          <stop offset="100%" stop-color="#ffd15c"/>
+        </linearGradient>
+      </defs>
+      <!-- Bottom-right satin gold corner wave -->
+      <path d="M164,84 C214,62 270,74 324,42 L324,84 Z" fill="url(#goldBot_${suf})"/>
+      <!-- Clean bottom-left navy diagonal wave -->
+      <path d="M0,12 C68,29 148,37 192,69 C200,75 208,80 216,84 L0,84 Z" fill="url(#navyBot_${suf})"/>
+    </svg>`;
+
+  const photoFallbackSvg = `
+    <svg viewBox="0 0 100 112" width="76" height="86" fill="none" xmlns="http://www.w3.org/2000/svg">
+      <circle cx="50" cy="38" r="19" fill="#94a3b8"/>
+      <path d="M16,102 C16,76 31,64 50,64 C69,64 84,76 84,102 Z" fill="#94a3b8"/>
+    </svg>`;
+
+  // Tightly-cropped viewBoxes so all 4 white icons fill almost the full navy circle cleanly
+  const iconBuilding = `<svg viewBox="2 3 20 19" width="25" height="24" fill="#ffffff" xmlns="http://www.w3.org/2000/svg"><path d="M3 21V5a1 1 0 0 1 1-1h9a1 1 0 0 1 1 1v6h6a1 1 0 0 1 1 1v9h-2v-8h-5v8H3zm3-14v2h2V7H6zm4 0v2h2V7h-2zm-4 4v2h2v-2H6zm4 0v2h2v-2h-2zm-4 4v2h2v-2H6zm4 0v2h2v-2h-2zm6-1v2h2v-2h-2zm0 4v2h2v-2h-2z"/></svg>`;
+  const iconPerson = `<svg class="ic-person" viewBox="3 3 18 18" width="26" height="26" fill="#ffffff" xmlns="http://www.w3.org/2000/svg"><circle cx="12" cy="8" r="4"/><path d="M4 20c0-4.2 3.6-7 8-7s8 2.8 8 7H4z"/></svg>`;
+  const iconIdBadge = `<svg viewBox="3 2 18 20" width="24" height="26" fill="#ffffff" xmlns="http://www.w3.org/2000/svg"><path d="M10 3h4v2h-4V3z"/><path d="M4 6a2 2 0 0 1 2-2h3v2H6v13h12V6h-3V4h3a2 2 0 0 1 2 2v13a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6z"/><circle cx="9.2" cy="11.2" r="2"/><path d="M6.8 16.5c0-1.6 1.1-2.6 2.4-2.6s2.4 1 2.4 2.6H6.8z"/><rect x="13" y="10" width="4" height="1.6" rx="0.8"/><rect x="13" y="13.2" width="4" height="1.6" rx="0.8"/></svg>`;
+  const iconBriefcase = `<svg viewBox="1.2 3.2 21.6 18.6" width="26" height="23" fill="#ffffff" xmlns="http://www.w3.org/2000/svg"><path d="M9 4a2 2 0 0 0-2 2v2H4a2 2 0 0 0-2 2v3h8v-1.2a.8.8 0 0 1 .8-.8h2.4a.8.8 0 0 1 .8.8V13h8v-3a2 2 0 0 0-2-2h-3V6a2 2 0 0 0-2-2H9zm0 2h6v2H9V6z"/><path d="M2 14.5V19a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-4.5h-8v.7a.8.8 0 0 1-.8.8h-2.4a.8.8 0 0 1-.8-.8v-.7H2z"/></svg>`;
+
+  const companyNameFontSize = companyNameDisplay.length > 26 ? '11.2px' : (companyNameDisplay.length > 22 ? '12px' : '12.8px');
+  const fullNameFontSize = empFullName.length > 24 ? '11.8px' : (empFullName.length > 18 ? '12.8px' : '14px');
+
+  const frontCardHtml = `
+    <div class="id-card id-front">
+      ${makeTopWaveSvg('f')}
+      <div class="id-brand">${topHeaderBrand}</div>
+      <div class="id-photo-stage">
+        <div class="id-photo-box">
+          ${e.photo ? `<img class="id-photo" src="${e.photo}" alt="${escapeHtml(empFullName)}">` : photoFallbackSvg}
+        </div>
+      </div>
+      <div class="id-info-list">
+        <div class="id-row">
+          <div class="id-icon">${iconBuilding}</div>
+          <div class="id-divider"></div>
+          <div class="id-text">
+            <div class="id-val" style="font-size:${companyNameFontSize};">${escapeHtml(companyNameDisplay)}</div>
+            <div class="id-lbl">Company Name</div>
+          </div>
+        </div>
+        <div class="id-row">
+          <div class="id-icon">${iconPerson}</div>
+          <div class="id-divider"></div>
+          <div class="id-text">
+            <div class="id-val" style="font-size:${fullNameFontSize};">${escapeHtml(empFullName)}</div>
+            <div class="id-lbl">Full Name</div>
+          </div>
+        </div>
+        <div class="id-row">
+          <div class="id-icon">${iconIdBadge}</div>
+          <div class="id-divider"></div>
+          <div class="id-text">
+            <div class="id-val id-val-code">${escapeHtml(empIdCode)}</div>
+            <div class="id-lbl">Employee ID</div>
+          </div>
+        </div>
+        <div class="id-row">
+          <div class="id-icon">${iconBriefcase}</div>
+          <div class="id-divider"></div>
+          <div class="id-text">
+            <div class="id-val">${escapeHtml(empPosition)}</div>
+            <div class="id-lbl">Position</div>
+          </div>
+        </div>
+      </div>
+      ${makeBottomWaveSvg('f')}
+    </div>`;
+
+  const backCardHtml = showBack ? `
+    <div class="id-card id-back">
+      ${makeTopWaveSvg('b')}
+      <div class="id-brand">${topHeaderBrand}</div>
+      <div class="back-body">
+        <div class="back-qr-wrap">
+          <div class="back-qr-frame">
+            <span class="qr-c tl"></span><span class="qr-c tr"></span>
+            <span class="qr-c bl"></span><span class="qr-c br"></span>
+            <div class="back-qr">${qrSvg}</div>
+          </div>
+          <div class="back-qr-cap">${km ? 'ស្កេន QR ដើម្បីមើលប្រវត្តិរូបពិត' : 'SCAN QR TO VERIFY PROFILE'}</div>
+        </div>
+        <div class="back-meta">
+          <div class="back-row"><span>Employee ID</span><b>${escapeHtml(empIdCode)}</b></div>
+          <div class="back-row"><span>Department</span><b>${escapeHtml(empDept)}</b></div>
+          <div class="back-row"><span>Phone</span><b>${escapeHtml(empPhone)}</b></div>
+          <div class="back-row"><span>Hire Date</span><b>${escapeHtml(empHireDate)}</b></div>
+          ${empVehicle ? `<div class="back-row"><span>Vehicle</span><b>${escapeHtml(empVehicle)}</b></div>` : ''}
+          ${e.blood_group ? `<div class="back-row"><span>Blood Group</span><b>${escapeHtml(e.blood_group)}</b></div>` : ''}
+        </div>
+        <div class="back-notice">
+          <div class="back-notice-title">IF FOUND, PLEASE RETURN TO</div>
+          <div class="back-notice-co">${escapeHtml(companyNameDisplay)}</div>
+          <div class="back-notice-addr">${escapeHtml(companyAddr)}${companyPhone ? ' • Tel: ' + escapeHtml(companyPhone) : ''}</div>
+        </div>
+      </div>
+      ${makeBottomWaveSvg('b')}
+    </div>` : '';
+
+  const callHost = (fnCall) =>
+    `try{var host=(window.parent&&window.parent!==window)?window.parent:window.opener;if(host){${fnCall}}}catch(err){console.error(err);}`;
+
+  const rerenderArgs = (nextBack, nextLogo) =>
+    callHost(`if(typeof host.printEmployeeQRCardPDF==='function')host.printEmployeeQRCardPDF(${Number(id)},{showBack:${nextBack},useCustomLogo:${nextLogo}});`);
+
+  const exportPsdCall = (side) =>
+    callHost(`if(typeof host.exportEmployeeIDCardPSD==='function')host.exportEmployeeIDCardPSD(${Number(id)},'${side}',{useCustomLogo:${useCustomLogo}});`);
+
+  const exportSvgCall = (side) =>
+    callHost(`if(typeof host.exportEmployeeIDCardSVG==='function')host.exportEmployeeIDCardSVG(${Number(id)},'${side}',{useCustomLogo:${useCustomLogo}});`);
+
+  const exportPngCall = (side) =>
+    callHost(`if(typeof host.exportEmployeeIDCardPNG==='function')host.exportEmployeeIDCardPNG(${Number(id)},'${side}',{useCustomLogo:${useCustomLogo}});`);
+
+  w.document.write(`<!DOCTYPE html><html lang="${currentLang}"><head><meta charset="UTF-8"><title>Employee ID Card - ${escapeHtml(empFullName)}</title>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@500;600;700;800&family=Kantumruy+Pro:wght@500;600;700&display=swap" rel="stylesheet">
+  <style>
+    @page { size: A4 portrait; margin: 14mm; }
+    *, *::before, *::after {
+      box-sizing: border-box;
+      -webkit-print-color-adjust: exact !important;
+      print-color-adjust: exact !important;
+    }
+    html, body {
+      margin: 0;
+      padding: 0;
+      font-family: 'Inter', 'Kantumruy Pro', -apple-system, BlinkMacSystemFont, sans-serif;
+      background: linear-gradient(180deg, #e8edf5 0%, #dbe3ef 100%);
+      color: #142048;
+    }
+    body {
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      padding: 26px 16px;
+      gap: 18px;
+    }
+    .cards-stage {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: center;
+      gap: 30px;
+    }
+    /* Exact CR80 vertical proportions (54mm x 85.6mm = 324px x 514px) */
+    .id-card {
+      position: relative;
+      width: 324px;
+      height: 514px;
+      background: #ffffff;
+      border-radius: 15px;
+      border: 2px solid #f5ab1b;
+      overflow: hidden;
+      box-shadow:
+        0 0 0 1px rgba(245, 171, 27, 0.25) inset,
+        0 24px 48px -18px rgba(17, 28, 64, 0.34),
+        0 8px 18px -10px rgba(17, 28, 64, 0.18);
+      page-break-inside: avoid;
+      break-inside: avoid;
+    }
+    .wave-top {
+      position: absolute;
+      top: 0;
+      left: 0;
+      width: 100%;
+      height: 120px;
+      display: block;
+      z-index: 1;
+      pointer-events: none;
+    }
+    .wave-bottom {
+      position: absolute;
+      bottom: 0;
+      left: 0;
+      width: 100%;
+      height: 84px;
+      display: block;
+      z-index: 1;
+      pointer-events: none;
+    }
+    /* Logo positioned snugly right against the top wave ornament */
+    .id-brand {
+      position: relative;
+      z-index: 2;
+      height: 92px;
+      display: flex;
+      align-items: flex-end;
+      justify-content: center;
+      padding: 0 14px 3px;
+    }
+    .skid-logo-wrap {
+      display: flex;
+      align-items: flex-end;
+      justify-content: center;
+      width: 100%;
+    }
+    .skid-logo-img {
+      display: block;
+      max-width: 192px;
+      max-height: 76px;
+      width: auto;
+      height: auto;
+      object-fit: contain;
+      filter: drop-shadow(0 1px 4px rgba(245, 171, 27, 0.28));
+    }
+    .custom-logo-wrap {
+      background: rgba(255, 255, 255, 0.96);
+      padding: 5px 12px;
+      border-radius: 9px;
+      border: 1px solid rgba(245, 171, 27, 0.65);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      max-height: 58px;
+      margin-bottom: 5px;
+      box-shadow: 0 4px 12px rgba(17, 28, 64, 0.2);
+    }
+    .custom-logo-wrap img {
+      max-height: 46px;
+      max-width: 170px;
+      object-fit: contain;
+      display: block;
+    }
+    .id-photo-stage {
+      position: relative;
+      z-index: 2;
+      display: flex;
+      justify-content: center;
+      margin-top: 28px;
+    }
+    .id-photo-box {
+      width: 120px;
+      height: 136px;
+      padding: 3px;
+      border-radius: 13px;
+      background: #ffffff;
+      border: 1.6px solid rgba(245, 171, 27, 0.72);
+      box-shadow: 0 10px 24px -10px rgba(20, 32, 72, 0.30);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+    }
+    .id-photo {
+      width: 100%;
+      height: 100%;
+      border-radius: 9px;
+      object-fit: cover;
+      object-position: top center;
+      display: block;
+      background: #eef2f7;
+    }
+    .id-info-list {
+      position: relative;
+      z-index: 2;
+      margin-top: 19px;
+      padding: 0 16px 0 21px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .id-row {
+      display: flex;
+      align-items: center;
+      min-height: 35px;
+    }
+    /* Large crisp icons filling nearly the full circle */
+    .id-icon {
+      width: 34px;
+      height: 34px;
+      border-radius: 999px;
+      background: linear-gradient(145deg, #243875 0%, #142048 100%);
+      border: 1px solid rgba(245, 171, 27, 0.32);
+      box-shadow: 0 3px 8px -2px rgba(20, 32, 72, 0.28);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+      overflow: hidden;
+    }
+    .id-icon svg {
+      display: block;
+    }
+    .id-divider {
+      width: 2.2px;
+      height: 34px;
+      background: linear-gradient(180deg, #ffcf54 0%, #f5ab1b 55%, #d68b07 100%);
+      margin: 0 11px;
+      border-radius: 2px;
+      flex-shrink: 0;
+    }
+    .id-text {
+      min-width: 0;
+      flex: 1 1 auto;
+    }
+    .id-val {
+      font-size: 13.5px;
+      font-weight: 800;
+      color: #142048;
+      letter-spacing: -0.01em;
+      line-height: 1.2;
+      word-break: break-word;
+    }
+    .id-val-code {
+      letter-spacing: 0.04em;
+      font-variant-numeric: tabular-nums;
+    }
+    .id-lbl {
+      font-size: 8.6px;
+      font-weight: 700;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      color: #64748b;
+      margin-top: 2px;
+      line-height: 1.15;
+    }
+    /* Back card styling */
+    .back-body {
+      position: relative;
+      z-index: 2;
+      margin-top: 28px;
+      padding: 0 22px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 11px;
+    }
+    .back-qr-wrap {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 7px;
+    }
+    .back-qr-frame {
+      position: relative;
+      padding: 6px;
+      background: #ffffff;
+      border-radius: 13px;
+      box-shadow: 0 8px 20px -10px rgba(20, 32, 72, 0.28);
+    }
+    .qr-c {
+      position: absolute;
+      width: 12px;
+      height: 12px;
+      border-color: #f5ab1b;
+      border-style: solid;
+      pointer-events: none;
+    }
+    .qr-c.tl { top: 0; left: 0; border-width: 2.5px 0 0 2.5px; border-top-left-radius: 8px; }
+    .qr-c.tr { top: 0; right: 0; border-width: 2.5px 2.5px 0 0; border-top-right-radius: 8px; }
+    .qr-c.bl { bottom: 0; left: 0; border-width: 0 0 2.5px 2.5px; border-bottom-left-radius: 8px; }
+    .qr-c.br { bottom: 0; right: 0; border-width: 0 2.5px 2.5px 0; border-bottom-right-radius: 8px; }
+    .back-qr {
+      background: #ffffff;
+      border: 1px solid #e2e8f0;
+      border-radius: 8px;
+      padding: 5px;
+      display: inline-flex;
+    }
+    .back-qr svg { display: block; }
+    .back-qr-cap {
+      font-size: 8.8px;
+      font-weight: 800;
+      letter-spacing: 0.08em;
+      color: #142048;
+      text-align: center;
+    }
+    .back-meta {
+      width: 100%;
+      border-top: 1.5px solid #f5ab1b;
+      border-bottom: 1.5px solid #f5ab1b;
+      padding: 7px 4px;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      font-size: 10px;
+    }
+    .back-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      gap: 8px;
+      padding-bottom: 2px;
+      border-bottom: 1px dashed #e2e8f0;
+      color: #64748b;
+    }
+    .back-row:last-child { border-bottom: 0; padding-bottom: 0; }
+    .back-row span { font-weight: 600; flex-shrink: 0; }
+    .back-row b { color: #142048; font-weight: 700; text-align: right; word-break: break-word; }
+    .back-notice {
+      text-align: center;
+      font-size: 8.6px;
+      color: #475569;
+      line-height: 1.42;
+      padding: 0 4px;
+    }
+    .back-notice-title { font-weight: 800; color: #142048; letter-spacing: 0.08em; margin-bottom: 2px; }
+    .back-notice-co { font-weight: 800; color: #b45309; }
+    .back-notice-addr { color: #64748b; }
+    .no-print {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      background: #ffffff;
+      border: 1px solid #cbd5e1;
+      padding: 10px 14px;
+      border-radius: 12px;
+      box-shadow: 0 4px 12px rgba(15, 23, 42, 0.08);
+      max-width: 960px;
+    }
+    .btn {
+      padding: 8px 13px;
+      border: 0;
+      border-radius: 8px;
+      color: #fff;
+      font-size: 11.5px;
+      font-weight: 700;
+      cursor: pointer;
+      font-family: inherit;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      transition: filter 0.12s ease;
+    }
+    .btn:hover { filter: brightness(1.08); }
+    .btn-print { background: #1b2a5b; }
+    .btn-toggle { background: #0284c7; }
+    .btn-psd { background: #001e36; border: 1px solid #31a8ff; color: #31a8ff; }
+    .btn-svg { background: #7c3aed; }
+    .btn-png { background: #059669; }
+    .btn-logo { background: #d97706; }
+    .btn-close { background: #64748b; }
+    .size-note {
+      font-size: 11px;
+      color: #475569;
+      text-align: center;
+      line-height: 1.5;
+    }
+    @media print {
+      html, body {
+        background: #ffffff !important;
+        padding: 0 !important;
+        min-height: auto !important;
+        display: block !important;
+      }
+      .cards-stage {
+        display: flex !important;
+        flex-direction: row !important;
+        flex-wrap: wrap !important;
+        justify-content: center !important;
+        align-items: flex-start !important;
+        gap: 10mm !important;
+        padding-top: 8mm !important;
+      }
+      /* Physical CR80 card print size: 54mm x 85.6mm */
+      .id-card {
+        width: 54mm !important;
+        height: 85.6mm !important;
+        zoom: 1 !important;
+        box-shadow: none !important;
+        border: 0.45mm solid #f5ab1b !important;
+        border-radius: 2.6mm !important;
+        transform: scale(1) !important;
+      }
+      .wave-top { height: 20mm !important; }
+      .wave-bottom { height: 14mm !important; }
+      .id-brand { height: 15.3mm !important; padding: 0 2.3mm 0.5mm !important; }
+      .skid-logo-img { max-width: 32mm !important; max-height: 12.6mm !important; filter: none !important; }
+      .custom-logo-wrap { max-height: 9.6mm !important; padding: 0.8mm 2mm !important; margin-bottom: 0.8mm !important; box-shadow: none !important; }
+      .custom-logo-wrap img { max-height: 7.6mm !important; max-width: 28mm !important; }
+      .id-photo-stage { margin-top: 4.6mm !important; }
+      .id-photo-box {
+        width: 20mm !important;
+        height: 22.6mm !important;
+        padding: 0.5mm !important;
+        border-radius: 2.2mm !important;
+        border-width: 0.3mm !important;
+        box-shadow: none !important;
+      }
+      .id-photo { border-radius: 1.5mm !important; }
+      .id-info-list { margin-top: 3.1mm !important; padding: 0 2.6mm 0 3.5mm !important; gap: 1.66mm !important; }
+      .id-row { min-height: 5.83mm !important; }
+      .id-icon { width: 5.66mm !important; height: 5.66mm !important; box-shadow: none !important; border-width: 0.2mm !important; }
+      .id-icon svg { width: 4.1mm !important; height: 4.1mm !important; }
+      .id-icon svg.ic-person { width: 4.35mm !important; height: 4.35mm !important; }
+      .id-divider { width: 0.36mm !important; height: 5.66mm !important; margin: 0 1.8mm !important; }
+      .id-val { font-size: 6pt !important; }
+      .id-lbl { font-size: 4pt !important; margin-top: 0.35mm !important; }
+      .back-body { margin-top: 4.7mm !important; padding: 0 3.6mm !important; gap: 1.8mm !important; }
+      .back-qr-frame { padding: 1mm !important; box-shadow: none !important; border-radius: 2mm !important; }
+      .qr-c { width: 2mm !important; height: 2mm !important; }
+      .back-qr { padding: 0.8mm !important; border-radius: 1.3mm !important; }
+      .back-qr svg { width: 21.6mm !important; height: 21.6mm !important; }
+      .back-qr-cap { font-size: 4.1pt !important; }
+      .back-meta { padding: 1.2mm 0.7mm !important; gap: 0.65mm !important; font-size: 4.6pt !important; border-width: 0.25mm !important; }
+      .back-notice { font-size: 4pt !important; }
+      .no-print, .size-note { display: none !important; }
+    }
+  </style></head><body>
+  <div class="cards-stage">
+    ${frontCardHtml}
+    ${backCardHtml}
+  </div>
+  <div class="size-note">${km
+    ? 'ទំហំស្តង់ដារ CR80 (54mm × 85.6mm • 600 DPI Print Studio) — ទាញយក <b>Photoshop (.PSD មាន Folders & Layers ដាច់ៗពីគ្នា + Guides)</b>, <b>Vector (.SVG)</b> ឬ <b>PNG 600 DPI</b>'
+    : 'Standard CR80 size (54mm × 85.6mm • 600 DPI Print Studio) — Export layered <b>Photoshop (.PSD with Layer Groups & Guides)</b>, editable <b>Vector (.SVG)</b>, or <b>600 DPI PNG</b>'}</div>
+  <div class="no-print">
+    <button class="btn btn-print" onclick="window.print()">🖨️ ${km ? 'ព្រីនកាត' : 'Print / PDF'}</button>
+    <button class="btn btn-toggle" onclick="${rerenderArgs(!showBack, useCustomLogo)}">🔄 ${showBack ? (km ? 'មុខតែមួយ' : 'Front Only') : (km ? 'មុខ-ក្រោយ (QR)' : 'Front + Back')}</button>
+    <button class="btn btn-psd" onclick="${exportPsdCall('front')}">Ps ${km ? 'PSD មុខ (600 DPI)' : 'Front (.PSD 600 DPI)'}</button>
+    ${showBack ? `<button class="btn btn-psd" onclick="${exportPsdCall('back')}">Ps ${km ? 'PSD ក្រោយ (600 DPI)' : 'Back (.PSD 600 DPI)'}</button>` : ''}
+    <button class="btn btn-svg" onclick="${exportSvgCall('front')}">📐 ${km ? 'Vector (.SVG)' : 'Vector (.SVG)'}</button>
+    <button class="btn btn-png" onclick="${exportPngCall('front')}">🖼️ ${km ? 'PNG 600 DPI' : 'PNG 600 DPI'}</button>
+    ${hasCustomLogo ? `<button class="btn btn-logo" onclick="${rerenderArgs(showBack, !useCustomLogo)}">${useCustomLogo ? (km ? '🏢 Logo SKID' : 'SKID Logo') : (km ? '🖼 Logo ក្រុមហ៊ុន' : 'Custom Logo')}</button>` : ''}
+    <button class="btn btn-close" onclick="try{window.parent.document.getElementById('inapp-print-overlay')?.remove();}catch(e){window.close();}">✖️ ${km ? 'បិទ' : 'Close'}</button>
+  </div>
+  </body></html>`);
+  w.document.close();
+}
+
+// =====================================================
+// ✅ PRINT-STUDIO PHOTOSHOP (.PSD), VECTOR (.SVG) & 600 DPI PNG EXPORTERS
+// Exact CR80 (54mm x 85.6mm @ 600 DPI = 1276 x 2022 px) master quality!
+// Features:
+//   - Organized Photoshop Layer Groups / Folders (lsct pass-through)
+//   - Individual named layer for every element (logo, waves, shadow, photo,
+//     each icon badge, gold bars, each text field, inner sheen, gold border)
+//   - 3mm Safe-Margin + Vertical Center Photoshop Ruler Guides (Resource 1032)
+//   - 600 DPI ResolutionInfo (Resource 1005) + Unicode names (luni) + lyid
+//   - Standard Adobe PackBits RLE compression (compression = 1)
+// =====================================================
+(function() {
+  const CARD_LOGICAL_W = 324;
+  const CARD_LOGICAL_H = 514;
+  const PSD_DPI = 600;
+  const PSD_W = 1276;  // 54mm @ 600 DPI
+  const PSD_H = 2022;  // 85.6mm @ 600 DPI
+  const SX = PSD_W / CARD_LOGICAL_W;
+  const SY = PSD_H / CARD_LOGICAL_H;
+
+  function loadImg(src) {
+    return new Promise((resolve) => {
+      if (!src) return resolve(null);
+      const img = new Image();
+      if (/^https?:/i.test(src)) img.crossOrigin = 'anonymous';
+      img.onload = () => resolve(img);
+      img.onerror = () => resolve(null);
+      img.src = src;
+    });
+  }
+
+  function svgToImg(svgStr) {
+    const blob = new Blob([svgStr], { type: 'image/svg+xml;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    return loadImg(url).then(img => {
+      URL.revokeObjectURL(url);
+      return img;
+    });
+  }
+
+  function makeRoundedRectPath(ctx, x, y, w, h, r) {
+    const rr = Math.min(r, w / 2, h / 2);
+    ctx.beginPath();
+    ctx.moveTo(x + rr, y);
+    ctx.arcTo(x + w, y, x + w, y + h, rr);
+    ctx.arcTo(x + w, y + h, x, y + h, rr);
+    ctx.arcTo(x, y + h, x, y, rr);
+    ctx.arcTo(x, y, x + w, y, rr);
+    ctx.closePath();
+  }
+
+  function drawCoverImage(ctx, img, x, y, w, h) {
+    const iw = img.naturalWidth || img.width || 1;
+    const ih = img.naturalHeight || img.height || 1;
+    const ir = iw / ih;
+    const br = w / h;
+    let sx = 0, sy = 0, sw = iw, sh = ih;
+    if (ir > br) {
+      sw = ih * br;
+      sx = (iw - sw) / 2;
+    } else {
+      sh = iw / br;
+      sy = 0; // align top center for portraits
+    }
+    ctx.drawImage(img, sx, sy, sw, sh, x, y, w, h);
+  }
+
+  function createLayerCanvas() {
+    const c = document.createElement('canvas');
+    c.width = PSD_W;
+    c.height = PSD_H;
+    const ctx = c.getContext('2d');
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    return { canvas: c, ctx };
+  }
+
+  function wrapCardText(ctx, text, maxWidth) {
+    const str = String(text || '').trim();
+    if (!str) return ['-'];
+    if (ctx.measureText(str).width <= maxWidth) return [str];
+    const words = str.split(/\s+/);
+    const lines = [];
+    let cur = '';
+    for (let i = 0; i < words.length; i++) {
+      const test = cur ? cur + ' ' + words[i] : words[i];
+      if (ctx.measureText(test).width > maxWidth && cur) {
+        lines.push(cur);
+        cur = words[i];
+      } else {
+        cur = test;
+      }
+    }
+    if (cur) lines.push(cur);
+    return lines.slice(0, 2);
+  }
+
+  function safeFilePart(s) {
+    return String(s || 'Employee').trim().replace(/[^a-zA-Z0-9_-]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 40) || 'Employee';
+  }
+
+  function triggerBlobDownload(blob, filename) {
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1500);
+  }
+
+  function getIDCardModel(id, opts) {
+    const e = DB.employees.find(x => x.id === id);
+    if (!e) return null;
+    const options = opts || {};
+    const hasCustomLogo = !!(DB.settings && DB.settings.companyLogo);
+    const useCustomLogo = !!options.useCustomLogo && hasCustomLogo;
+    const companyNameDisplay = String(DB.settings?.companyNameEn || 'SOKAN TRANSPORT Pte. Ltd.').trim();
+    const empFullName = String(e.full_name || '-').trim().toUpperCase();
+    const empIdCode = String(e.employee_id || e.code || '-').trim();
+    const empPosition = String(getPosName(e.position_id) || '-').trim();
+    const empDept = String(getDeptName(e.department_id) || '-').trim();
+    const empPhone = String(e.phone || '-').trim();
+    const empHireDate = String(e.hire_date || '-').trim();
+    const empVehicle = [e.car_name, e.plate_no].filter(Boolean).join(' • ');
+    const companyAddr = String(DB.settings?.companyAddress || DB.settings?.address || 'Phnom Penh, Cambodia').trim();
+    const companyPhone = String(DB.settings?.companyPhone || DB.settings?.phone || '').trim();
+    const logoSrc = useCustomLogo ? DB.settings.companyLogo : (window.__SKID_ID_LOGO_DATA_URI__ || '');
+    const qrSvg = generateQRCodeSVG(buildEmployeeQRPayload(e), 260);
+    const topW = 1276, topH = Math.round(120 * SY);
+    const botW = 1276, botH = Math.round(84 * SY);
+    const gtDefs = `<linearGradient id="gt" x1="0%" y1="0%" x2="100%" y2="0%"><stop offset="0%" stop-color="#e3970a"/><stop offset="48%" stop-color="#f5ab1b"/><stop offset="78%" stop-color="#ffcf54"/><stop offset="100%" stop-color="#e89e0e"/></linearGradient>`;
+    const ntDefs = `<linearGradient id="nt" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0%" stop-color="#111c40"/><stop offset="52%" stop-color="#1b2a5b"/><stop offset="100%" stop-color="#243875"/></linearGradient>`;
+    const nbDefs = `<linearGradient id="nb" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0%" stop-color="#1f3168"/><stop offset="55%" stop-color="#1b2a5b"/><stop offset="100%" stop-color="#111c40"/></linearGradient>`;
+    const gbDefs = `<linearGradient id="gb" x1="0%" y1="100%" x2="100%" y2="0%"><stop offset="0%" stop-color="#e3970a"/><stop offset="55%" stop-color="#f5ab1b"/><stop offset="100%" stop-color="#ffd15c"/></linearGradient>`;
+    return {
+      e, useCustomLogo, logoSrc, companyNameDisplay, empFullName, empIdCode, empPosition,
+      empDept, empPhone, empHireDate, empVehicle, companyAddr, companyPhone, qrSvg,
+      topGoldBaseSvg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 324 120" width="${topW}" height="${topH}" preserveAspectRatio="none"><defs>${gtDefs}</defs><path d="M0,0 L324,0 L324,96 C272,94 222,99 158,107 C96,115 42,116 0,104 Z" fill="url(#gt)"/><path d="M0,103 C46,115 98,115 158,104 C222,93 276,89 324,92 L324,97 C276,94 222,99 158,110 C98,120 44,120 0,108 Z" fill="url(#gt)"/></svg>`,
+      topNavySvg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 324 120" width="${topW}" height="${topH}" preserveAspectRatio="none"><defs>${ntDefs}</defs><path d="M0,0 L324,0 L324,90 C272,88 222,92 158,98 C98,105 42,106 0,95 Z" fill="url(#nt)"/></svg>`,
+      topSheenSvg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 324 120" width="${topW}" height="${topH}" preserveAspectRatio="none"><defs><pattern id="dl" width="18" height="18" patternUnits="userSpaceOnUse" patternTransform="rotate(-24)"><line x1="0" y1="0" x2="0" y2="18" stroke="#f5ab1b" stroke-width="0.9" stroke-opacity="0.075"/></pattern></defs><path d="M0,0 L324,0 L324,90 C272,88 222,92 158,98 C98,105 42,106 0,95 Z" fill="url(#dl)"/></svg>`,
+      topSwooshSvg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 324 120" width="${topW}" height="${topH}" preserveAspectRatio="none"><path d="M0,97 C44,108 96,108 148,93 C94,103 44,102 0,93 Z" fill="#f5ab1b"/><path d="M0,98 C46,111 98,110 150,92 C98,106 48,109 0,103 Z" fill="#16244f"/></svg>`,
+      botGoldSvg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 324 84" width="${botW}" height="${botH}" preserveAspectRatio="none"><defs>${gbDefs}</defs><path d="M164,84 C214,62 270,74 324,42 L324,84 Z" fill="url(#gb)"/></svg>`,
+      botNavySvg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 324 84" width="${botW}" height="${botH}" preserveAspectRatio="none"><defs>${nbDefs}</defs><path d="M0,12 C68,29 148,37 192,69 C200,75 208,80 216,84 L0,84 Z" fill="url(#nb)"/></svg>`,
+      icons: [
+        `<svg xmlns="http://www.w3.org/2000/svg" viewBox="2 3 20 19" width="128" height="123" fill="#ffffff"><path d="M3 21V5a1 1 0 0 1 1-1h9a1 1 0 0 1 1 1v6h6a1 1 0 0 1 1 1v9h-2v-8h-5v8H3zm3-14v2h2V7H6zm4 0v2h2V7h-2zm-4 4v2h2v-2H6zm4 0v2h2v-2h-2zm-4 4v2h2v-2H6zm4 0v2h2v-2h-2zm6-1v2h2v-2h-2zm0 4v2h2v-2h-2z"/></svg>`,
+        `<svg xmlns="http://www.w3.org/2000/svg" viewBox="3 3 18 18" width="128" height="128" fill="#ffffff"><circle cx="12" cy="8" r="4"/><path d="M4 20c0-4.2 3.6-7 8-7s8 2.8 8 7H4z"/></svg>`,
+        `<svg xmlns="http://www.w3.org/2000/svg" viewBox="3 2 18 20" width="118" height="128" fill="#ffffff"><path d="M10 3h4v2h-4V3z"/><path d="M4 6a2 2 0 0 1 2-2h3v2H6v13h12V6h-3V4h3a2 2 0 0 1 2 2v13a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6z"/><circle cx="9.2" cy="11.2" r="2"/><path d="M6.8 16.5c0-1.6 1.1-2.6 2.4-2.6s2.4 1 2.4 2.6H6.8z"/><rect x="13" y="10" width="4" height="1.6" rx="0.8"/><rect x="13" y="13.2" width="4" height="1.6" rx="0.8"/></svg>`,
+        `<svg xmlns="http://www.w3.org/2000/svg" viewBox="1.2 3.2 21.6 18.6" width="128" height="113" fill="#ffffff"><path d="M9 4a2 2 0 0 0-2 2v2H4a2 2 0 0 0-2 2v3h8v-1.2a.8.8 0 0 1 .8-.8h2.4a.8.8 0 0 1 .8.8V13h8v-3a2 2 0 0 0-2-2h-3V6a2 2 0 0 0-2-2H9zm0 2h6v2H9V6z"/><path d="M2 14.5V19a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-4.5h-8v.7a.8.8 0 0 1-.8.8h-2.4a.8.8 0 0 1-.8-.8v-.7H2z"/></svg>`
+      ]
+    };
+  }
+
+  async function ensureFontsReady() {
+    try {
+      if (document.fonts && document.fonts.ready) {
+        await Promise.race([document.fonts.ready, new Promise(r => setTimeout(r, 1500))]);
+      }
+    } catch (e) {}
+  }
+
+  function flattenLeafLayers(tree) {
+    const out = [];
+    tree.forEach(node => {
+      if (node.type === 'group') out.push(...flattenLeafLayers(node.children || []));
+      else out.push(node);
+    });
+    return out;
+  }
+
+  async function renderIDCardLayerTree(m, side) {
+    await ensureFontsReady();
+    const [topGoldImg, topNavyImg, topSheenImg, topSwooshImg, botGoldImg, botNavyImg, logoImg, photoImg, qrImg] = await Promise.all([
+      svgToImg(m.topGoldBaseSvg),
+      svgToImg(m.topNavySvg),
+      svgToImg(m.topSheenSvg),
+      svgToImg(m.topSwooshSvg),
+      svgToImg(m.botGoldSvg),
+      svgToImg(m.botNavySvg),
+      loadImg(m.logoSrc),
+      side === 'front' ? loadImg(m.e.photo) : Promise.resolve(null),
+      side === 'back' ? svgToImg(m.qrSvg) : Promise.resolve(null)
+    ]);
+
+    const clipCard = (ctx) => {
+      makeRoundedRectPath(ctx, 0, 0, PSD_W, PSD_H, 15 * SX);
+      ctx.clip();
+    };
+
+    const drawCardWaveLayer = (img, isBottom) => {
+      const { canvas, ctx } = createLayerCanvas();
+      ctx.save();
+      clipCard(ctx);
+      if (img) {
+        if (isBottom) ctx.drawImage(img, 0, (CARD_LOGICAL_H - 84) * SY, PSD_W, 84 * SY);
+        else ctx.drawImage(img, 0, 0, PSD_W, 120 * SY);
+      }
+      ctx.restore();
+      return canvas;
+    };
+
+    // Base Card Background
+    const bgCanvas = (() => {
+      const { canvas, ctx } = createLayerCanvas();
+      ctx.save();
+      clipCard(ctx);
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, PSD_W, PSD_H);
+      ctx.restore();
+      return canvas;
+    })();
+
+    // Logo Layer (separate crisp editable layer hugging top wave ornament)
+    const logoCanvas = (() => {
+      const { canvas, ctx } = createLayerCanvas();
+      if (logoImg) {
+        const iw = logoImg.naturalWidth || logoImg.width || 1;
+        const ih = logoImg.naturalHeight || logoImg.height || 1;
+        const maxW = (m.useCustomLogo ? 170 : 192) * SX;
+        const maxH = (m.useCustomLogo ? 46 : 76) * SY;
+        const scale = Math.min(maxW / iw, maxH / ih);
+        const dw = iw * scale;
+        const dh = ih * scale;
+        const dx = (PSD_W - dw) / 2;
+        const dy = (92 - 3) * SY - dh;
+        if (m.useCustomLogo) {
+          const padX = 12 * SX, padY = 5 * SY;
+          ctx.fillStyle = 'rgba(255,255,255,0.97)';
+          makeRoundedRectPath(ctx, dx - padX, dy - padY - 5 * SY, dw + padX * 2, dh + padY * 2, 9 * SX);
+          ctx.fill();
+          ctx.strokeStyle = 'rgba(245,171,27,0.72)';
+          ctx.lineWidth = 1.2 * SX;
+          ctx.stroke();
+          ctx.drawImage(logoImg, dx, dy - 5 * SY, dw, dh);
+        } else {
+          ctx.save();
+          ctx.shadowColor = 'rgba(245, 171, 27, 0.25)';
+          ctx.shadowBlur = 4 * SX;
+          ctx.shadowOffsetY = 1 * SY;
+          ctx.drawImage(logoImg, dx, dy, dw, dh);
+          ctx.restore();
+        }
+      }
+      return canvas;
+    })();
+
+    const headerGroup = {
+      type: 'group',
+      name: '01_Header_&_Waves',
+      open: true,
+      children: [
+        { type: 'layer', name: 'Bottom Wave - Satin Gold', canvas: drawCardWaveLayer(botGoldImg, true) },
+        { type: 'layer', name: 'Bottom Wave - Royal Navy', canvas: drawCardWaveLayer(botNavyImg, true) },
+        { type: 'layer', name: 'Top Wave - Gold Rim Ribbon', canvas: drawCardWaveLayer(topGoldImg, false) },
+        { type: 'layer', name: 'Top Wave - Royal Navy Header', canvas: drawCardWaveLayer(topNavyImg, false) },
+        { type: 'layer', name: 'Top Wave - Diagonal Sheen', canvas: drawCardWaveLayer(topSheenImg, false), opacity: 225 },
+        { type: 'layer', name: 'Top Wave - Double Swoosh', canvas: drawCardWaveLayer(topSwooshImg, false) },
+        { type: 'layer', name: m.useCustomLogo ? 'Company Logo' : 'SKID Gold Logo', canvas: logoCanvas }
+      ]
+    };
+
+    const tree = [
+      { type: 'layer', name: 'Background - White Card', canvas: bgCanvas },
+      headerGroup
+    ];
+
+    if (side === 'front') {
+      const px = ((CARD_LOGICAL_W - 120) / 2) * SX;
+      const py = (92 + 28) * SY;
+      const pw = 120 * SX;
+      const ph = 136 * SY;
+      const pad = 3 * SX;
+
+      // Photo Group (separate shadow, base, photo, gold frame!)
+      const photoShadowCanvas = (() => {
+        const { canvas, ctx } = createLayerCanvas();
+        ctx.save();
+        ctx.shadowColor = 'rgba(20, 32, 72, 0.28)';
+        ctx.shadowBlur = 18 * SX;
+        ctx.shadowOffsetY = 8 * SY;
+        ctx.fillStyle = '#142048';
+        makeRoundedRectPath(ctx, px + 2 * SX, py + 2 * SY, pw - 4 * SX, ph - 4 * SY, 12 * SX);
+        ctx.fill();
+        ctx.restore();
+        // Cut interior so only the realistic outer ambient shadow remains
+        ctx.save();
+        ctx.globalCompositeOperation = 'destination-out';
+        makeRoundedRectPath(ctx, px, py, pw, ph, 13 * SX);
+        ctx.fill();
+        ctx.restore();
+        return canvas;
+      })();
+
+      const photoBaseCanvas = (() => {
+        const { canvas, ctx } = createLayerCanvas();
+        ctx.fillStyle = '#ffffff';
+        makeRoundedRectPath(ctx, px, py, pw, ph, 13 * SX);
+        ctx.fill();
+        ctx.fillStyle = '#eef2f7';
+        makeRoundedRectPath(ctx, px + pad, py + pad, pw - pad * 2, ph - pad * 2, 9 * SX);
+        ctx.fill();
+        return canvas;
+      })();
+
+      const photoImgCanvas = (() => {
+        const { canvas, ctx } = createLayerCanvas();
+        ctx.save();
+        makeRoundedRectPath(ctx, px + pad, py + pad, pw - pad * 2, ph - pad * 2, 9 * SX);
+        ctx.clip();
+        if (photoImg) {
+          try {
+            drawCoverImage(ctx, photoImg, px + pad, py + pad, pw - pad * 2, ph - pad * 2);
+          } catch (e) {}
+        } else {
+          ctx.fillStyle = '#94a3b8';
+          ctx.beginPath();
+          ctx.arc(px + pw / 2, py + ph * 0.36, 18 * SX, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.beginPath();
+          ctx.ellipse(px + pw / 2, py + ph * 0.90, 31 * SX, 33 * SY, 0, Math.PI, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.restore();
+        return canvas;
+      })();
+
+      const photoFrameCanvas = (() => {
+        const { canvas, ctx } = createLayerCanvas();
+        ctx.strokeStyle = 'rgba(245, 171, 27, 0.85)';
+        ctx.lineWidth = 1.7 * SX;
+        makeRoundedRectPath(ctx, px, py, pw, ph, 13 * SX);
+        ctx.stroke();
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.72)';
+        ctx.lineWidth = 0.8 * SX;
+        makeRoundedRectPath(ctx, px + pad, py + pad, pw - pad * 2, ph - pad * 2, 9 * SX);
+        ctx.stroke();
+        return canvas;
+      })();
+
+      tree.push({
+        type: 'group',
+        name: '02_Photo_Area',
+        open: true,
+        children: [
+          { type: 'layer', name: 'Photo Soft Drop Shadow', canvas: photoShadowCanvas, opacity: 190 },
+          { type: 'layer', name: 'Photo Base Background', canvas: photoBaseCanvas },
+          { type: 'layer', name: 'Employee Photo', canvas: photoImgCanvas },
+          { type: 'layer', name: 'Photo Gold Border Frame', canvas: photoFrameCanvas }
+        ]
+      });
+
+      // Employee Details Group (individual layers for every badge & every text row!)
+      const iconImgs = await Promise.all(m.icons.map(svgToImg));
+      const rowStartY = (92 + 28 + 136 + 19) * SY;
+      const rowStepY = (35 + 10) * SY;
+      const badgeX = 21 * SX;
+      const badgeSize = 34 * SX;
+      const divX = badgeX + badgeSize + 11 * SX;
+      const textX = divX + 2.2 * SX + 11 * SX;
+      const textMaxW = PSD_W - textX - 16 * SX;
+      const iconNames = [
+        'Icon 1 - Building Badge',
+        'Icon 2 - Person Badge',
+        'Icon 3 - ID Badge',
+        'Icon 4 - Briefcase Badge'
+      ];
+      const iconSizes = [[25, 24], [26, 26], [24, 26], [26, 23]];
+      const detailChildren = [];
+
+      for (let i = 0; i < 4; i++) {
+        const { canvas, ctx } = createLayerCanvas();
+        const ry = rowStartY + i * rowStepY;
+        const cx = badgeX + badgeSize / 2;
+        const cy = ry + badgeSize / 2;
+        ctx.save();
+        ctx.shadowColor = 'rgba(20, 32, 72, 0.25)';
+        ctx.shadowBlur = 6 * SX;
+        ctx.shadowOffsetY = 2.5 * SY;
+        const g = ctx.createLinearGradient(badgeX, ry, badgeX + badgeSize, ry + badgeSize);
+        g.addColorStop(0, '#243875');
+        g.addColorStop(1, '#142048');
+        ctx.fillStyle = g;
+        ctx.beginPath();
+        ctx.arc(cx, cy, badgeSize / 2, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+        ctx.strokeStyle = 'rgba(245, 171, 27, 0.35)';
+        ctx.lineWidth = 1 * SX;
+        ctx.beginPath();
+        ctx.arc(cx, cy, badgeSize / 2, 0, Math.PI * 2);
+        ctx.stroke();
+        const ic = iconImgs[i];
+        if (ic) {
+          const iw = iconSizes[i][0] * SX, ih = iconSizes[i][1] * SY;
+          ctx.drawImage(ic, cx - iw / 2, cy - ih / 2, iw, ih);
+        }
+        detailChildren.push({ type: 'layer', name: iconNames[i], canvas });
+      }
+
+      // Gold Divider Bars layer
+      const divCanvas = (() => {
+        const { canvas, ctx } = createLayerCanvas();
+        for (let i = 0; i < 4; i++) {
+          const ry = rowStartY + i * rowStepY;
+          const dg = ctx.createLinearGradient(divX, ry, divX, ry + badgeSize);
+          dg.addColorStop(0, '#ffcf54');
+          dg.addColorStop(0.55, '#f5ab1b');
+          dg.addColorStop(1, '#d68b07');
+          ctx.fillStyle = dg;
+          makeRoundedRectPath(ctx, divX, ry, 2.2 * SX, badgeSize, 1.5 * SX);
+          ctx.fill();
+        }
+        return canvas;
+      })();
+      detailChildren.push({ type: 'layer', name: 'Gold Divider Bars', canvas: divCanvas });
+
+      // Individual text layers per field so a designer can hide/re-type ANY single item!
+      const rows = [
+        { name: 'Text - Company Name', val: m.companyNameDisplay, lbl: 'COMPANY NAME', fs: m.companyNameDisplay.length > 26 ? 11.2 : (m.companyNameDisplay.length > 22 ? 12 : 12.8) },
+        { name: 'Text - Full Name', val: m.empFullName, lbl: 'FULL NAME', fs: m.empFullName.length > 24 ? 11.8 : (m.empFullName.length > 18 ? 12.8 : 14) },
+        { name: 'Text - Employee ID', val: m.empIdCode, lbl: 'EMPLOYEE ID', fs: 13.5 },
+        { name: 'Text - Position', val: m.empPosition, lbl: 'POSITION', fs: 13.5 }
+      ];
+      rows.forEach((r, i) => {
+        const { canvas, ctx } = createLayerCanvas();
+        const ry = rowStartY + i * rowStepY;
+        const cy = ry + badgeSize / 2;
+        ctx.textBaseline = 'middle';
+        ctx.textAlign = 'left';
+        ctx.font = `800 ${r.fs * SX}px Inter, "Kantumruy Pro", Arial, sans-serif`;
+        ctx.fillStyle = '#142048';
+        const lines = wrapCardText(ctx, r.val, textMaxW);
+        if (lines.length === 1) {
+          ctx.fillText(lines[0], textX, cy - 5.5 * SY);
+          ctx.font = `700 ${8.6 * SX}px Inter, "Kantumruy Pro", Arial, sans-serif`;
+          ctx.fillStyle = '#64748b';
+          ctx.fillText(r.lbl, textX, cy + 9 * SY);
+        } else {
+          ctx.font = `800 ${Math.max(9.8, r.fs - 1.4) * SX}px Inter, "Kantumruy Pro", Arial, sans-serif`;
+          ctx.fillText(lines[0], textX, cy - 11 * SY);
+          ctx.fillText(lines[1], textX, cy + 1 * SY);
+          ctx.font = `700 ${8.2 * SX}px Inter, "Kantumruy Pro", Arial, sans-serif`;
+          ctx.fillStyle = '#64748b';
+          ctx.fillText(r.lbl, textX, cy + 12.5 * SY);
+        }
+        detailChildren.push({ type: 'layer', name: r.name, canvas });
+      });
+
+      tree.push({
+        type: 'group',
+        name: '03_Employee_Details',
+        open: true,
+        children: detailChildren
+      });
+    } else {
+      // BACK SIDE STUDIO LAYERS
+      const qs = 130 * SX;
+      const fx = (PSD_W - qs - 22 * SX) / 2;
+      const fy = (92 + 28) * SY;
+      const fw = qs + 22 * SX;
+      const fh = qs + 22 * SY;
+
+      const qrCardCanvas = (() => {
+        const { canvas, ctx } = createLayerCanvas();
+        ctx.save();
+        ctx.shadowColor = 'rgba(20, 32, 72, 0.22)';
+        ctx.shadowBlur = 16 * SX;
+        ctx.shadowOffsetY = 6 * SY;
+        ctx.fillStyle = '#ffffff';
+        makeRoundedRectPath(ctx, fx, fy, fw, fh, 13 * SX);
+        ctx.fill();
+        ctx.restore();
+        ctx.strokeStyle = '#e2e8f0';
+        ctx.lineWidth = 1.2 * SX;
+        makeRoundedRectPath(ctx, fx + 6 * SX, fy + 6 * SY, fw - 12 * SX, fh - 12 * SY, 8 * SX);
+        ctx.stroke();
+        return canvas;
+      })();
+
+      const qrCornersCanvas = (() => {
+        const { canvas, ctx } = createLayerCanvas();
+        ctx.strokeStyle = '#f5ab1b';
+        ctx.lineWidth = 2.6 * SX;
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        const cl = 14 * SX;
+        ctx.beginPath();
+        ctx.moveTo(fx, fy + cl); ctx.lineTo(fx, fy); ctx.lineTo(fx + cl, fy);
+        ctx.moveTo(fx + fw - cl, fy); ctx.lineTo(fx + fw, fy); ctx.lineTo(fx + fw, fy + cl);
+        ctx.moveTo(fx, fy + fh - cl); ctx.lineTo(fx, fy + fh); ctx.lineTo(fx + cl, fy + fh);
+        ctx.moveTo(fx + fw - cl, fy + fh); ctx.lineTo(fx + fw, fy + fh); ctx.lineTo(fx + fw, fy + fh - cl);
+        ctx.stroke();
+        return canvas;
+      })();
+
+      const qrCodeCanvas = (() => {
+        const { canvas, ctx } = createLayerCanvas();
+        ctx.imageSmoothingEnabled = false;
+        if (qrImg) ctx.drawImage(qrImg, Math.round(fx + 11 * SX), Math.round(fy + 11 * SY), Math.round(qs), Math.round(qs));
+        return canvas;
+      })();
+
+      const qrCapCanvas = (() => {
+        const { canvas, ctx } = createLayerCanvas();
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.font = `800 ${8.8 * SX}px Inter, "Kantumruy Pro", Arial, sans-serif`;
+        ctx.fillStyle = '#142048';
+        ctx.fillText('SCAN QR TO VERIFY PROFILE', PSD_W / 2, fy + fh + 14 * SY);
+        return canvas;
+      })();
+
+      tree.push({
+        type: 'group',
+        name: '02_QR_Code_Area',
+        open: true,
+        children: [
+          { type: 'layer', name: 'QR White Card & Shadow', canvas: qrCardCanvas },
+          { type: 'layer', name: 'QR Gold Corner Brackets', canvas: qrCornersCanvas },
+          { type: 'layer', name: 'QR Code (600 DPI)', canvas: qrCodeCanvas },
+          { type: 'layer', name: 'Scan Caption Text', canvas: qrCapCanvas }
+        ]
+      });
+
+      const xL = 22 * SX, xR = PSD_W - 22 * SX;
+      const startY = 294 * SY;
+      const backRows = [
+        ['Employee ID', m.empIdCode],
+        ['Department', m.empDept],
+        ['Phone', m.empPhone],
+        ['Hire Date', m.empHireDate]
+      ];
+      if (m.empVehicle) backRows.push(['Vehicle', m.empVehicle]);
+      if (m.e.blood_group) backRows.push(['Blood Group', m.e.blood_group]);
+      const rowH = 18 * SY;
+      const boxH = backRows.length * rowH + 12 * SY;
+
+      const rulesCanvas = (() => {
+        const { canvas, ctx } = createLayerCanvas();
+        ctx.strokeStyle = '#f5ab1b';
+        ctx.lineWidth = 1.6 * SX;
+        ctx.beginPath();
+        ctx.moveTo(xL, startY); ctx.lineTo(xR, startY);
+        ctx.moveTo(xL, startY + boxH); ctx.lineTo(xR, startY + boxH);
+        ctx.stroke();
+        ctx.strokeStyle = '#e2e8f0';
+        ctx.lineWidth = 0.8 * SX;
+        ctx.setLineDash([4 * SX, 3 * SX]);
+        for (let idx = 0; idx < backRows.length - 1; idx++) {
+          const y = startY + 21 * SY + idx * rowH;
+          ctx.beginPath(); ctx.moveTo(xL + 2 * SX, y); ctx.lineTo(xR - 2 * SX, y); ctx.stroke();
+        }
+        return canvas;
+      })();
+
+      const tableCanvas = (() => {
+        const { canvas, ctx } = createLayerCanvas();
+        ctx.textBaseline = 'middle';
+        backRows.forEach((pair, idx) => {
+          const y = startY + 12 * SY + idx * rowH;
+          ctx.textAlign = 'left';
+          ctx.font = `600 ${9.6 * SX}px Inter, "Kantumruy Pro", Arial, sans-serif`;
+          ctx.fillStyle = '#64748b';
+          ctx.fillText(pair[0], xL + 2 * SX, y);
+          ctx.textAlign = 'right';
+          ctx.font = `700 ${9.8 * SX}px Inter, "Kantumruy Pro", Arial, sans-serif`;
+          ctx.fillStyle = '#142048';
+          ctx.fillText(String(pair[1] || '-').slice(0, 32), xR - 2 * SX, y);
+        });
+        return canvas;
+      })();
+
+      const noticeCanvas = (() => {
+        const { canvas, ctx } = createLayerCanvas();
+        const ny = startY + boxH + 16 * SY;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.font = `800 ${8.6 * SX}px Inter, Arial, sans-serif`;
+        ctx.fillStyle = '#142048';
+        ctx.fillText('IF FOUND, PLEASE RETURN TO', PSD_W / 2, ny);
+        ctx.font = `800 ${9.2 * SX}px Inter, Arial, sans-serif`;
+        ctx.fillStyle = '#b45309';
+        ctx.fillText(m.companyNameDisplay, PSD_W / 2, ny + 13 * SY);
+        ctx.font = `600 ${8.2 * SX}px Inter, "Kantumruy Pro", Arial, sans-serif`;
+        ctx.fillStyle = '#64748b';
+        ctx.fillText(m.companyAddr + (m.companyPhone ? ' • Tel: ' + m.companyPhone : ''), PSD_W / 2, ny + 25 * SY);
+        return canvas;
+      })();
+
+      tree.push({
+        type: 'group',
+        name: '03_Back_Details',
+        open: true,
+        children: [
+          { type: 'layer', name: 'Gold Section Rules', canvas: rulesCanvas },
+          { type: 'layer', name: 'Employee Info Table', canvas: tableCanvas },
+          { type: 'layer', name: 'Return Notice Footer', canvas: noticeCanvas }
+        ]
+      });
+    }
+
+    // Border & Finish Group
+    const innerRimCanvas = (() => {
+      const { canvas, ctx } = createLayerCanvas();
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.45)';
+      ctx.lineWidth = 1.6 * SX;
+      makeRoundedRectPath(ctx, 3.2 * SX, 3.2 * SY, PSD_W - 6.4 * SX, PSD_H - 6.4 * SY, 13 * SX);
+      ctx.stroke();
+      return canvas;
+    })();
+
+    const borderCanvas = (() => {
+      const { canvas, ctx } = createLayerCanvas();
+      ctx.strokeStyle = '#f5ab1b';
+      ctx.lineWidth = 4 * SX;
+      makeRoundedRectPath(ctx, 2, 2, PSD_W - 4, PSD_H - 4, 15 * SX);
+      ctx.stroke();
+      return canvas;
+    })();
+
+    tree.push({
+      type: 'group',
+      name: '04_Border_&_Finish',
+      open: true,
+      children: [
+        { type: 'layer', name: 'Inner Subtle Rim Highlight', canvas: innerRimCanvas, opacity: 180 },
+        { type: 'layer', name: 'Card Outer Gold Border', canvas: borderCanvas }
+      ]
+    });
+
+    // Flattened RGB composite preview
+    const comp = createLayerCanvas();
+    comp.ctx.fillStyle = '#ffffff';
+    comp.ctx.fillRect(0, 0, PSD_W, PSD_H);
+    flattenLeafLayers(tree).forEach(l => {
+      comp.ctx.save();
+      comp.ctx.globalAlpha = typeof l.opacity === 'number' ? l.opacity / 255 : 1;
+      comp.ctx.drawImage(l.canvas, 0, 0);
+      comp.ctx.restore();
+    });
+
+    return { tree, composite: comp.canvas, leafCount: flattenLeafLayers(tree).length };
+  }
+
+  // Standard Adobe PackBits RLE encoder (compression = 1)
+  function packBitsEncodeRow(row) {
+    const out = [];
+    let i = 0;
+    const len = row.length;
+    while (i < len) {
+      let run = 1;
+      while (i + run < len && run < 128 && row[i] === row[i + run]) run++;
+      if (run >= 3) {
+        out.push((257 - run) & 0xff, row[i]);
+        i += run;
+      } else {
+        const start = i;
+        let lit = 0;
+        while (i < len && lit < 128) {
+          let r2 = 1;
+          while (i + r2 < len && r2 < 3 && row[i] === row[i + r2]) r2++;
+          if (r2 >= 3 && lit > 0) break;
+          i++;
+          lit++;
+        }
+        out.push(lit - 1);
+        for (let k = start; k < start + lit; k++) out.push(row[k]);
+      }
+    }
+    return new Uint8Array(out);
+  }
+
+  function encodeChannelRLE(plane, w, h) {
+    const rowCounts = new Uint16Array(h);
+    const chunks = [];
+    let totalBytes = 2 + h * 2;
+    const rowBuf = new Uint8Array(w);
+    for (let y = 0; y < h; y++) {
+      const off = y * w;
+      rowBuf.set(plane.subarray(off, off + w));
+      const enc = packBitsEncodeRow(rowBuf);
+      rowCounts[y] = enc.length;
+      chunks.push(enc);
+      totalBytes += enc.length;
+    }
+    const out = new Uint8Array(totalBytes);
+    const dv = new DataView(out.buffer);
+    dv.setUint16(0, 1, false);
+    let pos = 2;
+    for (let y = 0; y < h; y++) { dv.setUint16(pos, rowCounts[y], false); pos += 2; }
+    for (let y = 0; y < h; y++) { out.set(chunks[y], pos); pos += chunks[y].length; }
+    return out;
+  }
+
+  function pascalString4(name) {
+    const clean = String(name || 'Layer').replace(/[^\x20-\x7E]/g, '').slice(0, 60) || 'Layer';
+    const len = clean.length;
+    const total = Math.ceil((len + 1) / 4) * 4;
+    const out = new Uint8Array(total);
+    out[0] = len;
+    for (let i = 0; i < len; i++) out[1 + i] = clean.charCodeAt(i);
+    return out;
+  }
+
+  function concatU8(arrays) {
+    let total = 0;
+    for (let i = 0; i < arrays.length; i++) total += arrays[i].length;
+    const out = new Uint8Array(total);
+    let pos = 0;
+    for (let i = 0; i < arrays.length; i++) { out.set(arrays[i], pos); pos += arrays[i].length; }
+    return out;
+  }
+
+  function u32be(n) { const b = new Uint8Array(4); new DataView(b.buffer).setUint32(0, n >>> 0, false); return b; }
+  function i32be(n) { const b = new Uint8Array(4); new DataView(b.buffer).setInt32(0, n | 0, false); return b; }
+  function u16be(n) { const b = new Uint8Array(2); new DataView(b.buffer).setUint16(0, n & 0xffff, false); return b; }
+  function i16be(n) { const b = new Uint8Array(2); new DataView(b.buffer).setInt16(0, n, false); return b; }
+  function asciiBytes(s) { const b = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) b[i] = s.charCodeAt(i); return b; }
+
+  function taggedBlock(key, data) {
+    const pad = data.length % 2 === 1 ? new Uint8Array([0]) : new Uint8Array(0);
+    return concatU8([asciiBytes('8BIM'), asciiBytes(key), u32be(data.length), data, pad]);
+  }
+
+  function buildUnicodeNameBlock(name) {
+    const str = String(name || 'Layer').slice(0, 120);
+    const len = str.length;
+    const bodyLen = 4 + len * 2 + (len % 2 === 1 ? 2 : 0);
+    const buf = new Uint8Array(bodyLen);
+    const dv = new DataView(buf.buffer);
+    dv.setUint32(0, len, false);
+    for (let i = 0; i < len; i++) dv.setUint16(4 + i * 2, str.charCodeAt(i), false);
+    return taggedBlock('luni', buf);
+  }
+
+  function buildLayerIdBlock(layerId) {
+    return taggedBlock('lyid', u32be(layerId));
+  }
+
+  function buildSectionDividerBlock(dividerType) {
+    // 1 = open folder, 2 = closed folder, 3 = bounding divider (</Layer group>)
+    const data = concatU8([u32be(dividerType), asciiBytes('8BIM'), asciiBytes('pass')]);
+    return taggedBlock('lsct', data);
+  }
+
+  function extractTightLayerRecord(name, canvas, width, height, opacity, layerId) {
+    const ctx = canvas.getContext('2d');
+    const data = ctx.getImageData(0, 0, width, height).data;
+    const u32 = new Uint32Array(data.buffer, data.byteOffset, width * height);
+    let minX = width, minY = height, maxX = -1, maxY = -1;
+    // Fast little/big-endian-safe alpha check via direct byte check when scanning
+    for (let y = 0; y < height; y++) {
+      const rowOff = y * width;
+      for (let x = 0; x < width; x++) {
+        if (data[(rowOff + x) * 4 + 3] > 0) {
+          if (x < minX) minX = x;
+          if (y < minY) minY = y;
+          if (x > maxX) maxX = x;
+          if (y > maxY) maxY = y;
+        }
+      }
+    }
+    if (u32 && (maxX < minX || maxY < minY)) {
+      minX = 0; minY = 0; maxX = 0; maxY = 0;
+    }
+    const lw = maxX - minX + 1;
+    const lh = maxY - minY + 1;
+    const count = lw * lh;
+    const rP = new Uint8Array(count);
+    const gP = new Uint8Array(count);
+    const bP = new Uint8Array(count);
+    const aP = new Uint8Array(count);
+    for (let y = 0; y < lh; y++) {
+      for (let x = 0; x < lw; x++) {
+        const si = ((minY + y) * width + (minX + x)) * 4;
+        const di = y * lw + x;
+        rP[di] = data[si];
+        gP[di] = data[si + 1];
+        bP[di] = data[si + 2];
+        aP[di] = data[si + 3];
+      }
+    }
+    return {
+      name,
+      top: minY,
+      left: minX,
+      bottom: maxY + 1,
+      right: maxX + 1,
+      blendKey: 'norm',
+      opacity: typeof opacity === 'number' ? opacity : 255,
+      flags: 0,
+      extraBlocks: [buildUnicodeNameBlock(name), buildLayerIdBlock(layerId)],
+      channels: [
+        { id: -1, data: encodeChannelRLE(aP, lw, lh) },
+        { id: 0,  data: encodeChannelRLE(rP, lw, lh) },
+        { id: 1,  data: encodeChannelRLE(gP, lw, lh) },
+        { id: 2,  data: encodeChannelRLE(bP, lw, lh) }
+      ]
+    };
+  }
+
+  function makeEmptyMetaRecord(name, blendKey, dividerType, layerId) {
+    const emptyRle = new Uint8Array([0, 0]); // uncompressed 0x0 layer data
+    return {
+      name,
+      top: 0, left: 0, bottom: 0, right: 0,
+      blendKey,
+      opacity: 255,
+      flags: dividerType === 3 ? 0x08 : 0x00,
+      extraBlocks: [
+        buildSectionDividerBlock(dividerType),
+        buildUnicodeNameBlock(name),
+        buildLayerIdBlock(layerId)
+      ],
+      channels: [
+        { id: -1, data: emptyRle },
+        { id: 0,  data: emptyRle },
+        { id: 1,  data: emptyRle },
+        { id: 2,  data: emptyRle }
+      ]
+    };
+  }
+
+  function buildMultiLayerPSD(layerTree, compositeCanvas, width, height, opts) {
+    const dpi = (opts && opts.dpi) || PSD_DPI;
+    const records = [];
+    let nextId = 1;
+
+    function walkNodes(nodes) {
+      nodes.forEach(node => {
+        if (node && node.type === 'group') {
+          // Bottom-to-top in PSD: closing marker first, children, open folder header last
+          records.push(makeEmptyMetaRecord('</Layer group>', 'norm', 3, nextId++));
+          walkNodes(node.children || []);
+          records.push(makeEmptyMetaRecord(node.name, 'pass', node.open === false ? 2 : 1, nextId++));
+        } else if (node && node.canvas) {
+          records.push(extractTightLayerRecord(node.name, node.canvas, width, height, node.opacity, nextId++));
+        }
+      });
+    }
+    walkNodes(layerTree || []);
+
+    // PSD Header (26 bytes): v1, RGB 3ch composite
+    const header = concatU8([
+      asciiBytes('8BPS'), u16be(1), new Uint8Array(6),
+      u16be(3), u32be(height), u32be(width), u16be(8), u16be(3)
+    ]);
+
+    const colorMode = u32be(0);
+
+    // Resource 1005: ResolutionInfo (600 DPI, displayed in cm)
+    const resData = concatU8([
+      u32be(dpi << 16), u16be(1), u16be(2),
+      u32be(dpi << 16), u16be(1), u16be(2)
+    ]);
+    const resBlock1005 = concatU8([asciiBytes('8BIM'), u16be(1005), u16be(0), u32be(resData.length), resData]);
+
+    // Resource 1032: Grid & Print Guides (3mm safe margin + vertical center guide)
+    const safePx = Math.round((3 / 25.4) * dpi);
+    const guides = [
+      [safePx, 0],                   // left 3mm
+      [Math.round(width / 2), 0],    // center X
+      [width - safePx, 0],           // right 3mm
+      [safePx, 1],                   // top 3mm
+      [height - safePx, 1]           // bottom 3mm
+    ];
+    const guideBytes = concatU8([
+      u32be(1), u32be(576), u32be(576), u32be(guides.length),
+      ...guides.map(([posPx, dir]) => concatU8([u32be(posPx * 32), new Uint8Array([dir])]))
+    ]);
+    const guidePad = guideBytes.length % 2 === 1 ? new Uint8Array([0]) : new Uint8Array(0);
+    const resBlock1032 = concatU8([asciiBytes('8BIM'), u16be(1032), u16be(0), u32be(guideBytes.length), guideBytes, guidePad]);
+
+    const imageResourcesBody = concatU8([resBlock1005, resBlock1032]);
+    const imageResources = concatU8([u32be(imageResourcesBody.length), imageResourcesBody]);
+
+    // Layer Records + Channel Image Data
+    const recordParts = [];
+    const dataParts = [];
+    records.forEach(ly => {
+      const pName = pascalString4(ly.name);
+      const extra = concatU8([u32be(0), u32be(0), pName, ...(ly.extraBlocks || [])]);
+      const chInfo = concatU8(ly.channels.map(ch => concatU8([i16be(ch.id), u32be(ch.data.length)])));
+      recordParts.push(concatU8([
+        i32be(ly.top), i32be(ly.left), i32be(ly.bottom), i32be(ly.right),
+        u16be(ly.channels.length), chInfo,
+        asciiBytes('8BIM'), asciiBytes(ly.blendKey || 'norm'),
+        new Uint8Array([ly.opacity, 0, ly.flags || 0, 0]),
+        u32be(extra.length), extra
+      ]));
+      ly.channels.forEach(ch => dataParts.push(ch.data));
+    });
+
+    let layerInfoBody = concatU8([i16be(records.length), ...recordParts, ...dataParts]);
+    if (layerInfoBody.length % 2 === 1) layerInfoBody = concatU8([layerInfoBody, new Uint8Array([0])]);
+    const layerInfo = concatU8([u32be(layerInfoBody.length), layerInfoBody]);
+    const globalMask = u32be(0);
+    const layerAndMaskBody = concatU8([layerInfo, globalMask]);
+    const layerAndMask = concatU8([u32be(layerAndMaskBody.length), layerAndMaskBody]);
+
+    // Composite Image Data (RGB planar PackBits RLE)
+    const compData = compositeCanvas.getContext('2d').getImageData(0, 0, width, height).data;
+    const totalPx = width * height;
+    const rC = new Uint8Array(totalPx);
+    const gC = new Uint8Array(totalPx);
+    const bC = new Uint8Array(totalPx);
+    for (let i = 0; i < totalPx; i++) {
+      rC[i] = compData[i * 4];
+      gC[i] = compData[i * 4 + 1];
+      bC[i] = compData[i * 4 + 2];
+    }
+    const compCounts = new Uint16Array(height * 3);
+    const compChunks = [];
+    const rowBuf = new Uint8Array(width);
+    [rC, gC, bC].forEach((plane, cIdx) => {
+      for (let y = 0; y < height; y++) {
+        rowBuf.set(plane.subarray(y * width, (y + 1) * width));
+        const enc = packBitsEncodeRow(rowBuf);
+        compCounts[cIdx * height + y] = enc.length;
+        compChunks.push(enc);
+      }
+    });
+    const compHeader = new Uint8Array(2 + compCounts.length * 2);
+    const cdv = new DataView(compHeader.buffer);
+    cdv.setUint16(0, 1, false);
+    for (let i = 0; i < compCounts.length; i++) cdv.setUint16(2 + i * 2, compCounts[i], false);
+    const compositeBlock = concatU8([compHeader, ...compChunks]);
+
+    return concatU8([header, colorMode, imageResources, layerAndMask, compositeBlock]);
+  }
+
+  async function exportEmployeeIDCardPSD(id, side, opts) {
+    const m = getIDCardModel(id, opts);
+    if (!m) return toast('❌ Employee not found', 'error');
+    toast(currentLang === 'km' ? '⏳ កំពុងបង្កើត Photoshop (.PSD 600 DPI មាន Folders & Layers)...' : '⏳ Generating 600 DPI layered Photoshop (.PSD)...', 'info');
+    try {
+      const targetSide = side === 'back' ? 'back' : 'front';
+      const { tree, composite, leafCount } = await renderIDCardLayerTree(m, targetSide);
+      const bytes = buildMultiLayerPSD(tree, composite, PSD_W, PSD_H, { dpi: PSD_DPI });
+      const fname = `ID_Card_${safeFilePart(m.empIdCode)}_${safeFilePart(m.empFullName)}_${targetSide === 'back' ? 'Back' : 'Front'}_600DPI.psd`;
+      triggerBlobDownload(new Blob([bytes], { type: 'image/vnd.adobe.photoshop' }), fname);
+      toast(currentLang === 'km'
+        ? `✅ បានទាញយក ${fname} (600 DPI • 4 Folders • ${leafCount} Layers • មាន Safe Guides)`
+        : `✅ Downloaded ${fname} (600 DPI • 4 Groups • ${leafCount} Layers • Print Guides)`, 'success');
+    } catch (err) {
+      console.error('PSD export error:', err);
+      toast('❌ PSD export failed: ' + (err?.message || err), 'error');
+    }
+  }
+
+  async function exportEmployeeIDCardPNG(id, side, opts) {
+    const m = getIDCardModel(id, opts);
+    if (!m) return toast('❌ Employee not found', 'error');
+    try {
+      const targetSide = side === 'back' ? 'back' : 'front';
+      const { composite } = await renderIDCardLayerTree(m, targetSide);
+      const fname = `ID_Card_${safeFilePart(m.empIdCode)}_${safeFilePart(m.empFullName)}_${targetSide === 'back' ? 'Back' : 'Front'}_600DPI.png`;
+      composite.toBlob(blob => {
+        if (!blob) return toast('❌ PNG export failed', 'error');
+        triggerBlobDownload(blob, fname);
+        toast(currentLang === 'km' ? `✅ បានទាញយក ${fname} (600 DPI)` : `✅ Downloaded ${fname} (600 DPI)`, 'success');
+      }, 'image/png');
+    } catch (err) {
+      console.error('PNG export error:', err);
+      toast('❌ PNG export failed', 'error');
+    }
+  }
+
+  function exportEmployeeIDCardSVG(id, side, opts) {
+    const m = getIDCardModel(id, opts);
+    if (!m) return toast('❌ Employee not found', 'error');
+    const isBack = side === 'back';
+    const esc = (v) => String(v || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    const logoTag = m.logoSrc ? `<image href="${m.logoSrc}" x="${(324 - 192) / 2}" y="13" width="192" height="76" preserveAspectRatio="xMidYMax meet"/>` : '';
+    const photoTag = (!isBack && m.e.photo)
+      ? `<image href="${m.e.photo}" x="105" y="123" width="114" height="130" preserveAspectRatio="xMidYMin slice" clip-path="url(#photoClip)"/>`
+      : '';
+    const svgRows = [
+      { v: m.companyNameDisplay, l: 'COMPANY NAME', fs: m.companyNameDisplay.length > 26 ? 11.2 : 12.6, ic: m.icons[0] },
+      { v: m.empFullName, l: 'FULL NAME', fs: m.empFullName.length > 24 ? 11.8 : 13.6, ic: m.icons[1] },
+      { v: m.empIdCode, l: 'EMPLOYEE ID', fs: 13.5, ic: m.icons[2] },
+      { v: m.empPosition, l: 'POSITION', fs: 13.5, ic: m.icons[3] }
+    ].map((r, i) => {
+      const y = 275 + i * 45;
+      const icInner = r.ic.replace(/<svg[^>]*>|<\/svg>/g, '');
+      const vbMatch = r.ic.match(/viewBox="([^"]+)"/);
+      return `<g id="Row_${i + 1}">
+        <circle cx="38" cy="${y + 17}" r="17" fill="url(#navyBadge)"/>
+        <svg x="25.5" y="${y + 4.5}" width="25" height="25" viewBox="${vbMatch ? vbMatch[1] : '0 0 24 24'}">${icInner}</svg>
+        <rect x="66" y="${y}" width="2.2" height="34" rx="1.1" fill="#f5ab1b"/>
+        <text x="79" y="${y + 14.5}" font-family="Inter, Kantumruy Pro, Arial, sans-serif" font-size="${r.fs}" font-weight="800" fill="#142048">${esc(r.v)}</text>
+        <text x="79" y="${y + 27}" font-family="Inter, Kantumruy Pro, Arial, sans-serif" font-size="8.6" font-weight="700" letter-spacing="0.5" fill="#64748b">${esc(r.l)}</text>
+      </g>`;
+    }).join('\n');
+
+    const fullSvg = `<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="54mm" height="85.6mm" viewBox="0 0 324 514">
+  <defs>
+    <clipPath id="cardClip"><rect x="0" y="0" width="324" height="514" rx="15"/></clipPath>
+    <clipPath id="photoClip"><rect x="105" y="123" width="114" height="130" rx="9"/></clipPath>
+    <linearGradient id="navyTop" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0%" stop-color="#111c40"/><stop offset="52%" stop-color="#1b2a5b"/><stop offset="100%" stop-color="#243875"/></linearGradient>
+    <linearGradient id="goldTop" x1="0%" y1="0%" x2="100%" y2="0%"><stop offset="0%" stop-color="#e3970a"/><stop offset="48%" stop-color="#f5ab1b"/><stop offset="78%" stop-color="#ffcf54"/><stop offset="100%" stop-color="#e89e0e"/></linearGradient>
+    <linearGradient id="navyBot" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0%" stop-color="#1f3168"/><stop offset="55%" stop-color="#1b2a5b"/><stop offset="100%" stop-color="#111c40"/></linearGradient>
+    <linearGradient id="goldBot" x1="0%" y1="100%" x2="100%" y2="0%"><stop offset="0%" stop-color="#e3970a"/><stop offset="55%" stop-color="#f5ab1b"/><stop offset="100%" stop-color="#ffd15c"/></linearGradient>
+    <linearGradient id="navyBadge" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0%" stop-color="#243875"/><stop offset="100%" stop-color="#142048"/></linearGradient>
+  </defs>
+  <g clip-path="url(#cardClip)">
+    <g id="Background"><rect x="0" y="0" width="324" height="514" fill="#ffffff"/></g>
+    <g id="Top_Wave">
+      <path d="M0,0 L324,0 L324,96 C272,94 222,99 158,107 C96,115 42,116 0,104 Z" fill="url(#goldTop)"/>
+      <path d="M0,0 L324,0 L324,90 C272,88 222,92 158,98 C98,105 42,106 0,95 Z" fill="url(#navyTop)"/>
+      <path d="M0,97 C44,108 96,108 148,93 C94,103 44,102 0,93 Z" fill="#f5ab1b"/>
+      <path d="M0,98 C46,111 98,110 150,92 C98,106 48,109 0,103 Z" fill="#16244f"/>
+      <path d="M0,103 C46,115 98,115 158,104 C222,93 276,89 324,92 L324,97 C276,94 222,99 158,110 C98,120 44,120 0,108 Z" fill="url(#goldTop)"/>
+    </g>
+    <g id="Bottom_Wave" transform="translate(0,430)">
+      <path d="M164,84 C214,62 270,74 324,42 L324,84 Z" fill="url(#goldBot)"/>
+      <path d="M0,12 C68,29 148,37 192,69 C200,75 208,80 216,84 L0,84 Z" fill="url(#navyBot)"/>
+    </g>
+    <g id="SKID_Logo">${logoTag}</g>
+    <g id="Photo_Frame"><rect x="102" y="120" width="120" height="136" rx="13" fill="#ffffff" stroke="#f5ab1b" stroke-width="1.6"/></g>
+    <g id="Employee_Photo"><rect x="105" y="123" width="114" height="130" rx="9" fill="#eef2f7"/>${photoTag}</g>
+    <g id="Employee_Info">${svgRows}</g>
+  </g>
+  <rect id="Gold_Border" x="1" y="1" width="322" height="512" rx="15" fill="none" stroke="#f5ab1b" stroke-width="2"/>
+</svg>`;
+    const fname = `ID_Card_${safeFilePart(m.empIdCode)}_${safeFilePart(m.empFullName)}.svg`;
+    triggerBlobDownload(new Blob([fullSvg], { type: 'image/svg+xml;charset=utf-8' }), fname);
+    toast(currentLang === 'km' ? `✅ បានទាញយក ${fname} (Vector SVG)` : `✅ Downloaded ${fname}`, 'success');
+  }
+
+  window.exportEmployeeIDCardPSD = exportEmployeeIDCardPSD;
+  window.exportEmployeeIDCardSVG = exportEmployeeIDCardSVG;
+  window.exportEmployeeIDCardPNG = exportEmployeeIDCardPNG;
+  window.__buildMultiLayerPSD = buildMultiLayerPSD;
+})();
+
+// =====================================================
+// ✅ EMPLOYEE PROFILE PDF (Complete Info + Real Scannable QR)
 // =====================================================
 function printProfilePDF(id) {
   const e = DB.employees.find(x => x.id === id);
@@ -6259,382 +8391,241 @@ function printProfilePDF(id) {
     toast('❌ រកមិនឃើញបុគ្គលិក', 'error');
     return;
   }
-  
+
   const printWindow = window.open('', '_blank');
   if (!printWindow) {
     toast('❌ Browser បិទ Popup', 'error');
     return;
   }
-  
-  // ✅ QR Code - បង្កើតជា SVG ក្នុង Browser (មិនត្រូវការ API)
-  const qrData = `${e.employee_id || e.code}|${e.full_name}|${e.phone || ''}|${e.department_id || ''}`;
-  const qrSvg = generateQRCodeSVG(qrData, 100);
-  
-  // ✅ Barcode - បង្កើតជា SVG ក្នុង Browser
+
+  const branchObj = (DB.branches || []).find(b => b.id === e.branch_id);
+  const branchLabel = branchObj ? locName(branchObj) : '-';
+  const ageVal = calculateEmpAge(e.date_of_birth);
+  const fullAddress = getEmployeeFullAddress(e);
+  const hasNssf = hasEmpNssf(e);
+  const nssfNo = getEmpNssfNo(e);
+  const hasTax = hasEmpTax(e);
+  const empStatusLabel = getCatalogLabel(MASTER_CATALOGS.empStatus, e.status, e.status || 'active');
+  const genderLabel = getCatalogLabel(MASTER_CATALOGS.gender, e.gender, '-');
+  const maritalLabel = getCatalogLabel(MASTER_CATALOGS.maritalStatus, e.marital_status, '-');
+  const empTypeLabel = e.employment_type ? getCatalogLabel(MASTER_CATALOGS.employmentType, e.employment_type, e.employment_type) : '-';
+  const nidStatusLabel = e.national_id_status ? getCatalogLabel(MASTER_CATALOGS.idStatus, e.national_id_status, e.national_id_status) : '-';
+  const dlStatusLabel = e.driving_license_status ? getCatalogLabel(MASTER_CATALOGS.licenseStatus, e.driving_license_status, e.driving_license_status) : '-';
+  const relLabel = e.emergency_relationship ? getCatalogLabel(MASTER_CATALOGS.relationship, e.emergency_relationship, e.emergency_relationship) : '';
+
+  const qrData = buildEmployeeQRPayload(e);
+  const qrSvg = generateQRCodeSVG(qrData, 110);
+
   const barcodeData = e.employee_id || e.code || 'EMP0001';
-  const barcodeSvg = generateBarcodeSVG(barcodeData, 180, 40);
-  
-  // ✅ Education Rows
+  const barcodeSvg = generateBarcodeSVG(barcodeData, 180, 38);
+
   const educationRows = (e.education || []).length ? (e.education || []).map(ed => `
     <div class="list-item">
-      <div class="list-item-title">${ed.degree || '-'} - ${ed.field || '-'}</div>
-      <div class="list-item-sub">${ed.school || '-'} · ${ed.year || '-'}</div>
+      <div class="list-item-title">${escapeHtml(getCatalogLabel(MASTER_CATALOGS.educationLevel, ed.level, ed.level || ed.degree || '-'))}${ed.field || ed.degree ? ` - ${escapeHtml(ed.field || ed.degree)}` : ''}</div>
+      <div class="list-item-sub">${escapeHtml(ed.school || '-')} · ${escapeHtml(ed.year || '-')}</div>
     </div>
   `).join('') : '<div class="empty-text">មិនមាន</div>';
-  
-  // ✅ Skills
-  const skillsList = (e.skills || []).length 
-    ? (e.skills || []).map(s => `<span class="skill-chip">${s}</span>`).join('')
+
+  const skillsList = (e.skills || []).length
+    ? (e.skills || []).map(s => `<span class="skill-chip">${escapeHtml(s)}</span>`).join('')
     : '<div class="empty-text">មិនមាន</div>';
-  
-  // ✅ Employment History
+
   const historyRows = (e.employment_history || []).length ? (e.employment_history || []).map(h => `
     <div class="list-item">
-      <div class="list-item-title">${h.position || '-'}</div>
-      <div class="list-item-sub">${h.company || '-'} · ${h.from || '-'} → ${h.to || '-'}</div>
+      <div class="list-item-title">${escapeHtml(h.position || '-')}</div>
+      <div class="list-item-sub">${escapeHtml(h.company || '-')} · ${escapeHtml(h.from || '-')} → ${escapeHtml(h.to || '-')}${h.salary ? ` · $${escapeHtml(h.salary)}` : ''}</div>
     </div>
   `).join('') : '<div class="empty-text">មិនមាន</div>';
-  
-  // ✅ Documents
-  const docsRows = (e.documents || []).length ? (e.documents || []).map(d => `
-    <div class="list-item">
-      <div class="list-item-title">📄 ${d.name || '-'}</div>
-      <div class="list-item-sub">${d.size || ''} · ${d.category || 'other'}</div>
-    </div>
-  `).join('') : '<div class="empty-text">មិនមាន</div>';
-  
-  // ✅ Insurances
+
+  const docsRows = (e.documents || []).length > 0
+    ? (e.documents || []).map(d => {
+        const cat = getDocCategory(d.category);
+        return `
+          <div class="list-item">
+            <div class="list-item-title">${d.isPDF ? '📕' : d.isImage ? '🖼️' : '📄'} ${escapeHtml(d.name || '-')}</div>
+            <div class="list-item-sub">${escapeHtml(locName(cat))} · ${escapeHtml(d.size || '')}</div>
+          </div>
+        `;
+      }).join('')
+    : '<div class="empty-text">មិនមានឯកសារ</div>';
+
   const insuranceRows = (e.insurances || []).length ? (e.insurances || []).map(i => `
     <div class="list-item">
-      <div class="list-item-title">🛡️ ${i.type || '-'}</div>
-      <div class="list-item-sub">${i.card_no || '-'} · ${i.status || '-'}</div>
+      <div class="list-item-title">🛡️ ${escapeHtml(i.type || '-')}</div>
+      <div class="list-item-sub">លេខកាត៖ ${escapeHtml(i.card_no || '-')} · ស្ថានភាព៖ ${escapeHtml(i.status || '-')}</div>
     </div>
   `).join('') : '<div class="empty-text">មិនមាន</div>';
-  
+
   const html = `
     <!DOCTYPE html>
     <html lang="km">
     <head>
       <meta charset="UTF-8">
-      <title>Employee Profile - ${e.full_name}</title>
+      <title>Employee Profile - ${escapeHtml(e.full_name || '-')}</title>
       <link href="https://fonts.googleapis.com/css2?family=Moul&family=Siemreap&display=swap" rel="stylesheet">
       <style>
-        @page { size: A4 portrait; margin: 10mm; }
+        @page { size: A4 portrait; margin: 9mm; }
         * { box-sizing: border-box; }
         body {
           font-family: 'Siemreap', sans-serif;
-          margin: 0; padding: 15px;
-          color: #1e293b; font-size: 11px;
+          margin: 0; padding: 12px;
+          color: #1e293b; font-size: 10.5px;
+          -webkit-print-color-adjust: exact; print-color-adjust: exact;
         }
-        
-        /* ✅ Header */
         .header {
           display: flex; justify-content: space-between;
-          align-items: flex-start; margin-bottom: 12px;
-          padding-bottom: 10px; border-bottom: 2px solid #1e40af;
-          min-height: 90px;
+          align-items: flex-start; margin-bottom: 10px;
+          padding-bottom: 8px; border-bottom: 2px solid #1e40af;
         }
         .header-left {
           display: flex; flex-direction: column;
           align-items: center; text-align: center; width: 220px;
         }
         .logo-box {
-          width: 65px; height: 65px;
+          width: 58px; height: 58px;
           display: flex; align-items: center; justify-content: center;
-          margin-bottom: 5px;
+          margin-bottom: 4px;
         }
         .logo-box img { width: 100%; height: 100%; object-fit: contain; }
         .company-info { text-align: center; width: 100%; }
-        
         .company-name-kh {
-          font-family: 'Moul', serif; font-size: 11px;
+          font-family: 'Moul', serif; font-size: 10.5px;
           color: #1e40af; margin: 0; line-height: 1.5; white-space: nowrap;
         }
         .company-name-en {
-          font-family: 'Moul', serif; font-size: 9px;
-          color: #1e40af; margin: 3px 0 0; white-space: nowrap;
+          font-family: 'Moul', serif; font-size: 8.5px;
+          color: #1e40af; margin: 2px 0 0; white-space: nowrap;
         }
         .header-right {
           text-align: center; font-family: 'Moul', serif;
-          font-size: 12px; line-height: 1.8;
-          color: #1e40af; padding-top: 6px;
+          font-size: 11px; line-height: 1.75;
+          color: #1e40af; padding-top: 4px;
         }
-        
-        /* ✅ Title */
         .title {
-          font-family: 'Moul', serif; font-size: 16px;
-          margin: 12px 0 3px; text-align: center; color: #1e40af;
+          font-family: 'Moul', serif; font-size: 15px;
+          margin: 8px 0 2px; text-align: center; color: #1e40af;
         }
         .subtitle {
-          font-family: 'Moul', serif; font-size: 11px;
-          margin: 0 0 15px; text-align: center; color: #1e40af;
+          font-size: 10px; font-weight: 700;
+          margin: 0 0 10px; text-align: center; color: #475569; letter-spacing: 0.08em;
         }
-        
-        /* ✅ Profile Header */
         .profile-header {
-          display: flex; gap: 15px;
+          display: flex; gap: 14px;
           background: linear-gradient(135deg, #eff6ff, #dbeafe);
-          padding: 15px; border-radius: 10px;
-          margin-bottom: 15px;
-          border: 1px solid #bfdbfe;
+          padding: 12px 14px; border-radius: 10px;
+          margin-bottom: 10px; border: 1px solid #bfdbfe;
           align-items: center;
         }
         .profile-photo {
-          width: 90px; height: 90px;
+          width: 84px; height: 84px;
           border-radius: 50%; overflow: hidden;
           border: 3px solid white;
-          box-shadow: 0 3px 10px rgba(0,0,0,0.15);
+          box-shadow: 0 3px 10px rgba(0,0,0,0.12);
           flex-shrink: 0;
         }
         .profile-photo img { width: 100%; height: 100%; object-fit: cover; }
         .avatar-placeholder {
           width: 100%; height: 100%;
-          background: linear-gradient(135deg, #3b82f6, #8b5cf6);
-          color: white;
-          display: flex; align-items: center; justify-content: center;
-          font-size: 36px; font-weight: bold;
-          font-family: 'Moul', serif;
+          background: linear-gradient(135deg, #3b82f6, #1d4ed8);
+          color: white; display: flex; align-items: center; justify-content: center;
+          font-size: 32px; font-weight: bold; font-family: 'Moul', serif;
         }
         .profile-info { flex: 1; min-width: 0; }
-        
         .profile-name {
-          font-family: 'Moul', serif; font-size: 18px;
-          color: #1e293b; margin: 0 0 5px;
+          font-family: 'Moul', serif; font-size: 16px;
+          color: #0f172a; margin: 0 0 4px;
         }
-        .profile-id {
-          font-family: 'Siemreap', sans-serif; font-size: 12px;
-          color: #16a34a; margin: 0 0 2px; font-weight: 600;
-        }
-        .profile-code {
-          font-family: 'Siemreap', sans-serif; font-size: 12px;
-          color: #2563eb; margin: 0 0 8px; font-weight: 600;
-        }
-        .profile-badges { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 6px; }
+        .profile-id { font-size: 11px; color: #15803d; margin: 0 0 1px; font-weight: 700; }
+        .profile-code { font-size: 11px; color: #1d4ed8; margin: 0 0 6px; font-weight: 700; }
+        .profile-badges { display: flex; gap: 5px; flex-wrap: wrap; }
         .badge {
-          display: inline-block;
-          padding: 3px 10px; border-radius: 999px;
-          font-size: 10px; font-weight: 600;
-          font-family: 'Siemreap', sans-serif;
+          display: inline-block; padding: 2px 9px; border-radius: 999px;
+          font-size: 9.5px; font-weight: 600;
         }
         .badge-green { background: #dcfce7; color: #166534; }
         .badge-blue { background: #dbeafe; color: #1e40af; }
         .badge-purple { background: #ede9fe; color: #5b21b6; }
-        .badge-yellow { background: #fef3c7; color: #92400e; }
-        
-        /* ✅ QR + Barcode */
+        .badge-gray { background: #e2e8f0; color: #334155; }
         .profile-codes {
           display: flex; flex-direction: column;
-          align-items: center; gap: 8px;
-          flex-shrink: 0;
+          align-items: center; gap: 5px; flex-shrink: 0;
         }
         .qr-box {
-          width: 95px; height: 95px;
-          background: white; padding: 4px;
-          border-radius: 6px;
-          border: 1px solid #cbd5e1;
+          width: 104px; height: 104px;
+          background: white; padding: 3px;
+          border-radius: 6px; border: 1px solid #cbd5e1;
           display: flex; align-items: center; justify-content: center;
         }
-        .qr-box svg { width: 100%; height: 100%; }
+        .qr-box svg, .qr-box img { width: 100%; height: 100%; display: block; }
+        .qr-caption { font-size: 8px; color: #475569; text-align: center; }
         .barcode-box {
-          background: white; padding: 3px 6px;
-          border-radius: 4px;
-          border: 1px solid #cbd5e1;
-          width: 180px;
-          text-align: center;
+          background: white; padding: 2px 5px; border-radius: 4px;
+          border: 1px solid #cbd5e1; width: 170px; text-align: center;
         }
-        .barcode-box svg { width: 100%; height: 35px; }
-        .barcode-label {
-          font-size: 8px;
-          color: #64748b;
-          margin-top: 1px;
-          font-family: 'Siemreap', sans-serif;
-        }
-        
-        /* ✅ Section Grid */
+        .barcode-box svg { width: 100%; height: 30px; display: block; }
+        .barcode-label { font-size: 8px; color: #64748b; font-family: monospace; }
         .section-grid {
-          display: grid;
-          grid-template-columns: 1fr 1fr;
-          gap: 12px;
-          margin-bottom: 12px;
+          display: grid; grid-template-columns: 1fr 1fr;
+          gap: 10px; margin-bottom: 10px;
         }
-        .info-card {
-          background: white;
-          border: 1px solid #e2e8f0;
-          border-radius: 8px;
-          padding: 12px;
+        .info-card, .full-card {
+          background: white; border: 1px solid #cbd5e1;
+          border-radius: 8px; padding: 9px 11px;
+          break-inside: avoid; page-break-inside: avoid;
         }
-        
-        .info-card h3 {
-          font-family: 'Moul', serif;
-          font-size: 12px;
-          color: #1e40af;
-          margin: 0 0 10px;
-          padding-bottom: 6px;
-          border-bottom: 1px solid #e2e8f0;
+        .full-card { margin-bottom: 10px; }
+        .info-card h3, .full-card h3 {
+          font-family: 'Moul', serif; font-size: 11px;
+          color: #1e40af; margin: 0 0 7px;
+          padding-bottom: 4px; border-bottom: 1px solid #e2e8f0;
         }
-        
-        /* ✅ Info Row - នៅជាប់គ្នា */
-        .info-row-2col {
-          display: grid;
-          grid-template-columns: auto 1fr;
-          gap: 4px 12px;
-          padding: 5px 0;
-          border-bottom: 1px solid #f8fafc;
-          font-size: 10px;
-          font-family: 'Siemreap', sans-serif;
-          align-items: center;
-        }
-        .info-row-2col:last-child { border-bottom: none; }
-        .info-row-2col .info-label {
-          color: #64748b;
-          font-weight: 500;
-          white-space: nowrap;
-        }
-        .info-row-2col .info-value {
-          color: #1e293b;
-          font-weight: 600;
-          text-align: left;
-        }
-        .info-row-2col .info-value.money { color: #16a34a; font-size: 12px; }
-        
-        /* ✅ Info Row with 2 items (label-value pair) */
         .info-pair {
-          display: flex;
-          justify-content: flex-start;
-          gap: 8px;
-          padding: 5px 0;
-          border-bottom: 1px solid #f8fafc;
-          font-size: 10px;
-          font-family: 'Siemreap', sans-serif;
+          display: flex; justify-content: flex-start; gap: 6px;
+          padding: 3px 0; border-bottom: 1px solid #f1f5f9;
+          font-size: 9.8px; line-height: 1.45;
         }
         .info-pair:last-child { border-bottom: none; }
-        .info-pair .info-label {
-          color: #64748b;
-          font-weight: 500;
-          min-width: 85px;
-        }
-        .info-pair .info-value {
-          color: #1e293b;
-          font-weight: 600;
-          flex: 1;
-          text-align: left;
-        }
-        
-        /* ✅ List Items */
-        .list-item {
-          padding: 5px 0;
-          border-bottom: 1px solid #f8fafc;
-        }
+        .info-pair .info-label { color: #64748b; min-width: 102px; flex-shrink: 0; }
+        .info-pair .info-value { color: #0f172a; font-weight: 600; flex: 1; word-break: break-word; }
+        .info-pair .info-value.money { color: #15803d; font-size: 11px; }
+        .list-item { padding: 3.5px 0; border-bottom: 1px solid #f1f5f9; }
         .list-item:last-child { border-bottom: none; }
-        .list-item-title {
-          font-size: 10px;
-          font-weight: 600;
-          color: #1e293b;
-        }
-        .list-item-sub {
-          font-size: 9px;
-          color: #64748b;
-          margin-top: 2px;
-        }
-        .empty-text {
-          font-size: 10px;
-          color: #cbd5e1;
-          text-align: center;
-          padding: 8px 0;
-        }
-        
-        /* ✅ Skills */
+        .list-item-title { font-size: 9.8px; font-weight: 600; color: #0f172a; }
+        .list-item-sub { font-size: 8.8px; color: #64748b; margin-top: 1px; }
+        .empty-text { font-size: 9.5px; color: #94a3b8; text-align: center; padding: 5px 0; }
         .skill-chip {
-          display: inline-block;
-          padding: 3px 8px;
-          background: #eff6ff;
-          color: #1e40af;
-          border-radius: 4px;
-          font-size: 10px;
-          font-weight: 500;
-          margin: 2px;
+          display: inline-block; padding: 2px 7px;
+          background: #eff6ff; color: #1e40af; border: 1px solid #bfdbfe;
+          border-radius: 4px; font-size: 9.5px; font-weight: 500; margin: 2px;
         }
-        
-        /* ✅ Full Width Card */
-        .full-card {
-          background: white;
-          border: 1px solid #e2e8f0;
-          border-radius: 8px;
-          padding: 12px;
-          margin-bottom: 12px;
-        }
-        .full-card h3 {
-          font-family: 'Moul', serif;
-          font-size: 12px;
-          color: #1e40af;
-          margin: 0 0 10px;
-          padding-bottom: 6px;
-          border-bottom: 1px solid #e2e8f0;
-        }
-        .list-grid {
-          display: grid;
-          grid-template-columns: 1fr 1fr;
-          gap: 6px 15px;
-        }
-        
-        /* ✅ Footer */
+        .list-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 14px; }
         .footer {
-          margin-top: 20px;
-          display: flex;
-          justify-content: space-around;
-          font-family: 'Siemreap', sans-serif;
-          font-size: 11px;
+          margin-top: 18px; display: flex; justify-content: space-around;
+          font-size: 10.5px; break-inside: avoid; page-break-inside: avoid;
         }
-        .signature-box {
-          text-align: center;
-          width: 180px;
+        .signature-box { text-align: center; width: 180px; }
+        .signature-line { border-top: 1px solid #334155; margin-top: 46px; padding-top: 4px; }
+        .footer-note { text-align: center; margin-top: 14px; font-size: 8.5px; color: #64748b; }
+        .no-print { text-align: center; margin-top: 20px; padding-top: 12px; border-top: 1px dashed #cbd5e1; }
+        .btn-print, .btn-close {
+          padding: 10px 26px; font-size: 13px; cursor: pointer;
+          color: white; border: none; border-radius: 8px;
+          font-family: 'Siemreap', sans-serif; margin: 0 5px;
         }
-        .signature-line {
-          border-top: 1px solid #333;
-          margin-top: 50px;
-          padding-top: 5px;
-        }
-        
-        .footer-note {
-          text-align: center;
-          margin-top: 20px;
-          font-family: 'Siemreap', sans-serif;
-          font-size: 9px;
-          color: #94a3b8;
-        }
-        
-        .no-print {
-          text-align: center; margin-top: 25px;
-          padding-top: 15px; border-top: 1px dashed #cbd5e1;
-        }
-        .btn-print {
-          padding: 12px 30px; font-size: 14px; cursor: pointer;
-          background: #1e40af; color: white; border: none;
-          border-radius: 8px; font-family: 'Siemreap', sans-serif;
-          margin: 0 5px;
-        }
-        .btn-close {
-          padding: 12px 30px; font-size: 14px; cursor: pointer;
-          background: #64748b; color: white; border: none;
-          border-radius: 8px; font-family: 'Siemreap', sans-serif;
-          margin: 0 5px;
-        }
-                /* ✅ លាក់ប៊ូតុងនៅពេល Print */
-        @media print { 
-          .no-print { display: none !important; } 
-          body { padding: 0; } 
-        }
+        .btn-print { background: #1e40af; }
+        .btn-close { background: #64748b; }
+        @media print { .no-print { display: none !important; } body { padding: 0; } }
       </style>
     </head>
     <body>
       <div class="header">
         <div class="header-left">
           <div class="logo-box">
-            ${DB.settings.companyLogo ? `<img src="${DB.settings.companyLogo}">` : ''}
+            ${DB.settings.companyLogo ? `<img src="${escapeHtml(DB.settings.companyLogo)}" alt="Logo">` : ''}
           </div>
           <div class="company-info">
-            <div class="company-name-kh">ក្រុមហ៊ុន សុកន ត្រេនស្ព័ត ឯ.ក</div>
-            <div class="company-name-en">SOKAN TRANSPORT PTE., LTD.</div>
+            <div class="company-name-kh">${escapeHtml(DB.settings.companyName || 'ក្រុមហ៊ុន សុកន ត្រេនស្ព័ត ឯ.ក')}</div>
+            <div class="company-name-en">${escapeHtml(DB.settings.companyNameEn || 'SOKAN TRANSPORT PTE., LTD.')}</div>
           </div>
         </div>
         <div class="header-right">
@@ -6642,247 +8633,141 @@ function printProfilePDF(id) {
           <div>ជាតិ សាសនា ព្រះមហាក្សត្រ</div>
         </div>
       </div>
-      
+
       <div class="title">ប្រវត្តិរូបបុគ្គលិក</div>
-      <div class="subtitle">Employee Profile</div>
-      
-      <!-- ✅ Profile Header -->
+      <div class="subtitle">COMPLETE EMPLOYEE PROFILE</div>
+
       <div class="profile-header">
         <div class="profile-photo">
-          ${e.photo 
-            ? `<img src="${e.photo}">` 
-            : `<div class="avatar-placeholder">${(e.full_name || 'E').charAt(0)}</div>`}
+          ${e.photo
+            ? `<img src="${escapeHtml(e.photo)}" alt="Photo">`
+            : `<div class="avatar-placeholder">${escapeHtml((e.full_name || 'E').charAt(0))}</div>`}
         </div>
         <div class="profile-info">
-          <div class="profile-name">${e.full_name || '-'}</div>
-          <div class="profile-id">អត្តលេខ: ${e.employee_id || '-'}</div>
-          <div class="profile-code">កូដ: ${e.code || '-'}</div>
+          <div class="profile-name">${escapeHtml(e.full_name || '-')}</div>
+          <div class="profile-id">អត្តលេខ: ${escapeHtml(e.employee_id || '-')}</div>
+          <div class="profile-code">កូដ: ${escapeHtml(e.code || '-')}</div>
           <div class="profile-badges">
-            <span class="badge badge-green">${e.status || 'active'}</span>
-            <span class="badge badge-blue">${getDeptName(e.department_id)}</span>
-            <span class="badge badge-purple">${getPosName(e.position_id)}</span>
+            <span class="badge badge-green">${escapeHtml(empStatusLabel)}</span>
+            <span class="badge badge-blue">${escapeHtml(getDeptName(e.department_id))}</span>
+            <span class="badge badge-purple">${escapeHtml(getPosName(e.position_id))}</span>
+            ${branchObj ? `<span class="badge badge-gray">${escapeHtml(branchLabel)}</span>` : ''}
           </div>
         </div>
         <div class="profile-codes">
           <div class="qr-box">${qrSvg}</div>
+          <div class="qr-caption">ស្កេន QR មើលព័ត៌មានបុគ្គលិក</div>
           <div class="barcode-box">
             ${barcodeSvg}
-            <div class="barcode-label">${barcodeData}</div>
+            <div class="barcode-label">${escapeHtml(barcodeData)}</div>
           </div>
         </div>
       </div>
-      
-      <!-- ✅ Personal + Contact -->
+
       <div class="section-grid">
         <div class="info-card">
           <h3>👤 ព័ត៌មានផ្ទាល់ខ្លួន</h3>
-          <div class="info-pair">
-            <span class="info-label">ភេទ:</span>
-            <span class="info-value">${e.gender === 'M' ? 'ប្រុស' : 'ស្រី'}</span>
-          </div>
-          <div class="info-pair">
-            <span class="info-label">ថ្ងៃកំណើត:</span>
-            <span class="info-value">${e.date_of_birth || '-'}</span>
-          </div>
-          <div class="info-pair">
-            <span class="info-label">សញ្ជាតិ:</span>
-            <span class="info-value">${e.nationality || 'Khmer'}</span>
-          </div>
-          <div class="info-pair">
-            <span class="info-label">គ្រួសារ:</span>
-            <span class="info-value">${e.marital_status || 'single'}</span>
-          </div>
-          <div class="info-pair">
-            <span class="info-label">អ.ប័ណ្ណ:</span>
-            <span class="info-value">${e.national_id || '-'}</span>
-          </div>
+          <div class="info-pair"><span class="info-label">ឈ្មោះខ្មែរ:</span><span class="info-value">${escapeHtml(e.first_name || '-')}</span></div>
+          <div class="info-pair"><span class="info-label">ឈ្មោះឡាតាំង:</span><span class="info-value">${escapeHtml(e.last_name || '-')}</span></div>
+          <div class="info-pair"><span class="info-label">ភេទ:</span><span class="info-value">${escapeHtml(genderLabel)}</span></div>
+          <div class="info-pair"><span class="info-label">ថ្ងៃកំណើត / អាយុ:</span><span class="info-value">${escapeHtml(e.date_of_birth || '-')} ${ageVal !== null ? `(${ageVal} ឆ្នាំ)` : ''}</span></div>
+          <div class="info-pair"><span class="info-label">សញ្ជាតិ:</span><span class="info-value">${escapeHtml(e.nationality || '-')}</span></div>
+          <div class="info-pair"><span class="info-label">ស្ថានភាពគ្រួសារ:</span><span class="info-value">${escapeHtml(maritalLabel)}</span></div>
+          <div class="info-pair"><span class="info-label">កូន (ប្រុស / ស្រី):</span><span class="info-value">${Number(e.children_son || 0)} ប្រុស / ${Number(e.children_daughter || 0)} ស្រី</span></div>
+          <div class="info-pair"><span class="info-label">អត្តសញ្ញាណប័ណ្ណ:</span><span class="info-value">${escapeHtml(e.national_id || '-')}</span></div>
+          <div class="info-pair"><span class="info-label">ផុតកំណត់ / ស្ថានភាព:</span><span class="info-value">${escapeHtml(e.national_id_expiry || '-')} · ${escapeHtml(nidStatusLabel)}</span></div>
+          <div class="info-pair"><span class="info-label">ប័ណ្ណបើកបរ:</span><span class="info-value">${escapeHtml(e.driving_license_no || '-')}</span></div>
+          <div class="info-pair"><span class="info-label">ផុតកំណត់ / ស្ថានភាព:</span><span class="info-value">${escapeHtml(e.driving_license_expiry || '-')} · ${escapeHtml(dlStatusLabel)}</span></div>
         </div>
-        
+
         <div class="info-card">
-          <h3>📞 ព័ត៌មានទំនាក់ទំនង</h3>
-          <div class="info-pair">
-            <span class="info-label">ទូរស័ព្ទ:</span>
-            <span class="info-value">${e.phone || '-'}</span>
-          </div>
-          <div class="info-pair">
-            <span class="info-label">អ៊ីមែល:</span>
-            <span class="info-value">${e.email || '-'}</span>
-          </div>
-          <div class="mb-4 col-span-1 md:col-span-2">
-  <label class="block text-xs font-semibold text-slate-700 mb-2">អាសយដ្ឋាន (ជ្រើសរើសទីតាំង)</label>
-  
-  <div class="grid grid-cols-2 md:grid-cols-4 gap-3 mb-3">
-    <!-- ខេត្ត -->
-    <div>
-      <label class="block text-[11px] text-slate-500 mb-1">ខេត្ត/ក្រុង *</label>
-      <select id="addrProvince" class="input" onchange="updateDistricts()" required>
-        <option value="">-- ជ្រើសរើសខេត្ត --</option>
-      </select>
-    </div>
-    <!-- ស្រុក -->
-    <div>
-      <label class="block text-[11px] text-slate-500 mb-1">ស្រុក/ខណ្ឌ *</label>
-      <select id="addrDistrict" class="input" onchange="updateCommunes()" required disabled>
-        <option value="">-- ជ្រើសរើសស្រុក --</option>
-      </select>
-    </div>
-    <!-- ឃុំ -->
-    <div>
-      <label class="block text-[11px] text-slate-500 mb-1">ឃុំ/សង្កាត់ *</label>
-      <select id="addrCommune" class="input" onchange="updateVillages()" required disabled>
-        <option value="">-- ជ្រើសរើសឃុំ --</option>
-      </select>
-    </div>
-    <!-- ភូមិ -->
-    <div>
-      <label class="block text-[11px] text-slate-500 mb-1">ភូមិ *</label>
-      <select id="addrVillage" class="input" required disabled>
-        <option value="">-- ជ្រើសរើសភូមិ --</option>
-      </select>
-    </div>
-  </div>
-
-  <div class="mb-3">
-    <label class="block text-[11px] text-slate-500 mb-1">ផ្លូវ ឬផ្ទះលេខ (បើមាន)</label>
-    <input id="addrStreet" type="text" class="input" placeholder="ឧទាហរណ៍៖ ផ្លូវលេខ 271, ផ្ទះលេខ 12A" oninput="updateFullAddress()">
-  </div>
-
-  <div>
-    <label class="block text-[11px] text-slate-500 mb-1">អាសយដ្ឋានពេញលេញ</label>
-    <textarea id="empAddress" class="input bg-slate-50 text-slate-700" rows="2" readonly placeholder="អាសយដ្ឋាននឹងបង្ហាញនៅទីនេះ..."></textarea>
-  </div>
-</div>
-          <div class="info-pair">
-            <span class="info-label">ទំនាក់ទំនង:</span>
-            <span class="info-value">${e.emergency_name || '-'} (${e.emergency_phone || '-'})</span>
-          </div>
+          <h3>📞 ទំនាក់ទំនង & អាសយដ្ឋាន</h3>
+          <div class="info-pair"><span class="info-label">ទូរស័ព្ទ 1:</span><span class="info-value">${escapeHtml(e.phone || '-')}</span></div>
+          <div class="info-pair"><span class="info-label">ទូរស័ព្ទ 2:</span><span class="info-value">${escapeHtml(e.phone2 || '-')}</span></div>
+          <div class="info-pair"><span class="info-label">អ៊ីមែល:</span><span class="info-value">${escapeHtml(e.email || '-')}</span></div>
+          <div class="info-pair"><span class="info-label">អាសយដ្ឋានពេញ:</span><span class="info-value">${escapeHtml(fullAddress || '-')}</span></div>
+          <div class="info-pair"><span class="info-label">លេខកូដប្រៃសណីយ៍:</span><span class="info-value">${escapeHtml(e.postal_code || '-')}</span></div>
+          <div class="info-pair"><span class="info-label">អ្នកទំនាក់ទំនងបន្ទាន់:</span><span class="info-value">${escapeHtml(e.emergency_name || '-')}${relLabel ? ` (${escapeHtml(relLabel)})` : ''}</span></div>
+          <div class="info-pair"><span class="info-label">ទូរស័ព្ទបន្ទាន់:</span><span class="info-value">${escapeHtml(e.emergency_phone || '-')}</span></div>
         </div>
       </div>
-      
-      <!-- ✅ Employment + Salary -->
+
       <div class="section-grid">
         <div class="info-card">
-          <h3>💼 ព័ត៌មានការងារ</h3>
-          <div class="info-pair">
-            <span class="info-label">ផ្នែក:</span>
-            <span class="info-value">${getDeptName(e.department_id)}</span>
-          </div>
-          <div class="info-pair">
-            <span class="info-label">មុខតំណែង:</span>
-            <span class="info-value">${getPosName(e.position_id)}</span>
-          </div>
-          <div class="info-pair">
-            <span class="info-label">កម្រិត:</span>
-            <span class="info-value">${getGradeName(e.grade_id)}</span>
-          </div>
-          <div class="info-pair">
-            <span class="info-label">ថ្ងៃចូល:</span>
-            <span class="info-value">${e.hire_date || '-'}</span>
-          </div>
-          <div class="info-pair">
-            <span class="info-label">រយៈពេលធ្វើការ:</span>
-            <span class="info-value">${calculateYearsOfService(e.hire_date)}</span>
-          </div>
-          <div class="info-pair">
-            <span class="info-label">ប្រភេទផ្លូវ:</span>
-            <span class="info-value">${e.route_type ? escapeHtml(getCatalogLabel(MASTER_CATALOGS.routeType, e.route_type, '-')) : '-'}</span>
-          </div>
-          <div class="info-pair">
-            <span class="info-label">ប្រភេទឡាន:</span>
-            <span class="info-value">${e.truck_type ? escapeHtml(getCatalogLabel(MASTER_CATALOGS.truckType, e.truck_type, '-')) : '-'}</span>
-          </div>
-          <div class="info-pair">
-            <span class="info-label">ឈ្មោះឡាន:</span>
-            <span class="info-value">${escapeHtml(e.car_name || '-')}</span>
-          </div>
-          <div class="info-pair">
-            <span class="info-label">ស្លាកលេខរថយន្ត:</span>
-            <span class="info-value">${escapeHtml(e.plate_no || '-')}</span>
-          </div>
+          <h3>💼 ព័ត៌មានការងារ & រថយន្ត</h3>
+          <div class="info-pair"><span class="info-label">សាខា:</span><span class="info-value">${escapeHtml(branchLabel)}</span></div>
+          <div class="info-pair"><span class="info-label">ផ្នែក / នាយកដ្ឋាន:</span><span class="info-value">${escapeHtml(getDeptName(e.department_id))}</span></div>
+          <div class="info-pair"><span class="info-label">មុខតំណែង:</span><span class="info-value">${escapeHtml(getPosName(e.position_id))}</span></div>
+          <div class="info-pair"><span class="info-label">កម្រិត (Grade):</span><span class="info-value">${escapeHtml(getGradeName(e.grade_id))}</span></div>
+          <div class="info-pair"><span class="info-label">ប្រភេទការងារ:</span><span class="info-value">${escapeHtml(empTypeLabel)}</span></div>
+          <div class="info-pair"><span class="info-label">ថ្ងៃចូលធ្វើការ:</span><span class="info-value">${escapeHtml(e.hire_date || '-')}</span></div>
+          <div class="info-pair"><span class="info-label">រយៈពេលធ្វើការ:</span><span class="info-value">${escapeHtml(calculateYearsOfService(e.hire_date))}</span></div>
+          <div class="info-pair"><span class="info-label">ប្រភេទផ្លូវ:</span><span class="info-value">${e.route_type ? escapeHtml(getCatalogLabel(MASTER_CATALOGS.routeType, e.route_type, '-')) : '-'}</span></div>
+          <div class="info-pair"><span class="info-label">ប្រភេទឡាន:</span><span class="info-value">${e.truck_type ? escapeHtml(getCatalogLabel(MASTER_CATALOGS.truckType, e.truck_type, '-')) : '-'}</span></div>
+          <div class="info-pair"><span class="info-label">ឈ្មោះឡាន:</span><span class="info-value">${escapeHtml(e.car_name || '-')}</span></div>
+          <div class="info-pair"><span class="info-label">ស្លាកលេខរថយន្ត:</span><span class="info-value" style="color:#b45309;font-family:monospace;">${escapeHtml(e.plate_no || '-')}</span></div>
         </div>
-        
+
         <div class="info-card">
-          <h3>💰 ប្រាក់ខែ ធនាគារ & ធានារ៉ាប់រង</h3>
-          <div class="info-pair">
-            <span class="info-label">ប្រាក់ខែគោល:</span>
-            <span class="info-value money">$${parseFloat(e.base_salary || 0).toFixed(2)}</span>
-          </div>
-          <div class="info-pair">
-            <span class="info-label">រូបិយប័ណ្ណ:</span>
-            <span class="info-value">${e.salary_currency || 'USD'}</span>
-          </div>
-          <div class="info-pair">
-            <span class="info-label">ធនាគារ:</span>
-            <span class="info-value">${escapeHtml(e.bank_name || '-')}</span>
-          </div>
-          <div class="info-pair">
-            <span class="info-label">លេខគណនី:</span>
-            <span class="info-value">${escapeHtml(e.bank_account || '-')}</span>
-          </div>
-          <div class="info-pair">
-            <span class="info-label">ធានារ៉ាប់រង:</span>
-            <span class="info-value">${(e.insurances || []).length} ក្រុមហ៊ុន</span>
-          </div>
+          <h3>💰 ប្រាក់ខែ ធនាគារ ប.ស.ស & ពន្ធ</h3>
+          <div class="info-pair"><span class="info-label">ប្រាក់ខែគោល:</span><span class="info-value money">$${parseFloat(e.base_salary || 0).toFixed(2)} ${escapeHtml(e.salary_currency || 'USD')}</span></div>
+          <div class="info-pair"><span class="info-label">ធនាគារ:</span><span class="info-value">${escapeHtml(e.bank_name || '-')}</span></div>
+          <div class="info-pair"><span class="info-label">លេខគណនី:</span><span class="info-value" style="font-family:monospace;">${escapeHtml(e.bank_account || '-')}</span></div>
+          <div class="info-pair"><span class="info-label">ប.ស.ស (NSSF):</span><span class="info-value">${hasNssf ? 'មាន ប.ស.ស' : 'គ្មាន'}</span></div>
+          <div class="info-pair"><span class="info-label">លេខ / ថ្ងៃចុះ ប.ស.ស:</span><span class="info-value">${escapeHtml(nssfNo || '-')} ${e.nssf_date ? `(${escapeHtml(e.nssf_date)})` : ''}</span></div>
+          <div class="info-pair"><span class="info-label">ប្រកាសពន្ធ (GDT):</span><span class="info-value">${hasTax ? 'បានប្រកាសពន្ធ' : 'មិនទាន់'}</span></div>
+          <div class="info-pair"><span class="info-label">ឈ្មោះ / លេខ TIN:</span><span class="info-value">${escapeHtml(e.tax_name || '-')} ${e.tax_tin ? `/ ${escapeHtml(e.tax_tin)}` : ''}</span></div>
+          <div class="info-pair"><span class="info-label">ថ្ងៃប្រកាសពន្ធ:</span><span class="info-value">${escapeHtml(e.tax_date || '-')}</span></div>
+          <div class="info-pair"><span class="info-label">បន្ទុកគ្រួសារពន្ធ:</span><span class="info-value">ប្តី/ប្រពន្ធ៖ ${e.tax_spouse ? 'មាន' : 'គ្មាន'} · កូន៖ ${Number(e.tax_children || 0)} នាក់</span></div>
+          <div class="info-pair"><span class="info-label">ធានារ៉ាប់រង:</span><span class="info-value">${(e.insurances || []).length} កំណត់ត្រា</span></div>
         </div>
       </div>
-      
-      <!-- ✅ Education + Skills -->
+
       <div class="section-grid">
         <div class="info-card">
           <h3>🎓 ការសិក្សា</h3>
           ${educationRows}
         </div>
-        
         <div class="info-card">
           <h3>🎯 ជំនាញ</h3>
           <div>${skillsList}</div>
         </div>
       </div>
-      
-      <!-- ✅ Employment History -->
+
       <div class="full-card">
         <h3>📜 ប្រវត្តិការងារ</h3>
         <div class="list-grid">${historyRows}</div>
       </div>
-      
-            <!-- ✅ Documents -->
+
       <div class="full-card">
         <h3>📎 ឯកសារភ្ជាប់ (${(e.documents || []).length})</h3>
-        <div class="list-grid">
-          ${(e.documents || []).length > 0 
-            ? (e.documents || []).map(d => `
-                <div class="list-item">
-                  <div class="list-item-title">${d.isPDF ? '📕' : d.isImage ? '🖼️' : '📄'} ${escapeHtml(d.name)}</div>
-                  <div class="list-item-sub">${d.size || ''} · ${d.category || 'other'}</div>
-                </div>
-              `).join('')
-            : '<div class="empty-text">មិនមានឯកសារ</div>'
-          }
-        </div>
+        <div class="list-grid">${docsRows}</div>
       </div>
-      
-      <!-- ✅ Insurance -->
+
       <div class="full-card">
-        <h3>🛡️ ធានារ៉ាប់រង</h3>
+        <h3>🛡️ ធានារ៉ាប់រង (${(e.insurances || []).length})</h3>
         <div class="list-grid">${insuranceRows}</div>
       </div>
-      
-      <!-- ✅ Signatures -->
+
       <div class="footer">
         <div class="signature-box">
           <div>ហត្ថលេខាបុគ្គលិក</div>
-          <div class="signature-line"></div>
+          <div class="signature-line">${escapeHtml(e.full_name || '')}</div>
+        </div>
+        <div class="signature-box">
+          <div>ហត្ថលេខាអ្នកត្រួតពិនិត្យ</div>
+          <div class="signature-line">រដ្ឋបាល / ធនធានមនុស្ស</div>
         </div>
         <div class="signature-box">
           <div>ហត្ថលេខានាយក</div>
-          <div class="signature-line"></div>
+          <div class="signature-line">អគ្គនាយកក្រុមហ៊ុន</div>
         </div>
       </div>
-      
+
       <div class="footer-note">
-        បង្កើតនៅ ថ្ងៃទី ${new Date().getDate()} ខែ ${new Date().getMonth()+1} ឆ្នាំ ${new Date().getFullYear()}
+        បង្កើតនៅ ថ្ងៃទី ${new Date().getDate()} ខែ ${new Date().getMonth()+1} ឆ្នាំ ${new Date().getFullYear()} · ${escapeHtml(DB.settings.companyName || 'ក្រុមហ៊ុន សុកន ត្រេនស្ព័ត ឯ.ក')}
       </div>
-      
+
       <div class="no-print">
         <button onclick="window.print()" class="btn-print">🖨️ បោះពុម្ព / Save as PDF</button>
         <button onclick="window.close()" class="btn-close">✖️ បិទ</button>
@@ -6890,73 +8775,95 @@ function printProfilePDF(id) {
     </body>
     </html>
   `;
-  
+
   printWindow.document.write(html);
   printWindow.document.close();
   toast('🖨️ ចុច Print ដើម្បី Save as PDF');
 }
 
 // =====================================================
-// ✅ GENERATE QR CODE (SVG - មិនត្រូវការ API)
+// ✅ REAL SCANNABLE QR CODE (UTF-8 Support via qrcode-generator)
 // =====================================================
-function generateQRCodeSVG(data, size) {
-  // បង្កើត Matrix សាមញ្ញ (Algorithm មូលដ្ឋាន)
-  const matrix = generateQRMatrix(data);
-  const moduleSize = size / matrix.length;
-  
-  let svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${size} ${size}" width="${size}" height="${size}">`;
-  svg += `<rect width="${size}" height="${size}" fill="white"/>`;
-  
-  matrix.forEach((row, y) => {
-    row.forEach((cell, x) => {
-      if (cell) {
-        svg += `<rect x="${x * moduleSize}" y="${y * moduleSize}" width="${moduleSize}" height="${moduleSize}" fill="black"/>`;
+function utf8SafeTruncate(str, maxBytes = 1000) {
+  const s = String(str || '');
+  try {
+    const enc = new TextEncoder();
+    if (enc.encode(s).length <= maxBytes) return s;
+    let out = '';
+    let used = 0;
+    for (const ch of s) {
+      const len = enc.encode(ch).length;
+      if (used + len > maxBytes) break;
+      out += ch;
+      used += len;
+    }
+    return out;
+  } catch (e) {
+    return s.slice(0, maxBytes);
+  }
+}
+
+function generateQRCodeSVG(data, size = 120) {
+  const payload = String(data || 'N/A').trim() || 'N/A';
+  if (typeof window !== 'undefined' && typeof window.qrcode === 'function') {
+    try {
+      if (window.qrcode.stringToBytesFuncs && window.qrcode.stringToBytesFuncs['UTF-8']) {
+        window.qrcode.stringToBytes = window.qrcode.stringToBytesFuncs['UTF-8'];
       }
-    });
-  });
-  
-  svg += '</svg>';
-  return svg;
+      let qr;
+      const safeFull = utf8SafeTruncate(payload, 1050);
+      try {
+        qr = window.qrcode(0, 'M');
+        qr.addData(safeFull, 'Byte');
+        qr.make();
+      } catch (e1) {
+        const safeShort = utf8SafeTruncate(payload, 700);
+        qr = window.qrcode(0, 'L');
+        qr.addData(safeShort, 'Byte');
+        qr.make();
+      }
+      const count = qr.getModuleCount();
+      const quiet = 4;
+      const total = count + quiet * 2;
+      let rects = '';
+      for (let r = 0; r < count; r++) {
+        for (let c = 0; c < count; c++) {
+          if (qr.isDark(r, c)) {
+            rects += `<rect x="${c + quiet}" y="${r + quiet}" width="1" height="1" fill="#000000"/>`;
+          }
+        }
+      }
+      return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${total} ${total}" width="${size}" height="${size}" shape-rendering="crispEdges"><rect width="${total}" height="${total}" fill="#ffffff"/>${rects}</svg>`;
+    } catch (err) {
+      console.warn('QR SVG generation fallback:', err);
+    }
+  }
+  const encoded = encodeURIComponent(utf8SafeTruncate(payload, 650));
+  const px = Math.max(140, Math.round(size * 2));
+  return `<img src="https://api.qrserver.com/v1/create-qr-code/?size=${px}x${px}&margin=8&ecc=M&charset-source=UTF-8&data=${encoded}" width="${size}" height="${size}" alt="QR Code" style="display:block;width:${size}px;height:${size}px;object-fit:contain;background:#fff;" />`;
 }
 
 function generateQRMatrix(data) {
-  // ✅ QR Code សាមញ្ញ (Mock - បង្ហាញ Pattern ដូច QR)
-  const size = 25;
-  const matrix = Array(size).fill(null).map(() => Array(size).fill(false));
-  
-  // ✅ Hash Data ទៅ Pattern
-  let hash = 0;
-  for (let i = 0; i < data.length; i++) {
-    hash = ((hash << 5) - hash) + data.charCodeAt(i);
-    hash = hash & hash;
-  }
-  
-  // ✅ Finders (3 corners)
-  const finderPatterns = [[0, 0], [0, size - 7], [size - 7, 0]];
-  finderPatterns.forEach(([fy, fx]) => {
-    for (let y = 0; y < 7; y++) {
-      for (let x = 0; x < 7; x++) {
-        if (y === 0 || y === 6 || x === 0 || x === 6 || (y >= 2 && y <= 4 && x >= 2 && x <= 4)) {
-          matrix[fy + y][fx + x] = true;
-        }
-      }
+  const payload = String(data || 'N/A');
+  if (typeof window !== 'undefined' && typeof window.qrcode === 'function') {
+    if (window.qrcode.stringToBytesFuncs && window.qrcode.stringToBytesFuncs['UTF-8']) {
+      window.qrcode.stringToBytes = window.qrcode.stringToBytesFuncs['UTF-8'];
     }
-  });
-  
-  // ✅ Random pattern ផ្សេងទៀត
-  let seed = Math.abs(hash);
-  for (let y = 0; y < size; y++) {
-    for (let x = 0; x < size; x++) {
-      // រំលង Finders
-      if ((y < 8 && x < 8) || (y < 8 && x >= size - 8) || (y >= size - 8 && x < 8)) continue;
-      
-      seed = (seed * 1103515245 + 12345) & 0x7fffffff;
-      matrix[y][x] = (seed % 100) < 45;
+    const qr = window.qrcode(0, 'M');
+    qr.addData(payload);
+    qr.make();
+    const count = qr.getModuleCount();
+    const matrix = [];
+    for (let r = 0; r < count; r++) {
+      const row = [];
+      for (let c = 0; c < count; c++) row.push(qr.isDark(r, c));
+      matrix.push(row);
     }
+    return matrix;
   }
-  
-  return matrix;
+  return [[true]];
 }
+
 
 // =====================================================
 // ✅ GENERATE BARCODE (SVG - Code 128 Style)
@@ -7296,10 +9203,145 @@ function exportEmployeesReportPDF2() {
   toast('🖨️ ចុច Print ដើម្បី Save as PDF');
 }
 // =====================================================
-// ✅ ORGANIZATION CHART - ចាត់ថ្នាក់តាម Grade (ស្អាត)
+// ✅ ORGANIZATION CHART - Branching Tree + Connecting Lines + Poster Print
 // =====================================================
+window._orgChartViewMode = window._orgChartViewMode || 'tree';
+
+function setOrgChartViewMode(mode) {
+  window._orgChartViewMode = mode === 'level' ? 'level' : 'tree';
+  renderOrgChart();
+}
+
+function getOrgChartLevelColors(isKm) {
+  return {
+    6: { bg: 'linear-gradient(135deg, #dc2626, #991b1b)', solid: '#b91c1c', border: '#991b1b', label: isKm ? 'នាយក (Director)' : 'Director' },
+    5: { bg: 'linear-gradient(135deg, #7c3aed, #5b21b6)', solid: '#6d28d9', border: '#5b21b6', label: isKm ? 'ប្រធានផ្នែក (Manager)' : 'Manager' },
+    4: { bg: 'linear-gradient(135deg, #2563eb, #1e40af)', solid: '#1d4ed8', border: '#1e40af', label: isKm ? 'ជំនាញជាន់ខ្ពស់ (Senior)' : 'Senior' },
+    3: { bg: 'linear-gradient(135deg, #0891b2, #0e7490)', solid: '#0e7490', border: '#0e7490', label: isKm ? 'កម្រិតមធ្យម (Mid-Level)' : 'Mid-Level' },
+    2: { bg: 'linear-gradient(135deg, #16a34a, #15803d)', solid: '#15803d', border: '#15803d', label: isKm ? 'បុគ្គលិកថ្មី (Junior)' : 'Junior' },
+    1: { bg: 'linear-gradient(135deg, #64748b, #475569)', solid: '#475569', border: '#475569', label: isKm ? 'កម្រិតដំបូង (Entry)' : 'Entry Level' }
+  };
+}
+
+function getOrgEmpLevel(emp) {
+  const grade = (DB.jobGrades || []).find(g => g.id === emp.grade_id);
+  return grade?.level || 1;
+}
+
+function buildOrgBranchTreeHtml(visibleEmployees, isKm, forPrint = false) {
+  const levelColors = getOrgChartLevelColors(isKm);
+  const sortedEmps = [...visibleEmployees].sort((a, b) => getOrgEmpLevel(b) - getOrgEmpLevel(a));
+  const topLevel = sortedEmps.length ? Math.max(...sortedEmps.map(getOrgEmpLevel)) : 1;
+  const executives = sortedEmps.filter(e => getOrgEmpLevel(e) === topLevel && topLevel >= 4);
+  const execIds = new Set(executives.map(e => e.id));
+
+  const deptGroupsMap = new Map();
+  (DB.departments || []).forEach(d => deptGroupsMap.set(d.id, { dept: d, members: [] }));
+  sortedEmps.forEach(e => {
+    if (execIds.has(e.id)) return;
+    const key = e.department_id || 0;
+    if (!deptGroupsMap.has(key)) {
+      deptGroupsMap.set(key, {
+        dept: key ? { id: key, name_km: getDeptName(key), name_en: getDeptName(key) } : { id: 0, name_km: 'ផ្នែកទូទៅ', name_en: 'General / Unassigned' },
+        members: []
+      });
+    }
+    deptGroupsMap.get(key).members.push(e);
+  });
+
+  const deptGroups = [...deptGroupsMap.values()].filter(g => g.members.length > 0);
+
+  function avatarHtml(emp, px = 42) {
+    if (emp.photo) {
+      return `<img src="${emp.photo}" style="width:${px}px;height:${px}px;border-radius:999px;object-fit:cover;margin:0 auto;border:2px solid #fff;box-shadow:0 2px 5px rgba(0,0,0,0.15);" loading="lazy">`;
+    }
+    return `<div style="width:${px}px;height:${px}px;border-radius:999px;background:rgba(255,255,255,0.22);color:#fff;font-weight:700;font-size:${Math.round(px*0.42)}px;display:flex;align-items:center;justify-content:center;margin:0 auto;border:2px solid rgba(255,255,255,0.7);">${escapeHtml((emp.full_name || 'E').charAt(0))}</div>`;
+  }
+
+  function staffAvatarHtml(emp, color) {
+    if (emp.photo) {
+      return `<img src="${emp.photo}" style="width:36px;height:36px;border-radius:999px;object-fit:cover;margin:0 auto 4px;border:2px solid ${color};" loading="lazy">`;
+    }
+    return `<div style="width:36px;height:36px;border-radius:999px;background:${color};color:#fff;font-weight:700;font-size:14px;display:flex;align-items:center;justify-content:center;margin:0 auto 4px;">${escapeHtml((emp.full_name || 'E').charAt(0))}</div>`;
+  }
+
+  const companyName = isKm
+    ? (DB.settings?.companyName || 'ក្រុមហ៊ុន សុកន ត្រេនស្ព័ត ឯ.ក')
+    : (DB.settings?.companyNameEn || 'SOKAN TRANSPORT PTE., LTD.');
+
+  const logoHtml = DB.settings?.companyLogo
+    ? `<img src="${DB.settings.companyLogo}" style="width:44px;height:44px;object-fit:contain;margin:0 auto 6px;border-radius:8px;background:#fff;padding:2px;">`
+    : '';
+
+  const execRowHtml = executives.length ? `
+    <div style="display:flex;justify-content:center;gap:14px;flex-wrap:wrap;margin-top:8px;">
+      ${executives.map(e => `
+        <div ${forPrint ? '' : `onclick="viewEmpProfile(${e.id})"`} style="background:rgba(255,255,255,0.14);border:1px solid rgba(255,255,255,0.3);border-radius:10px;padding:8px 10px;min-width:130px;${forPrint ? '' : 'cursor:pointer;'}">
+          ${avatarHtml(e, 38)}
+          <div style="font-weight:700;font-size:11px;margin-top:4px;color:#fff;">${escapeHtml(e.full_name || '-')}</div>
+          <div style="font-size:10px;opacity:0.9;color:#e0e7ff;">${escapeHtml(getPosName(e.position_id))}</div>
+        </div>
+      `).join('')}
+    </div>
+  ` : '';
+
+  const deptNodesHtml = deptGroups.length ? `
+    <ul>
+      ${deptGroups.map(group => {
+        const dName = escapeHtml(locName(group.dept));
+        const head = group.members[0];
+        const rest = group.members.slice(1);
+        const headLevel = getOrgEmpLevel(head);
+        const headColor = (levelColors[headLevel] || levelColors[1]).solid;
+
+        return `
+          <li>
+            <div class="org-tree-card org-dept">
+              <div style="font-size:10px;letter-spacing:0.4px;text-transform:uppercase;opacity:0.85;">${isKm ? 'ផ្នែក / នាយកដ្ឋាន' : 'DEPARTMENT'}</div>
+              <div style="font-weight:700;font-size:12px;margin-top:2px;">${dName}</div>
+              <div style="font-size:10px;opacity:0.9;margin-top:2px;">${group.members.length} ${isKm ? 'នាក់' : 'Staff'}</div>
+            </div>
+            <div class="org-dept-staff-list">
+              <div class="org-staff-leaf" style="border-top:4px solid ${headColor};" ${forPrint ? '' : `onclick="viewEmpProfile(${head.id})"`}>
+                ${staffAvatarHtml(head, headColor)}
+                <div style="font-weight:700;font-size:11px;color:#0f172a;">${escapeHtml(head.full_name || '-')}</div>
+                <div style="font-size:10px;color:${headColor};font-weight:600;">${escapeHtml(getPosName(head.position_id))}</div>
+                <div style="font-size:9px;color:#64748b;">${escapeHtml(head.employee_id || head.code || '')}</div>
+              </div>
+              ${rest.map(emp => {
+                const lv = getOrgEmpLevel(emp);
+                const col = (levelColors[lv] || levelColors[1]).solid;
+                return `
+                  <div class="org-staff-leaf" style="border-left:4px solid ${col};" ${forPrint ? '' : `onclick="viewEmpProfile(${emp.id})"`}>
+                    ${staffAvatarHtml(emp, col)}
+                    <div style="font-weight:700;font-size:11px;color:#0f172a;">${escapeHtml(emp.full_name || '-')}</div>
+                    <div style="font-size:10px;color:#475569;">${escapeHtml(getPosName(emp.position_id))}</div>
+                    <div style="font-size:9px;color:#64748b;">${escapeHtml(emp.employee_id || emp.code || '')}</div>
+                  </div>
+                `;
+              }).join('')}
+            </div>
+          </li>
+        `;
+      }).join('')}
+    </ul>
+  ` : '';
+
+  return `
+    <div class="org-tree">
+      <div class="org-tree-card org-root">
+        ${logoHtml}
+        <div style="font-size:10px;letter-spacing:0.5px;text-transform:uppercase;opacity:0.85;">${isKm ? 'អគ្គនាយកដ្ឋាន / ថ្នាក់ដឹកនាំ' : 'EXECUTIVE LEADERSHIP'}</div>
+        <div style="font-weight:700;font-size:13px;margin-top:2px;">${escapeHtml(companyName)}</div>
+        ${execRowHtml}
+      </div>
+      ${deptNodesHtml}
+    </div>
+  `;
+}
+
 function renderOrgChart() {
-  // ✅ ច្រោះយកតែបុគ្គលិកដែលនៅធ្វើការ (មិនបង្ហាញអ្នកលាឈប់ និងអ្នកបញ្ឈប់)
+  const isKm = currentLang === 'km';
   const visibleEmployees = (DB.employees || []).filter(e => {
     const st = String(e.status || '').toLowerCase();
     return st !== 'resigned' && st !== 'terminated';
@@ -7309,103 +9351,99 @@ function renderOrgChart() {
     document.getElementById('pageContent').innerHTML = `
       <div class="card text-center py-12 text-slate-400">
         <div class="text-4xl mb-3">👥</div>
-        <p>មិនមានបុគ្គលិក</p>
+        <p>${t('empNoData')}</p>
       </div>
     `;
     return;
   }
 
-  // ✅ ចាត់ថ្នាក់បុគ្គលិកតាម Grade Level
+  const levelColors = getOrgChartLevelColors(isKm);
   const employeesByGrade = {};
   visibleEmployees.forEach(e => {
-    const grade = DB.jobGrades.find(g => g.id === e.grade_id);
-    const level = grade?.level || 1;
-    if (!employeesByGrade[level]) employeesByGrade[level] = [];
-    employeesByGrade[level].push(e);
+    const lv = getOrgEmpLevel(e);
+    if (!employeesByGrade[lv]) employeesByGrade[lv] = [];
+    employeesByGrade[lv].push(e);
   });
-  
-  // ✅ តម្រៀប Level ពីខ្ពស់ទៅទាប
   const levels = Object.keys(employeesByGrade).map(Number).sort((a, b) => b - a);
-  
-  // ✅ Function បង្ហាញ Avatar
-  function nodeAvatar(emp, size = 'w-14 h-14') {
-    if (!emp) return `<div class="avatar-circle ${size} text-lg mx-auto">?</div>`;
-    if (emp.photo) {
-      return `<img src="${emp.photo}" class="${size} rounded-full object-cover mx-auto" loading="lazy">`;
-    }
-    return `<div class="avatar-circle ${size} text-lg mx-auto">${escapeHtml((emp.full_name || 'E').charAt(0))}</div>`;
-  }
-  
-  // ✅ ពណ៌តាម Level
-  const isKm = currentLang === 'km';
-  const levelColors = {
-    6: { bg: 'linear-gradient(135deg, #dc2626, #991b1b)', border: '#991b1b', label: isKm ? 'នាយក (Director)' : 'Director' },
-    5: { bg: 'linear-gradient(135deg, #7c3aed, #5b21b6)', border: '#5b21b6', label: isKm ? 'ប្រធានផ្នែក (Manager)' : 'Manager' },
-    4: { bg: 'linear-gradient(135deg, #2563eb, #1e40af)', border: '#1e40af', label: isKm ? 'ជំនាញជាន់ខ្ពស់ (Senior)' : 'Senior' },
-    3: { bg: 'linear-gradient(135deg, #0891b2, #0e7490)', border: '#0e7490', label: isKm ? 'កម្រិតមធ្យម (Mid-Level)' : 'Mid-Level' },
-    2: { bg: 'linear-gradient(135deg, #16a34a, #15803d)', border: '#15803d', label: isKm ? 'បុគ្គលិកថ្មី (Junior)' : 'Junior' },
-    1: { bg: 'linear-gradient(135deg, #64748b, #475569)', border: '#475569', label: isKm ? 'កម្រិតដំបូង (Entry)' : 'Entry Level' }
-  };
 
   const stats = {
     total: DB.employees.length,
-    active: DB.employees.filter(e => e.status === 'active').length,
+    active: visibleEmployees.length,
     levels: levels.length,
-    departments: [...new Set(DB.employees.map(e => e.department_id))].length
+    departments: [...new Set(visibleEmployees.map(e => e.department_id).filter(Boolean))].length
   };
 
-  document.getElementById('pageContent').innerHTML = `
-    <div class="card">
-      <h3 class="font-bold mb-2 text-center text-xl">${t('pageOrgchart')}</h3>
-      <p class="text-center text-sm text-slate-500 mb-6">${isKm ? 'ចាត់ថ្នាក់តាមកម្រិតការងារ (ខ្ពស់ → ទាប)' : 'Hierarchy by Job Grade (Highest → Lowest)'}</p>
+  function nodeAvatar(emp, size = 'w-14 h-14') {
+    if (!emp) return `<div class="avatar-circle ${size} text-lg mx-auto">?</div>`;
+    if (emp.photo) return `<img src="${emp.photo}" class="${size} rounded-full object-cover mx-auto border-2 border-white" loading="lazy">`;
+    return `<div class="avatar-circle ${size} text-lg mx-auto">${escapeHtml((emp.full_name || 'E').charAt(0))}</div>`;
+  }
 
-      <div class="flex flex-wrap justify-center gap-2 mb-6 pb-4 border-b">
-        ${levels.map(level => {
-          const grade = DB.jobGrades.find(g => g.level === level);
-          const c = levelColors[level] || levelColors[1];
-          return `
-            <div class="flex items-center gap-2 px-3 py-1 rounded-full" style="background: #f1f5f9;">
-              <div style="width:14px;height:14px;background:${c.bg};border-radius:4px;"></div>
-              <span class="text-xs font-medium">${grade?.code || 'G' + level} - ${grade ? escapeHtml(locName(grade)) : c.label}</span>
-            </div>
-          `;
-        }).join('')}
-      </div>
-
+  const viewMode = window._orgChartViewMode || 'tree';
+  const chartBodyHtml = viewMode === 'tree'
+    ? `<div class="org-tree-wrap">${buildOrgBranchTreeHtml(visibleEmployees, isKm, false)}</div>`
+    : `
       <div class="overflow-x-auto p-4">
         ${levels.map((level, idx) => {
           const grade = DB.jobGrades.find(g => g.level === level);
           const emps = employeesByGrade[level] || [];
           const c = levelColors[level] || levelColors[1];
-
           return `
             <div class="org-level-section">
-              <div class="org-level-title" style="background: ${c.bg}; color: white;">
+              <div class="org-level-title" style="background:${c.bg};color:white;">
                 <span>${grade?.code || 'G' + level}</span>
                 <span>·</span>
                 <span>${grade ? escapeHtml(locName(grade)) : c.label}</span>
-                <span class="opacity-75">(${emps.length} ${isKm ? 'នាក់' : t('employees_plural')})</span>
+                <span class="opacity-80">(${emps.length} ${isKm ? 'នាក់' : 'Staff'})</span>
               </div>
-
               <div class="org-nodes-row">
                 ${emps.map(e => `
-                  <div class="org-node" style="background: ${c.bg}; color: white; border-color: ${c.border}; padding: 14px 10px;">
+                  <div onclick="viewEmpProfile(${e.id})" class="org-node cursor-pointer" style="background:${c.bg};color:white;border-color:${c.border};">
                     ${nodeAvatar(e, 'w-14 h-14')}
                     <div class="font-bold text-xs mt-2">${escapeHtml(e.full_name || '-')}</div>
                     <div class="text-xs opacity-90 mt-1">${escapeHtml(getPosName(e.position_id))}</div>
-                    <div class="text-xs opacity-75 mt-1">${escapeHtml(getDeptName(e.department_id))}</div>
+                    <div class="text-[11px] opacity-75 mt-0.5">${escapeHtml(getDeptName(e.department_id))}</div>
                   </div>
                 `).join('')}
               </div>
-
               ${idx < levels.length - 1 ? `
-                <div class="org-connector-vertical" style="margin-top: 20px;"></div>
+                <div class="org-connector-vertical"></div>
                 <div class="org-connector-horizontal"></div>
               ` : ''}
             </div>
           `;
         }).join('')}
       </div>
+    `;
+
+  document.getElementById('pageContent').innerHTML = `
+    <div class="card">
+      <div class="flex flex-wrap justify-between items-center gap-3 mb-4 pb-4 border-b">
+        <div>
+          <h3 class="font-bold text-xl">${t('pageOrgchart')}</h3>
+          <p class="text-xs text-slate-500 mt-1">${isKm ? 'រចនាសម្ព័ន្ធបែកខ្នែងតាមនាយកដ្ឋាន និងឋានានុក្រម (ចុចលើបុគ្គលិកដើម្បីមើលប្រវត្តិរូប)' : 'Branching hierarchy by department and reporting level (click any card to view profile)'}</p>
+        </div>
+        <div class="flex flex-wrap gap-2">
+          <button type="button" onclick="setOrgChartViewMode('tree')" class="btn btn-sm ${viewMode === 'tree' ? 'btn-primary' : 'btn-secondary'}">🌳 ${isKm ? 'ទិដ្ឋភាពបែកខ្នែង' : 'Branch Tree'}</button>
+          <button type="button" onclick="setOrgChartViewMode('level')" class="btn btn-sm ${viewMode === 'level' ? 'btn-primary' : 'btn-secondary'}">📊 ${isKm ? 'តាមកម្រិត Grade' : 'By Grade'}</button>
+          <button type="button" onclick="printOrgChartPDF()" class="btn btn-success btn-sm">🖨️ ${isKm ? 'ព្រីន / Save PDF (ដាក់ខាងក្រៅ)' : 'Print Poster PDF'}</button>
+        </div>
+      </div>
+
+      <div class="flex flex-wrap justify-center gap-2 mb-4 pb-3 border-b">
+        ${levels.map(level => {
+          const grade = DB.jobGrades.find(g => g.level === level);
+          const c = levelColors[level] || levelColors[1];
+          return `
+            <div class="flex items-center gap-2 px-3 py-1 rounded-full bg-slate-100">
+              <div style="width:12px;height:12px;background:${c.bg};border-radius:3px;"></div>
+              <span class="text-xs font-medium text-slate-700">${grade?.code || 'G' + level} - ${grade ? escapeHtml(locName(grade)) : c.label}</span>
+            </div>
+          `;
+        }).join('')}
+      </div>
+
+      ${chartBodyHtml}
 
       <div class="grid grid-cols-2 md:grid-cols-4 gap-3 mt-6 pt-6 border-t">
         <div class="text-center p-3 bg-blue-50 rounded-lg">
@@ -7427,6 +9465,91 @@ function renderOrgChart() {
       </div>
     </div>
   `;
+}
+
+function printOrgChartPDF() {
+  const isKm = currentLang === 'km';
+  const visibleEmployees = (DB.employees || []).filter(e => {
+    const st = String(e.status || '').toLowerCase();
+    return st !== 'resigned' && st !== 'terminated';
+  });
+  if (!visibleEmployees.length) return toast('❌ ' + t('empNoData'), 'error');
+  const w = window.open('', '_blank');
+  if (!w) return toast('❌ Browser blocked popup', 'error');
+
+  const treeHtml = buildOrgBranchTreeHtml(visibleEmployees, isKm, true);
+  const companyKm = DB.settings?.companyName || 'ក្រុមហ៊ុន សុកន ត្រេនស្ព័ត ឯ.ក';
+  const companyEn = DB.settings?.companyNameEn || 'SOKAN TRANSPORT PTE., LTD.';
+  const todayStr = new Date().toLocaleDateString(isKm ? 'km-KH' : 'en-GB', { year: 'numeric', month: 'long', day: 'numeric' });
+
+  w.document.write(`<!DOCTYPE html><html lang="${currentLang}"><head><meta charset="UTF-8"><title>${isKm ? 'រចនាសម្ព័ន្ធស្ថាប័ន' : 'Organization Chart'}</title>
+  <link href="https://fonts.googleapis.com/css2?family=Kantumruy+Pro:wght@400;600;700&family=Moul&display=swap" rel="stylesheet">
+  <style>
+    @page { size: A3 landscape; margin: 10mm; }
+    * { box-sizing: border-box; -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
+    body { font-family: 'Kantumruy Pro', sans-serif; margin: 0; padding: 14px; background: #fff; color: #0f172a; }
+    .hdr { display: flex; justify-content: space-between; align-items: center; border-bottom: 3px solid #1e40af; padding-bottom: 10px; margin-bottom: 14px; }
+    .hdr-left { display: flex; align-items: center; gap: 12px; }
+    .hdr-left img { width: 58px; height: 58px; object-fit: contain; }
+    .co-kh { font-family: 'Moul', serif; font-size: 14px; color: #1e40af; }
+    .co-en { font-size: 11px; color: #475569; font-weight: 700; letter-spacing: .4px; }
+    .hdr-title { text-align: center; }
+    .hdr-title h1 { font-family: 'Moul', serif; font-size: 18px; color: #1e3a8a; margin: 0; }
+    .hdr-title p { margin: 2px 0 0; font-size: 11px; color: #64748b; }
+    .hdr-right { text-align: center; font-family: 'Moul', serif; font-size: 11px; color: #1e40af; line-height: 1.7; }
+    .org-tree { display: flex; flex-direction: column; align-items: center; margin: 0 auto; width: 100%; }
+    .org-tree ul { position: relative; display: flex; justify-content: center; align-items: flex-start; padding: 26px 0 0; margin: 0; list-style: none; gap: 14px; }
+    .org-tree ul::before { content: ''; position: absolute; top: 0; left: 50%; width: 2px; height: 26px; background: #334155; transform: translateX(-50%); }
+    .org-tree li { position: relative; display: flex; flex-direction: column; align-items: center; padding: 26px 4px 0; }
+    .org-tree li::before, .org-tree li::after { content: ''; position: absolute; top: 0; right: 50%; width: 50%; height: 26px; border-top: 2px solid #334155; }
+    .org-tree li::after { right: auto; left: 50%; border-left: 2px solid #334155; }
+    .org-tree li:only-child::before, .org-tree li:only-child::after { display: none; }
+    .org-tree li:only-child { padding-top: 0; }
+    .org-tree li:first-child::before, .org-tree li:last-child::after { border: 0 none; }
+    .org-tree li:last-child::before { border-right: 2px solid #334155; border-top-right-radius: 10px; }
+    .org-tree li:first-child::after { border-top-left-radius: 10px; }
+    .org-tree-card { min-width: 155px; max-width: 210px; border-radius: 12px; padding: 10px; text-align: center; border: 2px solid #1e40af; }
+    .org-tree-card.org-root { min-width: 260px; max-width: 480px; background: linear-gradient(135deg, #1e3a8a, #1d4ed8); color: #fff; }
+    .org-tree-card.org-dept { background: linear-gradient(135deg, #0f766e, #0d9488); color: #fff; border-color: #0f766e; }
+    .org-dept-staff-list { position: relative; display: flex; flex-direction: column; align-items: center; padding-top: 16px; gap: 8px; }
+    .org-dept-staff-list::before { content: ''; position: absolute; top: 0; left: 50%; width: 2px; height: 100%; background: #475569; transform: translateX(-50%); z-index: 0; }
+    .org-staff-leaf { position: relative; z-index: 1; width: 162px; background: #fff; border: 1.5px solid #94a3b8; border-radius: 9px; padding: 7px 8px; text-align: center; }
+    .foot { margin-top: 22px; display: flex; justify-content: space-between; align-items: flex-end; font-size: 11px; color: #475569; border-top: 1px solid #cbd5e1; padding-top: 10px; }
+    .sig { text-align: center; width: 220px; }
+    .sig-line { border-top: 1px solid #334155; margin-top: 42px; padding-top: 4px; font-weight: 600; color: #0f172a; }
+    .no-print { text-align: center; margin-top: 16px; }
+    .btn { padding: 10px 24px; border: 0; border-radius: 8px; color: #fff; font-weight: 700; cursor: pointer; margin: 0 5px; font-family: inherit; }
+    @media print { .no-print { display: none; } body { padding: 0; } }
+  </style></head><body>
+  <div class="hdr">
+    <div class="hdr-left">
+      ${DB.settings?.companyLogo ? `<img src="${DB.settings.companyLogo}">` : ''}
+      <div>
+        <div class="co-kh">${escapeHtml(companyKm)}</div>
+        <div class="co-en">${escapeHtml(companyEn)}</div>
+      </div>
+    </div>
+    <div class="hdr-title">
+      <h1>${isKm ? 'រចនាសម្ព័ន្ធស្ថាប័ន' : 'ORGANIZATION CHART'}</h1>
+      <p>${isKm ? 'បង្កើតនៅថ្ងៃទី៖' : 'Effective Date:'} ${escapeHtml(todayStr)} · ${visibleEmployees.length} ${isKm ? 'បុគ្គលិកសកម្ម' : 'Active Staff'}</p>
+    </div>
+    <div class="hdr-right">
+      <div>ព្រះរាជាណាចក្រកម្ពុជា</div>
+      <div>ជាតិ សាសនា ព្រះមហាក្សត្រ</div>
+    </div>
+  </div>
+  <div style="overflow-x:auto;">${treeHtml}</div>
+  <div class="foot">
+    <div>© ${new Date().getFullYear()} ${escapeHtml(companyEn)}</div>
+    <div class="sig"><div class="sig-line">${isKm ? 'ហត្ថលេខាអ្នករៀបចំ (HR)' : 'Prepared By (HR)'}</div></div>
+    <div class="sig"><div class="sig-line">${isKm ? 'អនុម័តដោយ អគ្គនាយក' : 'Approved By Director'}</div></div>
+  </div>
+  <div class="no-print">
+    <button class="btn" style="background:#1e40af;" onclick="window.print()">🖨️ ${isKm ? 'ព្រីន / Save as PDF' : 'Print / Save PDF'}</button>
+    <button class="btn" style="background:#64748b;" onclick="try{window.parent.document.getElementById('inapp-print-overlay')?.remove();}catch(e){window.close();}">✖️ ${isKm ? 'បិទ' : 'Close'}</button>
+  </div>
+  </body></html>`);
+  w.document.close();
 }
 
 // =====================================================
@@ -8176,23 +10299,287 @@ function renderPositions() {
   `;
 }
 // =====================================================
-// ATTENDANCE
+// ATTENDANCE + HIGH-CAPABILITY 5-ACTION QR ATTENDANCE SYSTEM
 // =====================================================
+const ATTENDANCE_QR_ACTIONS = [
+  { code: 'check_in', icon: '🟢', labelKm: 'ចូលធ្វើការ', labelEn: 'Check In', descKm: 'កត់ត្រាម៉ោងចូលធ្វើការ', descEn: 'Record arrival time', color: '#16a34a' },
+  { code: 'check_out', icon: '🔵', labelKm: 'ចេញពីធ្វើការ', labelEn: 'Check Out', descKm: 'កត់ត្រាម៉ោងចេញពីធ្វើការ', descEn: 'Record departure time', color: '#2563eb' },
+  { code: 'overtime', icon: '🟣', labelKm: 'ថែមម៉ោង (OT)', labelEn: 'Overtime (OT)', descKm: 'កត់ត្រាម៉ោងធ្វើការបន្ថែម', descEn: 'Log overtime hours', color: '#7c3aed' },
+  { code: 'mission', icon: '🟠', labelKm: 'ចេញបេសកកម្ម', labelEn: 'Mission', descKm: 'ចេញការងារខាងក្រៅ/បេសកកម្ម', descEn: 'Field work / mission', color: '#d97706' },
+  { code: 'early_leave', icon: '🔴', labelKm: 'ចេញមុនម៉ោង', labelEn: 'Early Leave', descKm: 'ស្នើចេញមុនម៉ោងធ្វើការ', descEn: 'Early departure log', color: '#dc2626' }
+];
+
+function getAttendanceActionMeta(code) {
+  return ATTENDANCE_QR_ACTIONS.find(a => a.code === code) || ATTENDANCE_QR_ACTIONS[0];
+}
+
+function getAttendanceQRBaseUrl(extraParams = {}) {
+  const customBase = String(DB.settings?.attendanceQRBaseUrl || '').trim();
+  const rawBase = customBase || (window.location.href || '').split('#')[0].split('?')[0];
+  const params = new URLSearchParams({ att_checkin: '1', ...extraParams });
+  const qs = params.toString();
+  return `${rawBase}?${qs}#att-checkin`;
+}
+
+function saveAttendanceQRBaseUrl(val) {
+  const cleaned = String(val || '').trim().split('#')[0].split('?')[0];
+  if (!DB.settings) DB.settings = {};
+  DB.settings.attendanceQRBaseUrl = cleaned;
+  saveDB();
+  toast(currentLang === 'km' ? '✅ បានរក្សាទុក Link សម្រាប់ QR Code' : '✅ QR Base URL saved');
+}
+
+function buildAttendanceMasterQRPayload(emp = null) {
+  return getAttendanceQRBaseUrl(emp ? { emp: emp.employee_id || emp.code } : {});
+}
+
+function startQRAttendanceQueueListener() {
+  if (typeof fbDB === 'undefined' || window._qrQueueListenerAttached) return;
+  window._qrQueueListenerAttached = true;
+
+  const isKm = currentLang === 'km';
+  fbDB.ref('qr_attendance_queue').limitToLast(100).on('child_added', (snapshot) => {
+    const key = snapshot.key;
+    const item = snapshot.val();
+    if (!item || !item.employeeCodeOrId || !item.action) return;
+
+    // Prevent duplicate processing on already-synced records
+    if (!window._processedQRScanUids) window._processedQRScanUids = new Set();
+    const uid = item.scan_uid || key;
+    if (window._processedQRScanUids.has(uid)) return;
+    window._processedQRScanUids.add(uid);
+
+    // Check if already stored in DB.attendance scan_logs
+    const alreadyExists = (DB.attendance || []).some(a =>
+      Array.isArray(a.scan_logs) && a.scan_logs.some(l => l.scan_uid === uid)
+    );
+    if (alreadyExists) {
+      if (typeof currentUser !== 'undefined' && currentUser) {
+        fbDB.ref(`qr_attendance_queue/${key}/synced`).set(true).catch(() => {});
+      }
+      return;
+    }
+
+    const res = recordAttendanceQRAction({
+      employeeCodeOrId: item.employeeCodeOrId,
+      action: item.action,
+      note: item.note || '',
+      location: item.location || '',
+      otMinutes: item.otMinutes || 60,
+      date: item.date || null,
+      time: item.time || null,
+      scanUid: uid,
+      device: item.device || 'Mobile',
+      fromQueue: true
+    });
+
+    if (res && res.ok && typeof currentUser !== 'undefined' && currentUser) {
+      fbDB.ref(`qr_attendance_queue/${key}/synced`).set(true).catch(() => {});
+      saveDB();
+      if (typeof updateBadges === 'function') updateBadges();
+      toast(isKm
+        ? `📲 ទូរស័ព្ទ (${item.device || 'Mobile'}): ${res.message}`
+        : `📲 Phone (${item.device || 'Mobile'}): ${res.message}`);
+    }
+  });
+}
+
+function recordAttendanceQRAction({ employeeCodeOrId, action = 'check_in', note = '', location = '', otMinutes = 0, date = null, time = null, scanUid = null, device = null, fromQueue = false }) {
+  const isKm = currentLang === 'km';
+  const emp = findEmployeeByScanInput(employeeCodeOrId);
+  if (!emp) {
+    return { ok: false, message: isKm ? 'រកមិនឃើញបុគ្គលិកតាមអត្តលេខ/កូដនេះទេ!' : 'Employee not found for this ID/Code!' };
+  }
+  const now = new Date();
+  const workDate = date || now.toISOString().split('T')[0];
+  const hhmm = time || now.toTimeString().slice(0, 5);
+  const [hh, mm] = hhmm.split(':').map(Number);
+  const totalMin = (hh || 0) * 60 + (mm || 0);
+  const uid = scanUid || `qr_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+  const deviceLabel = device || detectClientDeviceLabel();
+
+  if (!Array.isArray(DB.attendance)) DB.attendance = [];
+  let rec = DB.attendance.find(x => x.employee_id === emp.id && x.work_date === workDate);
+  if (!rec) {
+    rec = {
+      id: (DB.nextId?.att || (DB.attendance.length + 1)),
+      employee_id: emp.id,
+      work_date: workDate,
+      check_in: null,
+      check_out: null,
+      late_minutes: 0,
+      overtime_minutes: 0,
+      early_leave_minutes: 0,
+      status: 'present',
+      mission_note: '',
+      early_leave_note: '',
+      note: '',
+      source: 'QR',
+      scan_logs: []
+    };
+    if (DB.nextId) DB.nextId.att = rec.id + 1;
+    DB.attendance.push(rec);
+  }
+  if (!Array.isArray(rec.scan_logs)) rec.scan_logs = [];
+  rec.source = 'QR';
+  rec.last_device = deviceLabel;
+
+  const actMeta = getAttendanceActionMeta(action);
+  const noteClean = String(note || '').trim();
+  const locClean = String(location || '').trim();
+  const combinedNote = [noteClean, locClean ? `@ ${locClean}` : ''].filter(Boolean).join(' ');
+
+  if (action === 'check_in') {
+    rec.check_in = hhmm;
+    const lateThreshold = 8 * 60 + 15; // 08:15
+    rec.late_minutes = totalMin > lateThreshold ? (totalMin - (8 * 60)) : 0;
+    rec.status = rec.late_minutes > 0 ? 'late' : 'present';
+  } else if (action === 'check_out') {
+    rec.check_out = hhmm;
+    if (!rec.check_in) rec.check_in = '-';
+    const endThreshold = 18 * 60; // 18:00
+    if (totalMin > endThreshold) {
+      rec.overtime_minutes = Math.max(rec.overtime_minutes || 0, totalMin - endThreshold);
+    }
+    if (!['mission', 'early_leave', 'late'].includes(rec.status)) rec.status = 'present';
+  } else if (action === 'overtime') {
+    const addMin = Math.max(0, Number(otMinutes) || 60);
+    rec.overtime_minutes = (Number(rec.overtime_minutes) || 0) + addMin;
+    if (!rec.check_out) rec.check_out = hhmm;
+    rec.ot_note = [rec.ot_note, combinedNote || `+${addMin}m`].filter(Boolean).join(' | ');
+    if (!rec.status || rec.status === 'absent') rec.status = 'overtime';
+  } else if (action === 'mission') {
+    rec.status = 'mission';
+    rec.on_mission = true;
+    rec.mission_time = hhmm;
+    rec.mission_note = combinedNote || (isKm ? 'ចេញបេសកកម្ម' : 'Field Mission');
+    if (!rec.check_in) rec.check_in = hhmm;
+  } else if (action === 'early_leave') {
+    rec.status = 'early_leave';
+    rec.early_leave = true;
+    rec.check_out = hhmm;
+    const endStd = 18 * 60;
+    rec.early_leave_minutes = totalMin < endStd ? (endStd - totalMin) : 0;
+    rec.early_leave_note = combinedNote || (isKm ? 'ចេញមុនម៉ោង' : 'Early Leave');
+  }
+
+  if (combinedNote) {
+    rec.note = [rec.note, `${actMeta.icon} ${isKm ? actMeta.labelKm : actMeta.labelEn} (${hhmm}): ${combinedNote}`].filter(Boolean).join(' | ');
+  }
+
+  rec.scan_logs.push({
+    scan_uid: uid,
+    action,
+    action_label: isKm ? actMeta.labelKm : actMeta.labelEn,
+    time: hhmm,
+    date: workDate,
+    note: noteClean,
+    location: locClean,
+    device: deviceLabel,
+    ot_minutes: action === 'overtime' ? (Math.max(0, Number(otMinutes) || 60)) : 0,
+    timestamp: now.toISOString()
+  });
+
+  if (!window._processedQRScanUids) window._processedQRScanUids = new Set();
+  window._processedQRScanUids.add(uid);
+
+  // Sync directly to Firebase queue even when scanned from ANY iOS/Android phone WITHOUT logging in!
+  let cloudSynced = false;
+  if (!fromQueue && typeof fbDB !== 'undefined') {
+    cloudSynced = true;
+    fbDB.ref('qr_attendance_queue').push({
+      scan_uid: uid,
+      employeeId: emp.id,
+      employeeCodeOrId: emp.employee_id || emp.code || String(emp.id),
+      employeeName: emp.full_name || '',
+      action,
+      note: noteClean,
+      location: locClean,
+      otMinutes: action === 'overtime' ? (Math.max(0, Number(otMinutes) || 60)) : 0,
+      date: workDate,
+      time: hhmm,
+      device: deviceLabel,
+      synced: Boolean(typeof currentUser !== 'undefined' && currentUser),
+      timestamp: now.toISOString()
+    }).catch((err) => {
+      console.error('❌ Firebase QR queue push error:', err);
+    });
+  }
+
+  if (typeof logAudit === 'function') {
+    const uidUser = (typeof currentUser !== 'undefined' && currentUser?.id) ? currentUser.id : emp.id;
+    logAudit(uidUser, 'QR_ATTENDANCE_' + action.toUpperCase(), 'attendance', emp.id, `${emp.full_name} - ${actMeta.labelEn} @ ${hhmm} (${deviceLabel})`);
+  }
+  if (!fromQueue) {
+    saveDB();
+  }
+  try {
+    window.dispatchEvent(new CustomEvent('hr-db-updated'));
+  } catch (e) {}
+  if (document.getElementById('attTableBody')) {
+    renderAttTable();
+  }
+  return {
+    ok: true,
+    employee: emp,
+    record: rec,
+    actionMeta: actMeta,
+    time: hhmm,
+    date: workDate,
+    device: deviceLabel,
+    cloudSynced,
+    message: isKm
+      ? `✅ បានកត់ត្រា ${actMeta.labelKm} សម្រាប់ ${emp.full_name} ម៉ោង ${hhmm}`
+      : `✅ Recorded ${actMeta.labelEn} for ${emp.full_name} at ${hhmm}`
+  };
+}
+
 function renderAttendance() {
+  const isKm = currentLang === 'km';
   const today = new Date().toISOString().split('T')[0];
   document.getElementById('pageContent').innerHTML = `
-    <div class="card">
-      <div class="flex flex-wrap justify-between items-center gap-3 mb-4">
-        <div class="flex gap-2 flex-wrap">
-          <input type="date" id="attDate" value="${today}" onchange="renderAttTable()" class="input" style="width:180px;">
-          <button onclick="bulkCheckIn()" class="btn btn-success">${t('attCheckInAll')}</button>
-          <button onclick="bulkCheckOut()" class="btn btn-warning">${t('attCheckOutAll')}</button>
+    <div class="card space-y-4">
+      <div id="attStatsStrip" class="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3"></div>
+
+      <div class="flex flex-wrap justify-between items-center gap-3 pb-3 border-b">
+        <div class="flex gap-2 flex-wrap items-center">
+          <input type="date" id="attDate" value="${today}" onchange="renderAttTable()" class="input" style="width:165px;">
+          <select id="attStatusFilter" onchange="renderAttTable()" class="input" style="width:160px;">
+            <option value="">-- ${t('status')} (${t('all')}) --</option>
+            <option value="present">${t('stPresent')}</option>
+            <option value="late">${t('stLate')}</option>
+            <option value="mission">${t('stMission')}</option>
+            <option value="early_leave">${t('stEarlyLeave')}</option>
+            <option value="overtime">${t('stOvertime')}</option>
+            <option value="absent">${t('stAbsent')}</option>
+          </select>
+          <button onclick="bulkCheckIn()" class="btn btn-success btn-sm">${t('attCheckInAll')}</button>
+          <button onclick="bulkCheckOut()" class="btn btn-warning btn-sm">${t('attCheckOutAll')}</button>
         </div>
-        <div class="flex gap-2">
-          <button onclick="exportAttendanceReportExcel()" class="btn btn-secondary">${t('excelBtn')}</button>
-          <button onclick="exportAttendanceReportPDF2()" class="btn btn-secondary">${t('pdfBtn')}</button>
+        <div class="flex gap-2 flex-wrap">
+          <button onclick="openAttendanceQRHub()" class="btn btn-primary btn-sm">📲 ${isKm ? 'QR វត្តមាន (5 មុខងារ)' : 'Smart QR Hub (5 Actions)'}</button>
+          <button onclick="openAttendanceKiosk()" class="btn btn-success btn-sm">📷 ${isKm ? 'ស្កេន / ចុះវត្តមានភ្លាម' : 'Self Check-In Kiosk'}</button>
+          <button onclick="printAttendanceQRPoster()" class="btn btn-secondary btn-sm">🖨️ ${isKm ? 'ព្រីនផ្ទាំង QR' : 'Print QR Poster'}</button>
+          <button onclick="exportAttendanceReportExcel()" class="btn btn-secondary btn-sm">${t('excelBtn')}</button>
+          <button onclick="exportAttendanceReportPDF2()" class="btn btn-secondary btn-sm">${t('pdfBtn')}</button>
         </div>
       </div>
+
+      <div class="p-3 bg-gradient-to-r from-blue-50 via-indigo-50 to-purple-50 border border-blue-200 rounded-xl flex flex-wrap items-center justify-between gap-3">
+        <div class="flex items-center gap-3 min-w-0">
+          <div class="text-2xl">⚡</div>
+          <div class="text-xs">
+            <div class="font-bold text-slate-900">${isKm ? 'ប្រព័ន្ធ QR Code វត្តមានឆ្លាតវៃ (5 ជម្រើសស្វ័យប្រវត្តិ)' : 'Smart 5-Action QR Attendance Station'}</div>
+            <div class="text-slate-600 mt-0.5">${isKm ? 'ចូលធ្វើការ · ចេញពីធ្វើការ · ថែមម៉ោង · ចេញបេសកកម្ម · ចេញមុនម៉ោង — ស្កេនភ្លាម ទិន្នន័យចូលប្រព័ន្ធដោយស្វ័យប្រវត្តិ!' : 'Check In · Check Out · Overtime · Mission · Early Leave — auto-recorded instantly into the system!'}</div>
+          </div>
+        </div>
+        <div class="flex flex-wrap gap-1.5">
+          ${ATTENDANCE_QR_ACTIONS.map(a => `
+            <button type="button" onclick="openAttendanceKiosk('${a.code}')" class="px-2.5 py-1 rounded-lg text-[11px] font-semibold text-white cursor-pointer" style="background:${a.color};">${a.icon} ${isKm ? a.labelKm : a.labelEn}</button>
+          `).join('')}
+        </div>
+      </div>
+
       <div class="overflow-x-auto">
         <table class="w-full text-sm">
           <thead class="bg-slate-50"><tr>
@@ -8203,6 +10590,7 @@ function renderAttendance() {
             <th class="text-left p-3">${t('attLate')}</th>
             <th class="text-left p-3">${t('attOT')}</th>
             <th class="text-left p-3">${t('status')}</th>
+            <th class="text-left p-3">${isKm ? 'កំណត់ចំណាំ / ប្រភព' : 'Notes / Source'}</th>
             <th class="text-right p-3">${t('actions')}</th>
           </tr></thead>
           <tbody id="attTableBody"></tbody>
@@ -8214,26 +10602,409 @@ function renderAttendance() {
 }
 
 function renderAttTable() {
-  const date = document.getElementById('attDate').value;
-  document.getElementById('attTableBody').innerHTML = DB.employees
-  .filter(e => ['active','probation','on_leave'].includes(e.status))
-  .map(e => {
+  const isKm = currentLang === 'km';
+  const date = document.getElementById('attDate')?.value || new Date().toISOString().split('T')[0];
+  const stFilter = document.getElementById('attStatusFilter')?.value || '';
+  const emps = DB.employees.filter(e => ['active','probation','on_leave'].includes(e.status));
+
+  const dayAtt = (DB.attendance || []).filter(a => a.work_date === date);
+  const statsEl = document.getElementById('attStatsStrip');
+  if (statsEl) {
+    const present = dayAtt.filter(a => a.status === 'present').length;
+    const late = dayAtt.filter(a => a.status === 'late').length;
+    const mission = dayAtt.filter(a => a.status === 'mission' || a.on_mission).length;
+    const early = dayAtt.filter(a => a.status === 'early_leave' || a.early_leave).length;
+    const otTotal = dayAtt.reduce((s, a) => s + (Number(a.overtime_minutes) || 0), 0);
+    statsEl.innerHTML = `
+      <div class="text-center p-3 bg-blue-50 rounded-lg"><div class="text-xl font-bold text-blue-700">${emps.length}</div><div class="text-xs text-slate-600">${t('dashTotalEmp')}</div></div>
+      <div class="text-center p-3 bg-green-50 rounded-lg"><div class="text-xl font-bold text-green-700">${present}</div><div class="text-xs text-slate-600">🟢 ${t('stPresent')}</div></div>
+      <div class="text-center p-3 bg-amber-50 rounded-lg"><div class="text-xl font-bold text-amber-700">${late}</div><div class="text-xs text-slate-600">🟡 ${t('stLate')}</div></div>
+      <div class="text-center p-3 bg-orange-50 rounded-lg"><div class="text-xl font-bold text-orange-700">${mission}</div><div class="text-xs text-slate-600">🟠 ${t('stMission')}</div></div>
+      <div class="text-center p-3 bg-rose-50 rounded-lg"><div class="text-xl font-bold text-rose-700">${early}</div><div class="text-xs text-slate-600">🔴 ${t('stEarlyLeave')}</div></div>
+      <div class="text-center p-3 bg-purple-50 rounded-lg"><div class="text-xl font-bold text-purple-700">${otTotal}m</div><div class="text-xs text-slate-600">🟣 ${t('stOvertime')}</div></div>
+    `;
+  }
+
+  const rows = emps.filter(e => {
+    if (!stFilter) return true;
     const a = DB.attendance.find(x => x.employee_id === e.id && x.work_date === date);
+    if (stFilter === 'absent') return !a || a.status === 'absent';
+    if (stFilter === 'overtime') return (a?.overtime_minutes || 0) > 0 || a?.status === 'overtime';
+    if (stFilter === 'mission') return a?.status === 'mission' || a?.on_mission;
+    if (stFilter === 'early_leave') return a?.status === 'early_leave' || a?.early_leave;
+    return a?.status === stFilter;
+  });
+
+  document.getElementById('attTableBody').innerHTML = rows.map(e => {
+    const a = DB.attendance.find(x => x.employee_id === e.id && x.work_date === date);
+    const notes = [a?.mission_note ? `🟠 ${a.mission_note}` : '', a?.early_leave_note ? `🔴 ${a.early_leave_note}` : '', a?.ot_note ? `🟣 ${a.ot_note}` : ''].filter(Boolean).join(' · ');
     return `<tr class="border-b table-row">
       <td class="p-3">${escapeHtml(e.full_name)} <span class="text-xs text-slate-400">(${escapeHtml(e.employee_id || e.code)})</span></td>
       <td class="p-3">${escapeHtml(getDeptName(e.department_id))}</td>
       <td class="p-3 font-mono">${a?.check_in || '-'}</td>
       <td class="p-3 font-mono">${a?.check_out || '-'}</td>
       <td class="p-3">${a?.late_minutes || 0}</td>
-      <td class="p-3">${a?.overtime_minutes || 0}</td>
+      <td class="p-3 font-semibold text-purple-700">${a?.overtime_minutes || 0}</td>
       <td class="p-3">${a ? statusBadge(a.status) : '<span class="badge badge-gray">-</span>'}</td>
-      <td class="p-3 text-right">
-        <button onclick="editAttendance(${e.id}, '${date}')" class="text-amber-600 hover:bg-amber-50 px-2 py-1 rounded text-xs" title="${t('edit')}">✏️</button>
-        <button onclick="manualCheckIn(${e.id}, '${date}')" class="text-green-600 hover:bg-green-50 px-2 py-1 rounded text-xs">${t('attCheckIn')}</button>
-        <button onclick="manualCheckOut(${e.id}, '${date}')" class="text-red-600 hover:bg-red-50 px-2 py-1 rounded text-xs">${t('attCheckOut')}</button>
+      <td class="p-3 text-xs max-w-[220px]">
+        ${a?.source === 'QR' ? `<span class="badge badge-blue mr-1">QR${a?.last_device ? ' · ' + escapeHtml(a.last_device) : ''}</span>` : ''}
+        ${notes ? `<span class="text-slate-600">${escapeHtml(notes)}</span>` : '<span class="text-slate-400">-</span>'}
+      </td>
+      <td class="p-3 text-right whitespace-nowrap">
+        <button onclick="openAttendanceKiosk('check_in', '${escapeHtml(e.employee_id || e.code)}')" class="text-indigo-600 hover:bg-indigo-50 px-1.5 py-1 rounded text-xs" title="QR 5-Action">📲</button>
+        <button onclick="editAttendance(${e.id}, '${date}')" class="text-amber-600 hover:bg-amber-50 px-1.5 py-1 rounded text-xs" title="${t('edit')}">✏️</button>
+        <button onclick="manualCheckIn(${e.id}, '${date}')" class="text-green-600 hover:bg-green-50 px-1.5 py-1 rounded text-xs">${t('attCheckIn')}</button>
+        <button onclick="manualCheckOut(${e.id}, '${date}')" class="text-red-600 hover:bg-red-50 px-1.5 py-1 rounded text-xs">${t('attCheckOut')}</button>
       </td>
     </tr>`;
-  }).join('') || `<tr><td colspan="8" class="text-center p-8 text-slate-400">${t('empNoData')}</td></tr>`;
+  }).join('') || `<tr><td colspan="9" class="text-center p-8 text-slate-400">${t('empNoData')}</td></tr>`;
+}
+
+function openAttendanceQRHub(selectedEmpId = '') {
+  const isKm = currentLang === 'km';
+  const emp = selectedEmpId ? DB.employees.find(e => String(e.id) === String(selectedEmpId)) : null;
+  const qrUrl = buildAttendanceMasterQRPayload(emp);
+  const qrSvg = generateQRCodeSVG(qrUrl, 220);
+  const isLocalOrigin = /^(file:|http:\/\/localhost|http:\/\/127\.0\.0\.1)/i.test(qrUrl);
+
+  document.getElementById('modalContainer').classList.add('modal-lg');
+  document.getElementById('modalContainer').classList.remove('modal-xl', 'modal-md');
+  document.getElementById('modalTitle').textContent = isKm
+    ? '📲 QR Code វត្តមាន (iOS & Android គ្រប់ម៉ូដែល)'
+    : '📲 Smart Attendance QR Hub (iOS & Android)';
+
+  document.getElementById('modalBody').innerHTML = `
+    <div class="grid grid-cols-1 md:grid-cols-2 gap-5 items-start">
+      <div class="flex flex-col items-center p-5 bg-white border-2 border-blue-200 rounded-2xl shadow-sm">
+        <div class="text-xs font-bold text-blue-700 uppercase tracking-wide mb-1">${emp ? escapeHtml(emp.full_name) : (isKm ? 'QR មេសម្រាប់បុគ្គលិកទាំងអស់' : 'MASTER STATION QR CODE')}</div>
+        <div class="text-[11px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2.5 py-0.5 rounded-full mb-2">📱 iOS · Android · គ្រប់ម៉ូដែលទូរសព្ទ</div>
+        <div class="p-3 bg-white border border-slate-200 rounded-xl shadow-inner">${qrSvg}</div>
+        <div class="text-[11px] font-mono text-slate-500 mt-2 break-all text-center max-w-[260px]">${escapeHtml(qrUrl)}</div>
+        ${isLocalOrigin ? `
+          <div class="mt-2 p-2 rounded-lg bg-amber-50 border border-amber-200 text-amber-800 text-[11px] text-center">
+            ${isKm
+              ? '⚠️ Link បច្ចុប្បន្នជា localhost/file។ សូមបញ្ចូល Link HTTPS ដែលបាន Upload (ឧ. GitHub Pages / Netlify / Firebase) នៅខាងស្ដាំ ដើម្បីឱ្យទូរសព្ទគ្រប់ម៉ូដែលស្កេនបើកបាន!'
+              : '⚠️ Current URL is localhost/file. Enter your public HTTPS URL on the right so all iOS & Android phones can open it!'}
+          </div>
+        ` : ''}
+        <div class="flex flex-wrap justify-center gap-2 mt-3">
+          <button type="button" onclick="printAttendanceQRPoster(${emp ? emp.id : 'null'})" class="btn btn-primary btn-sm">🖨️ ${isKm ? 'ព្រីនផ្ទាំង QR (A4)' : 'Print Poster (A4)'}</button>
+          <button type="button" onclick="copyTextToClipboard('${escapeHtml(qrUrl).replace(/'/g, "\\'")}')" class="btn btn-secondary btn-sm">📋 ${isKm ? 'ចម្លង Link' : 'Copy Link'}</button>
+        </div>
+      </div>
+
+      <div class="space-y-4">
+        <div class="p-3 rounded-xl bg-slate-50 border space-y-2">
+          <label class="text-xs font-bold text-slate-700">${isKm ? '🌐 Link ប្រព័ន្ធសម្រាប់ទូរសព្ទស្កេន (HTTPS Public URL)' : '🌐 Public HTTPS URL for Phone Scanning'}</label>
+          <div class="flex gap-1.5">
+            <input id="attQRBaseUrlInput" type="url" class="input text-xs font-mono" value="${escapeHtml(DB.settings?.attendanceQRBaseUrl || '')}" placeholder="https://your-hr-site.web.app/index.html">
+            <button type="button" onclick="saveAttendanceQRBaseUrl(document.getElementById('attQRBaseUrlInput').value);openAttendanceQRHub('${escapeHtml(String(selectedEmpId || ''))}')" class="btn btn-primary btn-sm shrink-0">${isKm ? 'រក្សាទុក' : 'Save'}</button>
+          </div>
+        </div>
+
+        <div>
+          <label class="text-xs font-bold text-slate-700">${isKm ? 'ជ្រើស QR សម្រាប់ស្ថានីយ៍រួម ឬបុគ្គលិកម្នាក់ៗ' : 'Generate QR for All Staff or Specific Employee'}</label>
+          <select class="input mt-1" onchange="openAttendanceQRHub(this.value)">
+            <option value="">🌐 ${isKm ? 'QR មេរួម (បុគ្គលិកទាំងអស់)' : 'Master Station QR (All Staff)'}</option>
+            ${(DB.employees || []).filter(e => e.status !== 'resigned' && e.status !== 'terminated').map(e => `<option value="${e.id}" ${String(e.id) === String(selectedEmpId) ? 'selected' : ''}>${escapeHtml(e.employee_id || e.code)} - ${escapeHtml(e.full_name)}</option>`).join('')}
+          </select>
+        </div>
+
+        <div class="space-y-2">
+          <div class="text-xs font-bold text-slate-700">${isKm ? 'មុខងារទាំង ៥ ពេលបុគ្គលិកស្កេន (ចូលប្រព័ន្ធស្វ័យប្រវត្តិ)៖' : '5 Automatic Actions on Scan (Firebase Live Sync):'}</div>
+          ${ATTENDANCE_QR_ACTIONS.map(a => `
+            <div class="flex items-center justify-between gap-2 p-2.5 rounded-xl border bg-slate-50">
+              <div class="flex items-center gap-2.5">
+                <span class="w-8 h-8 rounded-lg text-white flex items-center justify-center text-sm" style="background:${a.color};">${a.icon}</span>
+                <div>
+                  <div class="text-xs font-bold text-slate-800">${isKm ? a.labelKm : a.labelEn}</div>
+                  <div class="text-[11px] text-slate-500">${isKm ? a.descKm : a.descEn}</div>
+                </div>
+              </div>
+              <button type="button" onclick="openAttendanceKiosk('${a.code}', '${emp ? escapeHtml(emp.employee_id || emp.code) : ''}')" class="btn btn-secondary btn-sm">${isKm ? 'សាកល្បង' : 'Try'}</button>
+            </div>
+          `).join('')}
+        </div>
+      </div>
+    </div>
+  `;
+  openModal();
+}
+
+function refreshKioskEmployeeList() {
+  const selectEl = document.getElementById('kioskEmpSelect');
+  const listEl = document.getElementById('kioskEmpList');
+  if (!selectEl && !listEl) return;
+  const currentVal = document.getElementById('kioskEmpInput')?.value || '';
+  const activeEmps = (DB.employees || []).filter(e => e.status !== 'resigned' && e.status !== 'terminated');
+  if (listEl) {
+    listEl.innerHTML = activeEmps.map(e => `<option value="${escapeHtml(e.employee_id || e.code)}">${escapeHtml(e.full_name)}</option>`).join('');
+  }
+  if (selectEl) {
+    selectEl.innerHTML = `<option value="">-- ${t('selectPrompt')} --</option>` +
+      activeEmps.map(e => `<option value="${escapeHtml(e.employee_id || e.code)}" ${String(e.employee_id || e.code) === String(currentVal) ? 'selected' : ''}>${escapeHtml(e.full_name)} (${escapeHtml(e.employee_id || e.code)})</option>`).join('');
+  }
+}
+
+function openAttendanceKiosk(defaultAction = 'check_in', prefillEmpCode = '') {
+  document.getElementById('attKioskOverlay')?.remove();
+  const isKm = currentLang === 'km';
+  window._kioskAction = defaultAction || 'check_in';
+  const activeEmps = (DB.employees || []).filter(e => e.status !== 'resigned' && e.status !== 'terminated');
+  const now = new Date();
+  const nowTime = now.toTimeString().slice(0, 5);
+  const nowDate = now.toISOString().split('T')[0];
+
+  const overlay = document.createElement('div');
+  overlay.id = 'attKioskOverlay';
+  overlay.className = 'att-kiosk-overlay';
+  overlay.innerHTML = `
+    <div class="max-w-xl mx-auto bg-white rounded-2xl shadow-2xl overflow-hidden">
+      <div class="bg-gradient-to-r from-blue-900 to-indigo-800 text-white px-5 py-4 flex items-center justify-between gap-2">
+        <div>
+          <div class="font-bold text-base">⏰ ${isKm ? 'ស្កេន QR ចុះវត្តមាន (iOS & Android)' : 'Smart QR Attendance (iOS & Android)'}</div>
+          <div class="text-xs text-blue-100 mt-0.5">${escapeHtml(DB.settings?.companyNameEn || 'SOKAN TRANSPORT')} · <span id="kioskLiveClock" class="font-mono font-bold">${nowDate} ${nowTime}</span></div>
+        </div>
+        <button type="button" onclick="stopActiveQRVideoStream();document.getElementById('attKioskOverlay')?.remove();" class="px-3 py-1.5 rounded-lg bg-white/15 hover:bg-white/25 text-white text-xs font-bold cursor-pointer shrink-0">✕ ${isKm ? 'បិទ' : 'Close'}</button>
+      </div>
+
+      <div class="p-4 sm:p-5 space-y-4">
+        <div>
+          <div class="text-xs font-bold text-slate-700 mb-2">${isKm ? '១. ជ្រើសរើសសកម្មភាព (៥ ចំណុច)' : '1. Select Action (5 Options)'}</div>
+          <div class="att-qr-grid" id="kioskActionGrid">
+            ${ATTENDANCE_QR_ACTIONS.map(a => `
+              <button type="button" data-act="${a.code}" onclick="selectKioskAction('${a.code}')" class="att-qr-action-btn ${window._kioskAction === a.code ? 'active' : ''}" style="${window._kioskAction === a.code ? `background:${a.color};` : ''}">
+                <span class="text-2xl">${a.icon}</span>
+                <span class="text-xs font-bold">${isKm ? a.labelKm : a.labelEn}</span>
+              </button>
+            `).join('')}
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+          <div>
+            <label class="text-xs font-bold text-slate-700">${isKm ? '២. អត្តលេខបុគ្គលិក ឬស្កេនកាត' : '2. Employee ID / Scan Card'}</label>
+            <input id="kioskEmpInput" class="input mt-1 font-mono" value="${escapeHtml(prefillEmpCode)}" placeholder="${isKm ? 'ឧ. EMP001' : 'e.g. EMP001'}" list="kioskEmpList" autocomplete="off">
+            <datalist id="kioskEmpList">
+              ${activeEmps.map(e => `<option value="${escapeHtml(e.employee_id || e.code)}">${escapeHtml(e.full_name)}</option>`).join('')}
+            </datalist>
+          </div>
+          <div>
+            <label class="text-xs font-bold text-slate-700">${isKm ? 'ឬជ្រើសឈ្មោះបុគ្គលិក' : 'Or Select Employee'}</label>
+            <select id="kioskEmpSelect" class="input mt-1" onchange="if(this.value)document.getElementById('kioskEmpInput').value=this.value;">
+              <option value="">-- ${t('selectPrompt')} --</option>
+              ${activeEmps.map(e => `<option value="${escapeHtml(e.employee_id || e.code)}" ${String(e.employee_id || e.code) === String(prefillEmpCode) ? 'selected' : ''}>${escapeHtml(e.full_name)} (${escapeHtml(e.employee_id || e.code)})</option>`).join('')}
+            </select>
+          </div>
+        </div>
+
+        <div id="kioskExtraWrap" class="grid grid-cols-1 md:grid-cols-2 gap-3">
+          <div>
+            <label class="text-xs font-bold text-slate-700">${isKm ? 'ទីតាំង / គោលដៅ (ស្រេចចិត្ត)' : 'Location / Destination (Optional)'}</label>
+            <input id="kioskLocation" class="input mt-1" placeholder="${isKm ? 'ឧ. ផែស្ងួត / កំពង់ផែ...' : 'e.g. Dry Port / HQ...'}">
+          </div>
+          <div id="kioskOtWrap" class="${window._kioskAction === 'overtime' ? '' : 'hidden'}">
+            <label class="text-xs font-bold text-slate-700">${isKm ? 'រយៈពេលថែមម៉ោង (នាទី)' : 'Overtime Duration (min)'}</label>
+            <input id="kioskOtMin" type="number" min="15" step="15" value="60" class="input mt-1 font-mono">
+          </div>
+          <div class="md:col-span-2">
+            <label class="text-xs font-bold text-slate-700">${isKm ? 'កំណត់ចំណាំ / មូលហេតុ' : 'Notes / Reason'}</label>
+            <input id="kioskNote" class="input mt-1" placeholder="${isKm ? 'បញ្ជាក់ព័ត៌មានបន្ថែម...' : 'Add optional note or reason...'}">
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+          <button type="button" onclick="startKioskCameraScan()" class="py-3 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold text-sm cursor-pointer">📷 ${isKm ? 'ស្កេនកាមេរ៉ាផ្ទាល់ (iOS/Android)' : 'Live Camera Scan (iOS/Android)'}</button>
+          <label class="py-3 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-sm cursor-pointer text-center mb-0">
+            🖼️ ${isKm ? 'ថតរូប / រើសរូប QR' : 'Take / Pick QR Photo'}
+            <input type="file" accept="image/*" capture="environment" class="hidden" onchange="decodeQRFromImageFile(this, handleKioskDecodedQR, document.getElementById('kioskCamStatus'))">
+          </label>
+        </div>
+
+        <button type="button" onclick="submitKioskAttendance()" class="w-full py-3.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-sm cursor-pointer shadow-lg">✅ ${isKm ? 'បញ្ជាក់ និងបញ្ចូលក្នុងប្រព័ន្ធស្វ័យប្រវត្តិ' : 'Confirm & Auto-Record'}</button>
+
+        <div id="kioskCamBox" class="hidden space-y-2">
+          <div class="qr-scan-frame">
+            <video id="kioskCamVideo" playsinline webkit-playsinline autoplay muted></video>
+            <div class="qr-scan-reticle"><div class="qr-scan-line"></div></div>
+          </div>
+          <div class="flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-slate-900 text-white text-xs">
+            <span id="kioskCamStatus">${isKm ? 'កំពុងបើកកាមេរ៉ា...' : 'Starting camera...'}</span>
+            <button type="button" onclick="stopActiveQRVideoStream();document.getElementById('kioskCamBox')?.classList.add('hidden');" class="px-2.5 py-1 rounded bg-red-600 text-white font-semibold cursor-pointer">${isKm ? 'បិទ' : 'Stop'}</button>
+          </div>
+        </div>
+
+        <div id="kioskResultBox"></div>
+      </div>
+    </div>
+  `;
+  document.body.appendChild(overlay);
+  if (window._kioskClockTimer) clearInterval(window._kioskClockTimer);
+  window._kioskClockTimer = setInterval(() => {
+    const el = document.getElementById('kioskLiveClock');
+    if (!el) { clearInterval(window._kioskClockTimer); return; }
+    const d = new Date();
+    el.textContent = `${d.toISOString().split('T')[0]} ${d.toTimeString().slice(0, 8)}`;
+  }, 1000);
+}
+
+function selectKioskAction(code) {
+  window._kioskAction = code;
+  const meta = getAttendanceActionMeta(code);
+  document.querySelectorAll('#kioskActionGrid .att-qr-action-btn').forEach(btn => {
+    const isSel = btn.getAttribute('data-act') === code;
+    btn.classList.toggle('active', isSel);
+    btn.style.background = isSel ? meta.color : '#ffffff';
+  });
+  const otWrap = document.getElementById('kioskOtWrap');
+  if (otWrap) otWrap.classList.toggle('hidden', code !== 'overtime');
+}
+
+function handleKioskDecodedQR(raw) {
+  const isKm = currentLang === 'km';
+  const box = document.getElementById('kioskCamBox');
+  const statusEl = document.getElementById('kioskCamStatus');
+  if (box) box.classList.add('hidden');
+
+  const text = String(raw || '').trim();
+  // Support URL QR codes containing ?act=...&emp=... or #att-checkin?...
+  try {
+    const u = new URL(text, window.location.origin);
+    const act = u.searchParams.get('act') || (u.hash.includes('?') ? new URLSearchParams(u.hash.split('?')[1]).get('act') : null);
+    const empParam = u.searchParams.get('emp') || (u.hash.includes('?') ? new URLSearchParams(u.hash.split('?')[1]).get('emp') : null);
+    if (act && ATTENDANCE_QR_ACTIONS.some(a => a.code === act)) {
+      selectKioskAction(act);
+    }
+    if (empParam) {
+      const emp = findEmployeeByScanInput(empParam);
+      const codeToUse = emp ? (emp.employee_id || emp.code) : empParam;
+      const inp = document.getElementById('kioskEmpInput');
+      if (inp) inp.value = codeToUse;
+      submitKioskAttendance();
+      return;
+    }
+  } catch (e) {}
+
+  // Support Employee Profile / Card QR payload or raw ID
+  const emp = findEmployeeByScanInput(text);
+  if (emp) {
+    const inp = document.getElementById('kioskEmpInput');
+    if (inp) inp.value = emp.employee_id || emp.code;
+    submitKioskAttendance();
+    return;
+  }
+
+  // Fallback: Master station QR scanned inside kiosk — prompt employee to pick their ID
+  const msg = isKm
+    ? '✅ ស្កេន QR ស្ថានីយ៍បានហើយ! សូមជ្រើសឈ្មោះ ឬបញ្ចូលអត្តលេខបុគ្គលិក រួចចុចបញ្ជាក់។'
+    : '✅ Station QR scanned! Please select your Employee ID and tap Confirm.';
+  if (statusEl) statusEl.textContent = msg;
+  toast(msg);
+}
+
+async function startKioskCameraScan() {
+  const box = document.getElementById('kioskCamBox');
+  const video = document.getElementById('kioskCamVideo');
+  const statusEl = document.getElementById('kioskCamStatus');
+  if (!box || !video) return;
+  box.classList.remove('hidden');
+  await startUniversalQRScanner(video, statusEl, handleKioskDecodedQR);
+}
+
+function submitKioskAttendance() {
+  const isKm = currentLang === 'km';
+  const resBox = document.getElementById('kioskResultBox');
+  const empVal = document.getElementById('kioskEmpInput')?.value || '';
+  const note = document.getElementById('kioskNote')?.value || '';
+  const location = document.getElementById('kioskLocation')?.value || '';
+  const otMin = Number(document.getElementById('kioskOtMin')?.value || 60);
+
+  const result = recordAttendanceQRAction({
+    employeeCodeOrId: empVal,
+    action: window._kioskAction || 'check_in',
+    note,
+    location,
+    otMinutes: otMin
+  });
+
+  if (!result.ok) {
+    if (resBox) {
+      resBox.innerHTML = `<div class="p-3 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs font-semibold">❌ ${escapeHtml(result.message)}</div>`;
+    }
+    return toast(result.message, 'error');
+  }
+
+  try { if (navigator.vibrate) navigator.vibrate([80, 40, 80]); } catch (e) {}
+  toast(result.message);
+  if (resBox) {
+    resBox.innerHTML = `
+      <div class="p-4 rounded-xl bg-emerald-50 border-2 border-emerald-300 text-emerald-900 space-y-1.5">
+        <div class="font-bold text-sm">${escapeHtml(result.message)}</div>
+        <div class="text-xs text-emerald-800">
+          ${escapeHtml(getDeptName(result.employee.department_id))} · ${escapeHtml(getPosName(result.employee.position_id))} · ${isKm ? 'ស្ថានភាព' : 'Status'}: <b>${escapeHtml(statusBadge(result.record.status).replace(/<[^>]+>/g, ''))}</b>
+        </div>
+        <div class="text-[11px] font-mono text-emerald-700">${isKm ? 'ម៉ោងចូល' : 'In'}: ${result.record.check_in || '-'} | ${isKm ? 'ម៉ោងចេញ' : 'Out'}: ${result.record.check_out || '-'} | OT: ${result.record.overtime_minutes || 0}m | ${isKm ? 'យឺត' : 'Late'}: ${result.record.late_minutes || 0}m</div>
+        <div class="text-[11px] font-semibold ${result.cloudSynced ? 'text-blue-700' : 'text-emerald-700'}">
+          ${result.cloudSynced
+            ? (isKm ? `☁️ បានបញ្ជូនចូលប្រព័ន្ធស្វ័យប្រវត្តិ (${result.device})` : `☁️ Synced automatically to system (${result.device})`)
+            : (isKm ? `💾 បានរក្សាទុកក្នុងប្រព័ន្ធ (${result.device})` : `💾 Saved in system (${result.device})`)}
+        </div>
+      </div>
+    `;
+  }
+  const noteEl = document.getElementById('kioskNote');
+  if (noteEl) noteEl.value = '';
+}
+
+function printAttendanceQRPoster(selectedEmpId = null) {
+  const isKm = currentLang === 'km';
+  const emp = selectedEmpId ? DB.employees.find(e => e.id === selectedEmpId) : null;
+  const qrUrl = buildAttendanceMasterQRPayload(emp);
+  const qrSvg = generateQRCodeSVG(qrUrl, 290);
+  const w = window.open('', '_blank');
+  if (!w) return toast('❌ Popup blocked', 'error');
+
+  w.document.write(`<!DOCTYPE html><html lang="${currentLang}"><head><meta charset="UTF-8"><title>QR Attendance Poster</title>
+  <link href="https://fonts.googleapis.com/css2?family=Kantumruy+Pro:wght@400;600;700&family=Moul&display=swap" rel="stylesheet">
+  <style>
+    @page { size: A4 portrait; margin: 12mm; }
+    * { box-sizing: border-box; -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
+    body { font-family: 'Kantumruy Pro', sans-serif; margin: 0; padding: 18px; background: #fff; color: #0f172a; text-align: center; }
+    .poster { border: 4px solid #1e3a8a; border-radius: 22px; padding: 26px 22px; max-width: 680px; margin: 0 auto; }
+    .co { font-family: 'Moul', serif; font-size: 16px; color: #1e3a8a; margin-top: 8px; }
+    .title { font-family: 'Moul', serif; font-size: 22px; color: #0f172a; margin: 14px 0 4px; }
+    .sub { font-size: 13px; color: #475569; margin-bottom: 18px; }
+    .qr-box { display: inline-flex; padding: 16px; border: 3px solid #1e40af; border-radius: 18px; background: #fff; box-shadow: 0 8px 24px rgba(15,23,42,.08); }
+    .actions { display: grid; grid-template-columns: repeat(5, 1fr); gap: 10px; margin-top: 22px; }
+    .act { border-radius: 12px; padding: 10px 6px; color: #fff; font-size: 11px; font-weight: 700; }
+    .steps { margin-top: 20px; text-align: left; background: #f1f5f9; border-radius: 12px; padding: 14px 18px; font-size: 12px; line-height: 1.9; }
+    .no-print { margin-top: 18px; }
+    .btn { padding: 10px 24px; border: 0; border-radius: 8px; color: #fff; font-weight: 700; cursor: pointer; margin: 0 4px; font-family: inherit; }
+    @media print { body { padding: 0; } .no-print { display: none; } }
+  </style></head><body>
+  <div class="poster">
+    ${DB.settings?.companyLogo ? `<img src="${DB.settings.companyLogo}" style="width:72px;height:72px;object-fit:contain;">` : ''}
+    <div class="co">${escapeHtml(DB.settings?.companyName || 'ក្រុមហ៊ុន សុកន ត្រេនស្ព័ត ឯ.ក')}</div>
+    <div style="font-size:12px;color:#1e40af;font-weight:700;">${escapeHtml(DB.settings?.companyNameEn || 'SOKAN TRANSPORT PTE., LTD.')}</div>
+    <div class="title">${isKm ? 'ស្កេន QR ចុះវត្តមាន' : 'SCAN QR FOR ATTENDANCE'}</div>
+    <div class="sub">${emp ? `${escapeHtml(emp.full_name)} (${escapeHtml(emp.employee_id || emp.code)})` : (isKm ? 'សម្រាប់បុគ្គលិកទាំងអស់ (5 មុខងារស្វ័យប្រវត្តិ)' : 'For All Employees — 5 Automatic Actions')}</div>
+    <div class="qr-box">${qrSvg}</div>
+    <div class="actions">
+      ${ATTENDANCE_QR_ACTIONS.map(a => `<div class="act" style="background:${a.color};"><div style="font-size:20px;margin-bottom:4px;">${a.icon}</div><div>${isKm ? a.labelKm : a.labelEn}</div></div>`).join('')}
+    </div>
+    <div class="steps">
+      <b>${isKm ? 'របៀបប្រើប្រាស់៖' : 'How to Use:'}</b><br>
+      1. ${isKm ? 'បើកកាមេរ៉ាទូរស័ព្ទ ឬ QR Scanner ស្កេន QR Code ខាងលើ' : 'Open phone camera or QR scanner and scan the code above.'}<br>
+      2. ${isKm ? 'ជ្រើសរើសមុខងារណាមួយក្នុង ៥ ចំណុច (ចូល / ចេញ / OT / បេសកកម្ម / ចេញមុនម៉ោង)' : 'Choose 1 of the 5 actions (Check In, Check Out, Overtime, Mission, Early Leave).'}<br>
+      3. ${isKm ? 'បញ្ចូលអត្តលេខបុគ្គលិក រួចចុចបញ្ជាក់ — ទិន្នន័យនឹងចូលប្រព័ន្ធដោយស្វ័យប្រវត្តិ' : 'Select or enter your Employee ID and tap Confirm — saved automatically!'}
+    </div>
+  </div>
+  <div class="no-print">
+    <button class="btn" style="background:#1e40af;" onclick="window.print()">🖨️ ${isKm ? 'ព្រីនផ្ទាំង QR' : 'Print Poster'}</button>
+    <button class="btn" style="background:#64748b;" onclick="try{window.parent.document.getElementById('inapp-print-overlay')?.remove();}catch(e){window.close();}">✖️ ${isKm ? 'បិទ' : 'Close'}</button>
+  </div>
+  </body></html>`);
+  w.document.close();
 }
 
 function editAttendance(empId, date) {
@@ -8251,6 +11022,9 @@ function editAttendance(empId, date) {
         <select id="att_status" class="input">
           <option value="present" ${a?.status==='present'?'selected':''}>${t('stPresent')}</option>
           <option value="late" ${a?.status==='late'?'selected':''}>${t('stLate')}</option>
+          <option value="overtime" ${a?.status==='overtime'?'selected':''}>${t('stOvertime')}</option>
+          <option value="mission" ${a?.status==='mission'?'selected':''}>${t('stMission')}</option>
+          <option value="early_leave" ${a?.status==='early_leave'?'selected':''}>${t('stEarlyLeave')}</option>
           <option value="absent" ${a?.status==='absent'?'selected':''}>${t('stAbsent')}</option>
         </select>
       </div>
@@ -8327,7 +11101,7 @@ function exportAttendanceReportExcel() {
     ? ['ល.រ', 'អត្តលេខ', 'ឈ្មោះបុគ្គលិក', 'ផ្នែក', 'មុខតំណែង', 'ម៉ោងចូល', 'ម៉ោងចេញ', 'យឺត (នាទី)', 'ថែមម៉ោង (នាទី)', 'ស្ថានភាព']
     : ['No.', 'Employee ID', 'Employee Name', 'Department', 'Position', 'Check In', 'Check Out', 'Late (min)', 'OT (min)', 'Status'];
 
-  const statusText = s => s === 'present' ? t('stPresent') : s === 'late' ? t('stLate') : s === 'absent' ? t('stAbsent') : '-';
+  const statusText = s => s === 'present' ? t('stPresent') : s === 'late' ? t('stLate') : s === 'mission' ? t('stMission') : s === 'early_leave' ? t('stEarlyLeave') : s === 'overtime' ? t('stOvertime') : s === 'absent' ? t('stAbsent') : '-';
 
   const dataRows = employees.map((e, idx) => {
     const a = DB.attendance.find(x => x.employee_id === e.id && x.work_date === date);
@@ -8379,17 +11153,18 @@ function exportAttendanceReportExcel() {
 // =====================================================
 function exportAttendanceReportPDF2() {
   const date = document.getElementById('attDate')?.value || new Date().toISOString().split('T')[0];
+  const isKm = currentLang === 'km';
   
   const employees = DB.employees.filter(e => ['active','probation','on_leave'].includes(e.status));
   
   if (!employees.length) {
-    toast('❌ គ្មានទិន្នន័យ', 'error');
+    toast('❌ ' + t('empNoData'), 'error');
     return;
   }
   
   const printWindow = window.open('', '_blank');
   if (!printWindow) {
-    toast('❌ Browser បិទ Popup', 'error');
+    toast(isKm ? '❌ Browser បិទ Popup' : '❌ Browser blocked Popup', 'error');
     return;
   }
   
@@ -8397,22 +11172,25 @@ function exportAttendanceReportPDF2() {
   const stats = {
     present: DB.attendance.filter(a => a.work_date === date && a.status === 'present').length,
     late: DB.attendance.filter(a => a.work_date === date && a.status === 'late').length,
+    mission: DB.attendance.filter(a => a.work_date === date && a.status === 'mission').length,
+    early_leave: DB.attendance.filter(a => a.work_date === date && a.status === 'early_leave').length,
+    overtime: DB.attendance.filter(a => a.work_date === date && (a.status === 'overtime' || (a.overtime_minutes || 0) > 0)).length,
     absent: DB.attendance.filter(a => a.work_date === date && a.status === 'absent').length,
     total: employees.length
   };
   
   const html = `
     <!DOCTYPE html>
-    <html lang="km">
+    <html lang="${isKm ? 'km' : 'en'}">
     <head>
       <meta charset="UTF-8">
-      <title>Attendance Report - ${date}</title>
+      <title>${isKm ? 'របាយការណ៍វត្តមានបុគ្គលិក' : 'Attendance Report'} - ${date}</title>
       <link href="https://fonts.googleapis.com/css2?family=Moul&family=Siemreap&display=swap" rel="stylesheet">
       <style>
         @page { size: A4 landscape; margin: 8mm; }
         * { box-sizing: border-box; }
         body {
-          font-family: 'Siemreap', sans-serif;
+          font-family: 'Siemreap', 'Segoe UI', sans-serif;
           margin: 0; padding: 15px;
           color: #1e293b; font-size: 11px;
         }
@@ -8426,7 +11204,7 @@ function exportAttendanceReportPDF2() {
         }
         .header-left {
           display: flex; flex-direction: column;
-          align-items: center; text-align: center; width: 220px;
+          align-items: center; text-align: center; width: 240px;
         }
         .logo-box {
           width: 65px; height: 65px;
@@ -8442,35 +11220,35 @@ function exportAttendanceReportPDF2() {
           color: #1e40af; margin: 0; line-height: 1.5; white-space: nowrap;
         }
         .company-name-en {
-          font-family: 'Moul', serif; font-size: 9px;
+          font-family: 'Moul', 'Segoe UI', serif; font-size: 9px;
           color: #1e40af; margin: 3px 0 0; white-space: nowrap;
         }
         .header-right {
-          text-align: center; font-family: 'Moul', serif;
+          text-align: center; font-family: 'Moul', 'Segoe UI', serif;
           font-size: 12px; line-height: 1.8;
           color: #1e40af; padding-top: 6px;
         }
         
         /* ✅ Title */
         .title {
-          font-family: 'Moul', serif; font-size: 16px;
+          font-family: 'Moul', 'Segoe UI', serif; font-size: 16px;
           margin: 12px 0 3px; text-align: center; color: #1e40af;
         }
         .subtitle {
-          font-family: 'Moul', serif; font-size: 11px;
+          font-family: 'Moul', 'Segoe UI', serif; font-size: 11px;
           margin: 0 0 15px; text-align: center; color: #1e40af;
         }
         
         /* ✅ Stats Grid */
         .stats-grid {
           display: grid;
-          grid-template-columns: repeat(4, 1fr);
-          gap: 10px;
+          grid-template-columns: repeat(6, 1fr);
+          gap: 8px;
           margin-bottom: 15px;
         }
         .stat-card {
           border-radius: 6px;
-          padding: 10px;
+          padding: 8px;
           text-align: center;
           border: 1px solid;
         }
@@ -8478,10 +11256,12 @@ function exportAttendanceReportPDF2() {
         .stat-green { background: #f0fdf4; border-color: #bbf7d0; }
         .stat-yellow { background: #fefce8; border-color: #fde68a; }
         .stat-red { background: #fef2f2; border-color: #fecaca; }
+        .stat-purple { background: #f5f3ff; border-color: #ddd6fe; }
+        .stat-teal { background: #f0fdfa; border-color: #99f6e4; }
         
         .stat-value {
-          font-family: 'Moul', serif;
-          font-size: 20px;
+          font-family: 'Moul', 'Segoe UI', serif;
+          font-size: 18px;
           font-weight: bold;
           line-height: 1.2;
         }
@@ -8489,38 +11269,40 @@ function exportAttendanceReportPDF2() {
         .stat-green .stat-value { color: #16a34a; }
         .stat-yellow .stat-value { color: #ca8a04; }
         .stat-red .stat-value { color: #dc2626; }
+        .stat-purple .stat-value { color: #7c3aed; }
+        .stat-teal .stat-value { color: #0f766e; }
         
         .stat-label {
-          font-family: 'Siemreap', sans-serif;
-          font-size: 10px;
-          color: #64748b;
+          font-family: 'Siemreap', 'Segoe UI', sans-serif;
+          font-size: 9.5px;
+          color: #475569;
           margin-top: 3px;
         }
         
         /* ✅ Table */
-                table {
+        table {
           width: 100%; border-collapse: collapse;
-          font-family: 'Siemreap', sans-serif;
-          font-size: 9px; /* ✅ បង្កើនទំហំអក្សរឱ្យធំជាងមុនបន្តិច ដើម្បីងាយស្រួលអាន */
-          table-layout: auto; /* ✅ ឱ្យតារាងបន្ទាត់តាមទំហំអក្សរ */
+          font-family: 'Siemreap', 'Segoe UI', sans-serif;
+          font-size: 9px;
+          table-layout: auto;
         }
         th, td {
           border: 1px solid #333; 
-          padding: 5px 4px; /* ✅ បង្កើនចន្លោះខាងក្នុងបន្តិច */
+          padding: 5px 4px;
           text-align: center; 
           vertical-align: middle;
-          word-wrap: break-word; /* ✅ បើពាក្យវែងពេក ឱ្យវាធ្លាក់បន្ទាត់ស្អាត */
+          word-wrap: break-word;
         }
         th {
           background: #1e40af; color: white;
-          font-family: 'Moul', serif;
-          font-size: 8px; /* ✅ ក្បាលតារាងឱ្យតូចបន្តិច ដើម្បីកុំឱ្យវាធំជាងទិន្នន័យ */
+          font-family: 'Moul', 'Segoe UI', serif;
+          font-size: 8px;
           line-height: 1.3;
         }
         td.name { 
           text-align: left; 
           padding-left: 5px; 
-          min-width: 120px; /* ✅ កំណត់ឱ្យជួរឈរឈ្មោះ មានទំហំធំជាងគេ */
+          min-width: 120px;
         }
         
         /* ✅ Status Badge */
@@ -8533,6 +11315,9 @@ function exportAttendanceReportPDF2() {
         }
         .badge-present { background: #dcfce7; color: #166534; }
         .badge-late { background: #fef3c7; color: #92400e; }
+        .badge-mission { background: #ccfbf1; color: #0f766e; }
+        .badge-overtime { background: #ede9fe; color: #6d28d9; }
+        .badge-early { background: #ffedd5; color: #c2410c; }
         .badge-absent { background: #fee2e2; color: #991b1b; }
         
         /* ✅ Footer */
@@ -8540,7 +11325,7 @@ function exportAttendanceReportPDF2() {
           margin-top: 25px;
           display: flex;
           justify-content: space-around;
-          font-family: 'Siemreap', sans-serif;
+          font-family: 'Siemreap', 'Segoe UI', sans-serif;
           font-size: 11px;
         }
         .signature-box {
@@ -8556,7 +11341,7 @@ function exportAttendanceReportPDF2() {
         .footer-note {
           text-align: center;
           margin-top: 20px;
-          font-family: 'Siemreap', sans-serif;
+          font-family: 'Siemreap', 'Segoe UI', sans-serif;
           font-size: 9px;
           color: #94a3b8;
         }
@@ -8568,13 +11353,13 @@ function exportAttendanceReportPDF2() {
         .btn-print {
           padding: 12px 30px; font-size: 14px; cursor: pointer;
           background: #1e40af; color: white; border: none;
-          border-radius: 8px; font-family: 'Siemreap', sans-serif;
+          border-radius: 8px; font-family: 'Siemreap', 'Segoe UI', sans-serif;
           margin: 0 5px;
         }
         .btn-close {
           padding: 12px 30px; font-size: 14px; cursor: pointer;
           background: #64748b; color: white; border: none;
-          border-radius: 8px; font-family: 'Siemreap', sans-serif;
+          border-radius: 8px; font-family: 'Siemreap', 'Segoe UI', sans-serif;
           margin: 0 5px;
         }
         @media print { .no-print { display: none; } body { padding: 0; } }
@@ -8588,37 +11373,45 @@ function exportAttendanceReportPDF2() {
             ${DB.settings.companyLogo ? `<img src="${DB.settings.companyLogo}">` : ''}
           </div>
           <div class="company-info">
-            <div class="company-name-kh">ក្រុមហ៊ុន សុកន ត្រេនស្ព័ត ឯ.ក</div>
-            <div class="company-name-en">SOKAN TRANSPORT PTE., LTD.</div>
+            <div class="company-name-kh">${escapeHtml(DB.settings.companyName || 'ក្រុមហ៊ុន សុកន ត្រេនស្ព័ត ឯ.ក')}</div>
+            <div class="company-name-en">${escapeHtml(DB.settings.companyNameEn || 'SOKAN TRANSPORT PTE., LTD.')}</div>
           </div>
         </div>
         <div class="header-right">
-          <div>ព្រះរាជាណាចក្រកម្ពុជា</div>
-          <div>ជាតិ សាសនា ព្រះមហាក្សត្រ</div>
+          <div>${isKm ? 'ព្រះរាជាណាចក្រកម្ពុជា' : 'KINGDOM OF CAMBODIA'}</div>
+          <div>${isKm ? 'ជាតិ សាសនា ព្រះមហាក្សត្រ' : 'Nation Religion King'}</div>
         </div>
       </div>
       
       <!-- ✅ Title -->
-      <div class="title">របាយការណ៍វត្តមានបុគ្គលិក</div>
-      <div class="subtitle">ប្រចាំថ្ងៃទី ${date}</div>
+      <div class="title">${isKm ? 'របាយការណ៍វត្តមានបុគ្គលិក' : 'DAILY ATTENDANCE REPORT'}</div>
+      <div class="subtitle">${isKm ? `ប្រចាំថ្ងៃទី ${date}` : `Date: ${date}`}</div>
       
       <!-- ✅ Stats -->
       <div class="stats-grid">
         <div class="stat-card stat-blue">
           <div class="stat-value">${stats.total}</div>
-          <div class="stat-label">បុគ្គលិកសរុប</div>
+          <div class="stat-label">${isKm ? 'បុគ្គលិកសរុប' : 'Total Staff'}</div>
         </div>
         <div class="stat-card stat-green">
           <div class="stat-value">${stats.present}</div>
-          <div class="stat-label">មានវត្តមាន</div>
+          <div class="stat-label">${t('stPresent')}</div>
         </div>
         <div class="stat-card stat-yellow">
           <div class="stat-value">${stats.late}</div>
-          <div class="stat-label">យឺត</div>
+          <div class="stat-label">${t('stLate')}</div>
+        </div>
+        <div class="stat-card stat-teal">
+          <div class="stat-value">${stats.mission}</div>
+          <div class="stat-label">${t('stMission')}</div>
+        </div>
+        <div class="stat-card stat-purple">
+          <div class="stat-value">${stats.overtime}</div>
+          <div class="stat-label">${t('stOvertime')}</div>
         </div>
         <div class="stat-card stat-red">
           <div class="stat-value">${stats.absent}</div>
-          <div class="stat-label">អវត្តមាន</div>
+          <div class="stat-label">${t('stAbsent')}</div>
         </div>
       </div>
       
@@ -8626,37 +11419,37 @@ function exportAttendanceReportPDF2() {
       <table>
         <thead>
           <tr>
-            <th style="width: 40px;">ល.រ</th>
-            <th style="width: 90px;">អត្តលេខ</th>
-            <th>ឈ្មោះបុគ្គលិក</th>
-            <th>ផ្នែក</th>
-            <th>មុខតំណែង</th>
-            <th style="width: 70px;">Check In</th>
-            <th style="width: 70px;">Check Out</th>
-            <th style="width: 60px;">យឺត</th>
-            <th style="width: 50px;">OT</th>
-            <th style="width: 80px;">ស្ថានភាព</th>
+            <th style="width: 36px;">${isKm ? 'ល.រ' : 'No.'}</th>
+            <th style="width: 85px;">${isKm ? 'អត្តលេខ' : 'Emp ID'}</th>
+            <th>${isKm ? 'ឈ្មោះបុគ្គលិក' : 'Employee Name'}</th>
+            <th>${isKm ? 'ផ្នែក' : 'Department'}</th>
+            <th>${isKm ? 'មុខតំណែង' : 'Position'}</th>
+            <th style="width: 65px;">${t('attCheckIn')}</th>
+            <th style="width: 65px;">${t('attCheckOut')}</th>
+            <th style="width: 55px;">${isKm ? 'យឺត (ន)' : 'Late (m)'}</th>
+            <th style="width: 55px;">${isKm ? 'OT (ន)' : 'OT (m)'}</th>
+            <th style="width: 90px;">${t('status')}</th>
           </tr>
         </thead>
         <tbody>
           ${employees.map((e, idx) => {
             const a = DB.attendance.find(x => x.employee_id === e.id && x.work_date === date);
             const status = a?.status || 'absent';
-            const statusLabel = status === 'present' ? 'មានវត្តមាន' : status === 'late' ? 'យឺត' : status === 'absent' ? 'អវត្តមាន' : status;
-            const statusClass = status === 'present' ? 'badge-present' : status === 'late' ? 'badge-late' : 'badge-absent';
+            const statusLabel = status === 'present' ? t('stPresent') : status === 'late' ? t('stLate') : status === 'mission' ? t('stMission') : status === 'early_leave' ? t('stEarlyLeave') : status === 'overtime' ? t('stOvertime') : status === 'absent' ? t('stAbsent') : status;
+            const statusClass = status === 'present' ? 'badge-present' : status === 'late' ? 'badge-late' : status === 'early_leave' ? 'badge-early' : status === 'mission' ? 'badge-mission' : status === 'overtime' ? 'badge-overtime' : 'badge-absent';
             
             return `
               <tr>
                 <td>${String(idx + 1).padStart(2, '0')}</td>
-                <td>${e.employee_id || e.code || ''}</td>
-                <td class="name">${e.full_name || ''}</td>
-                <td class="name">${getDeptName(e.department_id)}</td>
-                <td class="name">${getPosName(e.position_id)}</td>
+                <td>${escapeHtml(e.employee_id || e.code || '')}</td>
+                <td class="name">${escapeHtml(e.full_name || '')}</td>
+                <td class="name">${escapeHtml(getDeptName(e.department_id))}</td>
+                <td class="name">${escapeHtml(getPosName(e.position_id))}</td>
                 <td>${a?.check_in || '-'}</td>
                 <td>${a?.check_out || '-'}</td>
                 <td>${a?.late_minutes || 0}</td>
                 <td>${a?.overtime_minutes || 0}</td>
-                <td><span class="badge ${statusClass}">${statusLabel}</span></td>
+                <td><span class="badge ${statusClass}">${escapeHtml(statusLabel)}</span></td>
               </tr>
             `;
           }).join('')}
@@ -8666,23 +11459,23 @@ function exportAttendanceReportPDF2() {
       <!-- ✅ Signatures -->
       <div class="footer">
         <div class="signature-box">
-          <div>ហត្ថលេខាអ្នករៀបចំ</div>
+          <div>${isKm ? 'ហត្ថលេខាអ្នករៀបចំ' : 'Prepared By'}</div>
           <div class="signature-line"></div>
         </div>
         <div class="signature-box">
-          <div>ហត្ថលេខានាយក</div>
+          <div>${isKm ? 'ហត្ថលេខានាយក' : 'Approved By (Director)'}</div>
           <div class="signature-line"></div>
         </div>
       </div>
       
       <div class="footer-note">
-        បង្កើតនៅ ថ្ងៃទី ${new Date().getDate()} ខែ ${new Date().getMonth()+1} ឆ្នាំ ${new Date().getFullYear()}
+        ${isKm ? `បង្កើតនៅ ថ្ងៃទី ${new Date().getDate()} ខែ ${new Date().getMonth()+1} ឆ្នាំ ${new Date().getFullYear()}` : `Generated on ${new Date().toISOString().split('T')[0]}`}
       </div>
       
       <!-- ✅ Buttons -->
       <div class="no-print">
-        <button onclick="window.print()" class="btn-print">🖨️ បោះពុម្ព / Save as PDF</button>
-        <button onclick="window.close()" class="btn-close">✖️ បិទ</button>
+        <button onclick="window.print()" class="btn-print">🖨️ ${isKm ? 'បោះពុម្ព / Save as PDF' : 'Print / Save as PDF'}</button>
+        <button onclick="window.close()" class="btn-close">✖️ ${isKm ? 'បិទ' : 'Close'}</button>
       </div>
     </body>
     </html>
@@ -8690,7 +11483,7 @@ function exportAttendanceReportPDF2() {
   
   printWindow.document.write(html);
   printWindow.document.close();
-  toast('🖨️ ចុច Print ដើម្បី Save as PDF');
+  toast(isKm ? '🖨️ ចុច Print ដើម្បី Save as PDF' : '🖨️ Click Print to Save as PDF');
 }
 function exportAttendancePDF() {
   const { jsPDF } = window.jspdf;
@@ -11767,7 +14560,10 @@ function renderAssetIssues() {
                   <td class="p-2 text-xs">${escapeHtml(i.department_name || '-')}</td>
                   <td class="p-2 text-xs">${i.issue_date}</td>
                   <td class="p-2 text-center">${i.status === 'active' ? `<span class="badge badge-green">${lblHolding}</span>` : `<span class="badge badge-gray">${lblReturned}</span>`}</td>
-                  <td class="p-2 text-right">${i.status === 'active' ? `<button onclick="openReturnModal(${i.asset_id})" class="text-amber-600 hover:bg-amber-50 px-2 py-1 rounded text-xs">📥 ${t('assetReturn')}</button>` : ''}</td>
+                  <td class="p-2 text-right whitespace-nowrap">
+                    <button onclick="printAssetIssuePDF(${i.id})" class="btn btn-primary btn-sm mr-1" title="${km ? 'ព្រីនលិខិតប្រគល់' : 'Print Issue Slip'}">🖨️ ${km ? 'ព្រីន' : 'Print'}</button>
+                    ${i.status === 'active' ? `<button onclick="openReturnModal(${i.asset_id})" class="text-amber-600 hover:bg-amber-50 px-2 py-1 rounded text-xs">📥 ${t('assetReturn')}</button>` : ''}
+                  </td>
                 </tr>
               `).join('') : `<tr><td colspan="7" class="text-center p-8 text-slate-400">${t('empNoData')}</td></tr>`}
             </tbody>
@@ -11779,7 +14575,7 @@ function renderAssetIssues() {
         <div class="overflow-x-auto">
           <table class="w-full text-sm">
             <thead class="bg-slate-50 border-b-2">
-              <tr><th class="text-left p-2">${t('code')}</th><th class="text-left p-2">${t('assetName')}</th><th class="text-left p-2">${lblFrom}</th><th class="text-left p-2">${lblTo}</th><th class="text-left p-2">${t('date')}</th><th class="text-left p-2">${t('leaveReason')}</th></tr>
+              <tr><th class="text-left p-2">${t('code')}</th><th class="text-left p-2">${t('assetName')}</th><th class="text-left p-2">${lblFrom}</th><th class="text-left p-2">${lblTo}</th><th class="text-left p-2">${t('date')}</th><th class="text-left p-2">${t('leaveReason')}</th><th class="text-right p-2">${t('actions')}</th></tr>
             </thead>
             <tbody>
               ${transfers.length ? transfers.slice().reverse().map(tr => `
@@ -11790,8 +14586,11 @@ function renderAssetIssues() {
                   <td class="p-2 text-xs"><div>${escapeHtml(tr.to_employee_name)}</div><div class="text-slate-500">${escapeHtml(tr.to_department_name || '')}</div></td>
                   <td class="p-2 text-xs">${tr.transfer_date}</td>
                   <td class="p-2 text-xs">${escapeHtml(tr.reason || '-')}</td>
+                  <td class="p-2 text-right whitespace-nowrap">
+                    <button onclick="printAssetTransferPDF(${tr.id})" class="btn btn-primary btn-sm" title="${km ? 'ព្រីនលិខិតផ្ទេរ' : 'Print Transfer Slip'}">🖨️ ${km ? 'ព្រីន' : 'Print'}</button>
+                  </td>
                 </tr>
-              `).join('') : `<tr><td colspan="6" class="text-center p-8 text-slate-400">${t('empNoData')}</td></tr>`}
+              `).join('') : `<tr><td colspan="7" class="text-center p-8 text-slate-400">${t('empNoData')}</td></tr>`}
             </tbody>
           </table>
         </div>
@@ -11801,7 +14600,7 @@ function renderAssetIssues() {
         <div class="overflow-x-auto">
           <table class="w-full text-sm">
             <thead class="bg-slate-50 border-b-2">
-              <tr><th class="text-left p-2">${t('code')}</th><th class="text-left p-2">${t('assetName')}</th><th class="text-left p-2">${t('employee')}</th><th class="text-left p-2">${t('date')}</th><th class="text-center p-2">${t('assetCondition')}</th><th class="text-left p-2">${lblMissingParts}</th><th class="text-left p-2">${lblDamage}</th></tr>
+              <tr><th class="text-left p-2">${t('code')}</th><th class="text-left p-2">${t('assetName')}</th><th class="text-left p-2">${t('employee')}</th><th class="text-left p-2">${t('date')}</th><th class="text-center p-2">${t('assetCondition')}</th><th class="text-left p-2">${lblMissingParts}</th><th class="text-left p-2">${lblDamage}</th><th class="text-right p-2">${t('actions')}</th></tr>
             </thead>
             <tbody>
               ${returns.length ? returns.slice().reverse().map(r => `
@@ -11813,8 +14612,11 @@ function renderAssetIssues() {
                   <td class="p-2 text-center"><span class="badge badge-gray">${escapeHtml(locAssetCondition(r.condition || 'good'))}</span></td>
                   <td class="p-2 text-xs text-red-600">${escapeHtml(r.missing_parts || '-')}</td>
                   <td class="p-2 text-xs text-red-600">${escapeHtml(r.damage || '-')}</td>
+                  <td class="p-2 text-right whitespace-nowrap">
+                    <button onclick="printAssetReturnPDF(${r.id})" class="btn btn-primary btn-sm" title="${km ? 'ព្រីនលិខិតប្រគល់ត្រឡប់' : 'Print Return Slip'}">🖨️ ${km ? 'ព្រីន' : 'Print'}</button>
+                  </td>
                 </tr>
-              `).join('') : `<tr><td colspan="7" class="text-center p-8 text-slate-400">${t('empNoData')}</td></tr>`}
+              `).join('') : `<tr><td colspan="8" class="text-center p-8 text-slate-400">${t('empNoData')}</td></tr>`}
             </tbody>
           </table>
         </div>
@@ -12290,6 +15092,7 @@ function filterAssets() {
   const condition = document.getElementById('assetConditionFilter')?.value || '';
 
   const list = DB.assets.filter(a => {
+    const specsText = a.specs ? Object.values(a.specs).join(' ').toLowerCase() : '';
     const matchQ = !q ||
       (a.asset_id || '').toLowerCase().includes(q) ||
       (a.item_name || '').toLowerCase().includes(q) ||
@@ -12298,7 +15101,8 @@ function filterAssets() {
       (a.chassis_no || '').toLowerCase().includes(q) ||
       (a.engine_no || '').toLowerCase().includes(q) ||
       (a.brand || '').toLowerCase().includes(q) ||
-      (a.model || '').toLowerCase().includes(q);
+      (a.model || '').toLowerCase().includes(q) ||
+      specsText.includes(q);
 
     const matchCat = !catGroup || a.category_group === catGroup;
     const matchStatus = !status || a.status === status;
@@ -12376,6 +15180,16 @@ function openAssetForm(id) {
   document.getElementById('modalTitle').textContent = id ? `✏️ ${t('edit')}: ${a.item_name}` : t('assetAdd');
 
   window._tempAssetFiles = a.files ? [...a.files] : [];
+  window._editingAssetSpecs = {
+    ...(a.specs || {}),
+    brand: a.specs?.brand ?? a.brand ?? '',
+    model: a.specs?.model ?? a.model ?? '',
+    serial_number: a.specs?.serial_number ?? a.serial_number ?? '',
+    plate_no: a.specs?.plate_no ?? a.plate_no ?? '',
+    chassis_no: a.specs?.chassis_no ?? a.chassis_no ?? '',
+    engine_no: a.specs?.engine_no ?? a.engine_no ?? '',
+    vehicle_capacity: a.specs?.vehicle_capacity ?? a.vehicle_capacity ?? ''
+  };
 
   document.getElementById('modalBody').innerHTML = `
     <form id="assetForm" onsubmit="saveAssetForm(event, ${id || 'null'})">
@@ -12413,50 +15227,7 @@ function openAssetForm(id) {
 
       <div id="assetCategoryDetailBox" class="mb-4"></div>
 
-      <div id="vehicleSpecsToggleBar" class="flex items-center justify-end mb-3">
-        <label class="inline-flex items-center gap-2 text-xs font-semibold text-amber-700 dark:text-amber-300 cursor-pointer">
-          <input type="checkbox" id="a_show_vehicle" ${(a.plate_no || a.chassis_no || a.engine_no || a.vehicle_capacity) ? 'checked' : ''} onchange="toggleVehicleSpecsSection()">
-          <span>🚛 ${currentLang === 'km' ? 'បញ្ចូលព័ត៌មានរថយន្ត / ស្លាកលេខរថយន្ត (Plate No.)' : 'Include Vehicle / License Plate Info'}</span>
-        </label>
-      </div>
-
-      <div id="vehicleSpecsSection" class="hidden mb-4 p-4 rounded-xl border-2 border-amber-300 bg-amber-50/70 dark:bg-amber-950/20">
-        <h4 class="font-bold text-amber-900 dark:text-amber-200 mb-3 text-sm">🚛 ${currentLang === 'km' ? 'ព័ត៌មានរថយន្ត / ឡានកុងតឺន័រ & ស្លាកលេខរថយន្ត' : 'Vehicle / Container Truck & License Plate Info'}</h4>
-        <div class="grid grid-cols-1 md:grid-cols-4 gap-3">
-          <div>
-            <label class="text-xs font-bold text-amber-900 dark:text-amber-200">${currentLang === 'km' ? 'ស្លាកលេខរថយន្ត (Plate No.)' : 'License Plate No.'}</label>
-            <input id="a_plate_no" class="input font-mono font-bold border-amber-300" value="${escapeHtml(a.plate_no || '')}" placeholder="ឧ. ភ្នំពេញ 3A-8899">
-          </div>
-          <div>
-            <label class="text-xs font-medium dark:text-slate-300">${currentLang === 'km' ? 'លេខតួ / សាក់ស៊ី (Chassis)' : 'Chassis / VIN No.'}</label>
-            <input id="a_chassis_no" class="input font-mono" value="${escapeHtml(a.chassis_no || '')}" placeholder="VIN / Chassis...">
-          </div>
-          <div>
-            <label class="text-xs font-medium dark:text-slate-300">${currentLang === 'km' ? 'លេខម៉ាស៊ីន (Engine No.)' : 'Engine No.'}</label>
-            <input id="a_engine_no" class="input font-mono" value="${escapeHtml(a.engine_no || '')}" placeholder="Engine No...">
-          </div>
-          <div>
-            <label class="text-xs font-medium dark:text-slate-300">${currentLang === 'km' ? 'ទំហំ / ទម្ងន់ផ្ទុក (Capacity)' : 'Capacity / Size'}</label>
-            <input id="a_capacity" class="input" value="${escapeHtml(a.vehicle_capacity || '')}" placeholder="ឧ. 40FT / 25T">
-          </div>
-        </div>
-      </div>
-
-      <h4 class="font-bold text-slate-700 dark:text-slate-300 mb-3 pb-2 border-b border-slate-200 dark:border-slate-700">🔧 ${t('assetBrandModel')}</h4>
-      <div class="grid grid-cols-1 md:grid-cols-3 gap-4 mb-4">
-        <div>
-          <label class="text-sm font-medium dark:text-slate-300">Brand</label>
-          <input id="a_brand" class="input" value="${escapeHtml(a.brand || '')}">
-        </div>
-        <div>
-          <label class="text-sm font-medium dark:text-slate-300">Model</label>
-          <input id="a_model" class="input" value="${escapeHtml(a.model || '')}">
-        </div>
-        <div>
-          <label class="text-sm font-medium dark:text-slate-300">${t('assetSerial')}</label>
-          <input id="a_serial" class="input" value="${escapeHtml(a.serial_number || '')}">
-        </div>
-      </div>
+      <div id="assetDynamicSpecsContainer" class="mb-4"></div>
 
       <h4 class="font-bold text-slate-700 dark:text-slate-300 mb-3 pb-2 border-b border-slate-200 dark:border-slate-700">💰 ${t('assetPurchaseDate')}</h4>
       <div class="grid grid-cols-1 md:grid-cols-3 gap-4 mb-4">
@@ -12648,52 +15419,267 @@ function removeAssetFile(index) {
 }
 
 const ASSET_GROUP_SPECS_GUIDE = {
-  'IT Equipment': { warrantyMonths: 24, recLocCode: 'WH-B', avgEstimate: 650, specsKm: 'Serial Number / MAC Address / CPU-RAM-SSD / Adapter សាកភ្លើង', specsEn: 'Serial No., Specs (CPU/RAM/SSD), Original Charger', inspectionKm: 'ពិនិត្យអេក្រង់ រន្ធសាក ថ្ម និងបញ្ជូលលេខ Serial ត្រឹមត្រូវ', inspectionEn: 'Inspect screen, ports, battery health & verify Serial No.' },
-  'Office Equipment': { warrantyMonths: 12, recLocCode: 'HQ', avgEstimate: 180, specsKm: 'សម្ភារៈ/ពណ៌/ទំហំ និងគ្រឿងបន្លាស់សំខាន់ៗ', specsEn: 'Material, Dimensions, Lock Keys / Remote Control', inspectionKm: 'ត្រួតពិនិត្យសោរ កង់ និងស្ថានភាពគ្រឿងផ្គុំ', inspectionEn: 'Check locks, joints, stability and accessories' },
-  'Communication': { warrantyMonths: 12, recLocCode: 'HQ-OPS', avgEstimate: 220, specsKm: 'IMEI / លេខស៊ីមកាត / កម្រិតសេវា និងដុំសាក', specsEn: 'IMEI / SIM Number / Signal & Charger', inspectionKm: 'សាកល្បងសំឡេង ការហៅចេញ-ចូល និងប្រព័ន្ធ GPS', inspectionEn: 'Test audio, call signal and battery life' },
-  'Truck & Tractor Head': { warrantyMonths: 24, recLocCode: 'HQ-LOG', avgEstimate: 45000, specsKm: 'លេខតួ (VIN) / លេខម៉ាស៊ីន / ស្លាកលេខ / ប័ណ្ណបើកបរ & កម្រិតប្រេង', specsEn: 'Chassis/VIN No., Engine No., Plate No., Registration', inspectionKm: 'ត្រួតពិនិត្យសំបកកង់ ហ្វ្រាំង ប្រព័ន្ធភ្លើង និងឯកសារច្បាប់', inspectionEn: 'Verify tires, brakes, lights and vehicle registration' },
-  'Trailer & Chassis': { warrantyMonths: 24, recLocCode: 'HQ-LOG', avgEstimate: 12000, specsKm: 'ប្រវែង (20FT/40FT) / លេខតួ / Twist Lock & អ័ក្សកង់', specsEn: 'Length (20FT/40FT), Chassis No., Twist Locks & Axles', inspectionKm: 'ពិនិត្យជើងទម្រ Landing Gear ខ្សែភ្លើង និងហ្វ្រាំងខ្យល់', inspectionEn: 'Check landing gear, twist locks and air brake lines' },
-  'Heavy Equipment': { warrantyMonths: 24, recLocCode: 'HQ-LOG', avgEstimate: 35000, specsKm: 'សមត្ថភាពលើក (Ton) / ម៉ោងដំណើរការ / ប្រព័ន្ធធារាសាស្ត្រ', specsEn: 'Lifting Capacity (Tons), Engine Hours, Hydraulics', inspectionKm: 'ពិនិត្យកម្រិតប្រេងធារាសាស្ត្រ និងសុវត្ថិភាពប្រតិបត្តិការ', inspectionEn: 'Inspect hydraulic pressure lines & safety alarms' },
-  'Vehicle/Operation': { warrantyMonths: 12, recLocCode: 'WH-F', avgEstimate: 150, specsKm: 'ទំហំ / វ៉ុល / ម៉ូដែលរថយន្តដែលត្រូវគ្នា', specsEn: 'Size / Voltage / Compatible Vehicle Model', inspectionKm: 'ផ្ទៀងផ្ទាត់ថ្ងៃផលិត និងការធានាប្តូរថ្មី', inspectionEn: 'Check manufacture date & replacement warranty' },
-  'Maintenance & Workshop': { warrantyMonths: 12, recLocCode: 'WH-F', avgEstimate: 280, specsKm: 'កម្លាំងម៉ូទ័រ (W/V) / សំណុំគ្រឿងបន្លាស់', specsEn: 'Power Rating (W/V), Kit Completeness', inspectionKm: 'សាកល្បងដំណើរការម៉ាស៊ីន និងប្រព័ន្ធការពារភ្លើងឆក់', inspectionEn: 'Test tool power and safety insulation' },
-  'Spare Parts & Consumables': { warrantyMonths: 6, recLocCode: 'WH-F', avgEstimate: 45, specsKm: 'Part Number / ម៉ាករថយន្តដែលប្រើបាន', specsEn: 'OEM Part Number / Vehicle Compatibility', inspectionKm: 'ពិនិត្យលេខកូដគ្រឿងបន្លាស់ និងការវេចខ្ចប់', inspectionEn: 'Verify OEM part code & packaging seal' },
-  'Safety/Uniform': { warrantyMonths: 6, recLocCode: 'WH-D', avgEstimate: 30, specsKm: 'ទំហំ (S/M/L/XL ឬលេខស្បែកជើង) និងស្តង់ដារការពារ', specsEn: 'Size & Safety Compliance Standard', inspectionKm: 'ពិនិត្យថ្ងៃផុតកំណត់ (មួក/បំពង់ពន្លត់អគ្គិភ័យ)', inspectionEn: 'Check expiry / pressure gauge (helmet & extinguisher)' },
-  'Warehouse Equipment': { warrantyMonths: 12, recLocCode: 'WH', avgEstimate: 320, specsKm: 'ទម្ងន់ផ្ទុកអតិបរមា (Kg/Ton) / ទំហំ', specsEn: 'Max Load Capacity (Kg/Ton), Dimensions', inspectionKm: 'ពិនិត្យប្រព័ន្ធធារាសាស្ត្រ និងកង់រទេះ', inspectionEn: 'Inspect hydraulic pump, rollers and forks' },
-  'Facilities': { warrantyMonths: 12, recLocCode: 'WH-E', avgEstimate: 400, specsKm: 'អានុភាពអគ្គិសនី / កម្លាំងម៉ាស៊ីន និងទីតាំងដំឡើង', specsEn: 'Electrical Capacity / Installation Zone', inspectionKm: 'ពិនិត្យកុងតាក់ភ្លើង និងការថែទាំតាមកាលវិភាគ', inspectionEn: 'Check breaker load and maintenance cycle' }
+  'IT Equipment': { warrantyMonths: 24, recLocCode: 'WH-B', avgEstimate: 650, specsKm: 'Brand / Model / Serial No. / CPU-RAM-SSD / MAC Address', specsEn: 'Brand, Model, Serial No., CPU/RAM/SSD, MAC Address', inspectionKm: 'ពិនិត្យអេក្រង់ រន្ធសាក ថ្ម និងបញ្ជូលលេខ Serial ត្រឹមត្រូវ', inspectionEn: 'Inspect screen, ports, battery health & verify Serial No.' },
+  'Office Equipment': { warrantyMonths: 12, recLocCode: 'HQ', avgEstimate: 180, specsKm: 'Brand / Model / សម្ភារៈ-ពណ៌ / ទំហំ និងគ្រឿងបន្លាស់', specsEn: 'Brand, Model, Material, Dimensions & Accessories', inspectionKm: 'ត្រួតពិនិត្យសោរ កង់ និងស្ថានភាពគ្រឿងផ្គុំ', inspectionEn: 'Check locks, joints, stability and accessories' },
+  'Communication': { warrantyMonths: 12, recLocCode: 'HQ-OPS', avgEstimate: 220, specsKm: 'Brand / Model / IMEI-Serial / លេខស៊ីម និងបណ្តាញ', specsEn: 'Brand, Model, IMEI/Serial, SIM Number & Carrier', inspectionKm: 'សាកល្បងសំឡេង ការហៅចេញ-ចូល និងប្រព័ន្ធ GPS', inspectionEn: 'Test audio, call signal and battery life' },
+  'Truck & Tractor Head': { warrantyMonths: 24, recLocCode: 'HQ-LOG', avgEstimate: 45000, specsKm: 'ម៉ាក / ម៉ូដែល / ស្លាកលេខ / លេខតួ (VIN) / លេខម៉ាស៊ីន / ប្រេង', specsEn: 'Brand, Model, Plate No., VIN/Chassis, Engine No., Fuel', inspectionKm: 'ត្រួតពិនិត្យសំបកកង់ ហ្វ្រាំង ប្រព័ន្ធភ្លើង និងឯកសារច្បាប់', inspectionEn: 'Verify tires, brakes, lights and vehicle registration' },
+  'Truck Head': { warrantyMonths: 24, recLocCode: 'HQ-LOG', avgEstimate: 45000, specsKm: 'ម៉ាក / ម៉ូដែល / ស្លាកលេខ / លេខតួ (VIN) / លេខម៉ាស៊ីន / ប្រេង', specsEn: 'Brand, Model, Plate No., VIN/Chassis, Engine No., Fuel', inspectionKm: 'ត្រួតពិនិត្យសំបកកង់ ហ្វ្រាំង ប្រព័ន្ធភ្លើង និងឯកសារច្បាប់', inspectionEn: 'Verify tires, brakes, lights and vehicle registration' },
+  'Trailer & Chassis': { warrantyMonths: 24, recLocCode: 'HQ-LOG', avgEstimate: 12000, specsKm: 'ស្លាកលេខ / លេខតួ / ប្រវែង (20FT/40FT) / អ័ក្សកង់ / Twist Lock', specsEn: 'Plate No., Chassis No., Length (20FT/40FT), Axles, Twist Lock', inspectionKm: 'ពិនិត្យជើងទម្រ Landing Gear ខ្សែភ្លើង និងហ្វ្រាំងខ្យល់', inspectionEn: 'Check landing gear, twist locks and air brake lines' },
+  'Container Chassis': { warrantyMonths: 24, recLocCode: 'HQ-LOG', avgEstimate: 12000, specsKm: 'ស្លាកលេខ / លេខតួ / ប្រវែង (20FT/40FT) / អ័ក្សកង់ / Twist Lock', specsEn: 'Plate No., Chassis No., Length (20FT/40FT), Axles, Twist Lock', inspectionKm: 'ពិនិត្យជើងទម្រ Landing Gear ខ្សែភ្លើង និងហ្វ្រាំងខ្យល់', inspectionEn: 'Check landing gear, twist locks and air brake lines' },
+  'Heavy Equipment': { warrantyMonths: 24, recLocCode: 'HQ-LOG', avgEstimate: 35000, specsKm: 'Brand / Model / Serial / លេខតួ / សមត្ថភាពលើក (Ton) / ម៉ោងម៉ាស៊ីន', specsEn: 'Brand, Model, Serial, Chassis, Lifting Capacity, Engine Hours', inspectionKm: 'ពិនិត្យកម្រិតប្រេងធារាសាស្ត្រ និងសុវត្ថិភាពប្រតិបត្តិការ', inspectionEn: 'Inspect hydraulic pressure lines & safety alarms' },
+  'Vehicle/Operation': { warrantyMonths: 12, recLocCode: 'WH-F', avgEstimate: 150, specsKm: 'Brand / ទំហំ-វ៉ុល / ប្រភេទរថយន្តដែលត្រូវគ្នា', specsEn: 'Brand, Size/Voltage, Compatible Vehicle', inspectionKm: 'ផ្ទៀងផ្ទាត់ថ្ងៃផលិត និងការធានាប្តូរថ្មី', inspectionEn: 'Check manufacture date & replacement warranty' },
+  'Maintenance & Workshop': { warrantyMonths: 12, recLocCode: 'WH-F', avgEstimate: 280, specsKm: 'Brand / Model / Serial / កម្លាំងម៉ូទ័រ (W/V) / ឈុតគ្រឿង', specsEn: 'Brand, Model, Serial, Power Rating, Kit Items', inspectionKm: 'សាកល្បងដំណើរការម៉ាស៊ីន និងប្រព័ន្ធការពារភ្លើងឆក់', inspectionEn: 'Test tool power and safety insulation' },
+  'Spare Parts & Consumables': { warrantyMonths: 6, recLocCode: 'WH-F', avgEstimate: 45, specsKm: 'Brand / Part Number (OEM) / ម៉ូដែលឡានត្រូវគ្នា / ថ្ងៃផុតកំណត់', specsEn: 'Brand, OEM Part Number, Compatible Vehicle, Expiry', inspectionKm: 'ពិនិត្យលេខកូដគ្រឿងបន្លាស់ និងការវេចខ្ចប់', inspectionEn: 'Verify OEM part code & packaging seal' },
+  'Safety/Uniform': { warrantyMonths: 6, recLocCode: 'WH-D', avgEstimate: 30, specsKm: 'Brand / ទំហំ (S/M/L/XL) / ពណ៌ / ស្តង់ដារការពារ / ផុតកំណត់', specsEn: 'Brand, Size, Color, Safety Standard, Expiry', inspectionKm: 'ពិនិត្យថ្ងៃផុតកំណត់ (មួក/បំពង់ពន្លត់អគ្គិភ័យ)', inspectionEn: 'Check expiry / pressure gauge (helmet & extinguisher)' },
+  'Warehouse Equipment': { warrantyMonths: 12, recLocCode: 'WH', avgEstimate: 320, specsKm: 'Brand / Model / Serial / ទម្ងន់ផ្ទុក (Kg/Ton) / ទំហំ', specsEn: 'Brand, Model, Serial, Max Load Capacity, Dimensions', inspectionKm: 'ពិនិត្យប្រព័ន្ធធារាសាស្ត្រ និងកង់រទេះ', inspectionEn: 'Inspect hydraulic pump, rollers and forks' },
+  'Facilities': { warrantyMonths: 12, recLocCode: 'WH-E', avgEstimate: 400, specsKm: 'Brand / Model / Serial / អានុភាពអគ្គិសនី / ទីតាំងដំឡើង', specsEn: 'Brand, Model, Serial, Power Rating, Install Zone', inspectionKm: 'ពិនិត្យកុងតាក់ភ្លើង និងការថែទាំតាមកាលវិភាគ', inspectionEn: 'Check breaker load and maintenance cycle' }
 };
+
+// ✅ កំណត់វាលទិន្នន័យជាក់ស្ដែងទៅតាមប្រភេទសម្ភារៈនីមួយៗ (Dynamic Category Fields)
+const ASSET_DYNAMIC_FIELDS = {
+  'IT Equipment': [
+    { key: 'brand', labelKm: 'ម៉ាក (Brand)', labelEn: 'Brand', placeholder: 'Dell, HP, Lenovo, Apple...' },
+    { key: 'model', labelKm: 'ម៉ូដែល (Model)', labelEn: 'Model', placeholder: 'Latitude 5440, MacBook Pro...' },
+    { key: 'serial_number', labelKm: 'លេខ Serial (S/N)', labelEn: 'Serial No.', mono: true, placeholder: 'SN123456789' },
+    { key: 'cpu_ram_ssd', labelKm: 'លក្ខណៈបច្ចេកទេស (CPU / RAM / SSD)', labelEn: 'CPU / RAM / Storage', placeholder: 'i7 / 16GB / 512GB SSD' },
+    { key: 'mac_address', labelKm: 'MAC Address / IP', labelEn: 'MAC Address / IP', mono: true, placeholder: '00:1A:2B:3C:4D:5E' },
+    { key: 'accessories', labelKm: 'គ្រឿងបន្លាស់ភ្ជាប់ (Adapter/Mouse/Bag)', labelEn: 'Accessories', placeholder: 'Charger, Bag, Mouse...' }
+  ],
+  'Office Equipment': [
+    { key: 'brand', labelKm: 'ម៉ាក (Brand)', labelEn: 'Brand', placeholder: 'Panasonic, Samsung, IKEA...' },
+    { key: 'model', labelKm: 'ម៉ូដែល (Model)', labelEn: 'Model', placeholder: 'Model...' },
+    { key: 'serial_number', labelKm: 'លេខកូដ / Serial', labelEn: 'Serial / Code', mono: true, placeholder: 'Optional' },
+    { key: 'material_color', labelKm: 'សម្ភារៈ / ពណ៌', labelEn: 'Material / Color', placeholder: 'ឈើ / ដែក / ពណ៌ខ្មៅ...' },
+    { key: 'dimensions', labelKm: 'ទំហំ (W × D × H)', labelEn: 'Dimensions', placeholder: '120 × 60 × 75 cm' },
+    { key: 'accessories', labelKm: 'សោ / តេឡេ / គ្រឿងបន្លាស់', labelEn: 'Keys / Remote / Accessories', placeholder: '2 keys, Remote...' }
+  ],
+  'Communication': [
+    { key: 'brand', labelKm: 'ម៉ាក (Brand)', labelEn: 'Brand', placeholder: 'Apple, Samsung, Motorola...' },
+    { key: 'model', labelKm: 'ម៉ូដែល (Model)', labelEn: 'Model', placeholder: 'iPhone 15, GP328...' },
+    { key: 'serial_number', labelKm: 'IMEI / Serial No.', labelEn: 'IMEI / Serial No.', mono: true, placeholder: '35XXXXXXXXXXXXX' },
+    { key: 'sim_number', labelKm: 'លេខទូរស័ព្ទ / SIM Card', labelEn: 'Phone / SIM No.', mono: true, placeholder: '012 XXX XXX' },
+    { key: 'carrier', labelKm: 'បណ្តាញទូរស័ព្ទ (Network)', labelEn: 'Carrier / Network', placeholder: 'Cellcard, Smart, Metfone...' },
+    { key: 'accessories', labelKm: 'ដុំសាក / កាស / អង់តែន', labelEn: 'Charger / Headset / Antenna', placeholder: 'Charger, Headset...' }
+  ],
+  'Truck & Tractor Head': [
+    { key: 'brand', labelKm: 'ម៉ាករថយន្ត (Brand)', labelEn: 'Truck Brand', placeholder: 'Hino, Isuzu, Volvo, Hyundai...' },
+    { key: 'model', labelKm: 'ម៉ូដែល / ឆ្នាំផលិត', labelEn: 'Model / Year', placeholder: 'FM8J / 2022' },
+    { key: 'plate_no', labelKm: 'ស្លាកលេខរថយន្ត (Plate No.)', labelEn: 'Plate No.', mono: true, highlight: true, placeholder: 'ភ្នំពេញ 3A-8899' },
+    { key: 'chassis_no', labelKm: 'លេខតួ / VIN (Chassis)', labelEn: 'Chassis / VIN No.', mono: true, placeholder: 'VIN / Chassis...' },
+    { key: 'engine_no', labelKm: 'លេខម៉ាស៊ីន (Engine No.)', labelEn: 'Engine No.', mono: true, placeholder: 'Engine No...' },
+    { key: 'vehicle_capacity', labelKm: 'កម្លាំង / ទម្ងន់ផ្ទុក', labelEn: 'Capacity / HP', placeholder: '380HP / 25T' },
+    { key: 'fuel_type', labelKm: 'ប្រភេទប្រេងឥន្ធនៈ', labelEn: 'Fuel Type', placeholder: 'Diesel / Petrol / EV' },
+    { key: 'registration_exp', labelKm: 'ថ្ងៃផុតកំណត់ឈៀក / ពន្ធផ្លូវ', labelEn: 'Inspection / Tax Expiry', type: 'date' }
+  ],
+  'Truck Head': [
+    { key: 'brand', labelKm: 'ម៉ាករថយន្ត (Brand)', labelEn: 'Truck Brand', placeholder: 'Hino, Isuzu, Volvo, Hyundai...' },
+    { key: 'model', labelKm: 'ម៉ូដែល / ឆ្នាំផលិត', labelEn: 'Model / Year', placeholder: 'FM8J / 2022' },
+    { key: 'plate_no', labelKm: 'ស្លាកលេខរថយន្ត (Plate No.)', labelEn: 'Plate No.', mono: true, highlight: true, placeholder: 'ភ្នំពេញ 3A-8899' },
+    { key: 'chassis_no', labelKm: 'លេខតួ / VIN (Chassis)', labelEn: 'Chassis / VIN No.', mono: true, placeholder: 'VIN / Chassis...' },
+    { key: 'engine_no', labelKm: 'លេខម៉ាស៊ីន (Engine No.)', labelEn: 'Engine No.', mono: true, placeholder: 'Engine No...' },
+    { key: 'vehicle_capacity', labelKm: 'កម្លាំង / ទម្ងន់ផ្ទុក', labelEn: 'Capacity / HP', placeholder: '380HP / 25T' },
+    { key: 'fuel_type', labelKm: 'ប្រភេទប្រេងឥន្ធនៈ', labelEn: 'Fuel Type', placeholder: 'Diesel / Petrol' },
+    { key: 'registration_exp', labelKm: 'ថ្ងៃផុតកំណត់ឈៀក / ពន្ធផ្លូវ', labelEn: 'Inspection / Tax Expiry', type: 'date' }
+  ],
+  'Trailer & Chassis': [
+    { key: 'brand', labelKm: 'ម៉ាក (Brand)', labelEn: 'Brand', placeholder: 'CIMC, Fuwa...' },
+    { key: 'model', labelKm: 'ម៉ូដែល / ឆ្នាំផលិត', labelEn: 'Model / Year', placeholder: '40FT Skeletal / 2021' },
+    { key: 'plate_no', labelKm: 'ស្លាកលេខរ៉ឺម៉ក (Plate No.)', labelEn: 'Trailer Plate No.', mono: true, highlight: true, placeholder: 'ភ្នំពេញ 4A-1234' },
+    { key: 'chassis_no', labelKm: 'លេខតួ / សាក់ស៊ី (Chassis)', labelEn: 'Chassis No.', mono: true, placeholder: 'Chassis No...' },
+    { key: 'vehicle_capacity', labelKm: 'ប្រវែង / ទម្ងន់ផ្ទុក (20FT/40FT)', labelEn: 'Length / Capacity', placeholder: '40FT / 35T' },
+    { key: 'axle_count', labelKm: 'ចំនួនអ័ក្សកង់ (Axles)', labelEn: 'Axle Count', placeholder: '2 Axles / 3 Axles' },
+    { key: 'twist_lock', labelKm: 'ស្ថានភាព Twist Lock & ជើងទម្រ', labelEn: 'Twist Lock / Landing Gear', placeholder: '12 Locks Good' }
+  ],
+  'Container Chassis': [
+    { key: 'brand', labelKm: 'ម៉ាក (Brand)', labelEn: 'Brand', placeholder: 'CIMC, Fuwa...' },
+    { key: 'model', labelKm: 'ម៉ូដែល / ឆ្នាំផលិត', labelEn: 'Model / Year', placeholder: '40FT Chassis' },
+    { key: 'plate_no', labelKm: 'ស្លាកលេខរ៉ឺម៉ក (Plate No.)', labelEn: 'Trailer Plate No.', mono: true, highlight: true, placeholder: 'ភ្នំពេញ 4A-1234' },
+    { key: 'chassis_no', labelKm: 'លេខតួ / សាក់ស៊ី (Chassis)', labelEn: 'Chassis No.', mono: true, placeholder: 'Chassis No...' },
+    { key: 'vehicle_capacity', labelKm: 'ប្រវែង / ទម្ងន់ផ្ទុក', labelEn: 'Length / Capacity', placeholder: '20FT / 40FT' },
+    { key: 'axle_count', labelKm: 'ចំនួនអ័ក្សកង់ (Axles)', labelEn: 'Axle Count', placeholder: '2 Axles / 3 Axles' },
+    { key: 'twist_lock', labelKm: 'ស្ថានភាព Twist Lock & ជើងទម្រ', labelEn: 'Twist Lock / Landing Gear', placeholder: 'Good' }
+  ],
+  'Heavy Equipment': [
+    { key: 'brand', labelKm: 'ម៉ាក (Brand)', labelEn: 'Brand', placeholder: 'Toyota, Komatsu, Kalmar...' },
+    { key: 'model', labelKm: 'ម៉ូដែល (Model)', labelEn: 'Model', placeholder: 'FD30, DRG450...' },
+    { key: 'serial_number', labelKm: 'លេខ Serial / ម៉ាស៊ីន', labelEn: 'Serial / Engine No.', mono: true, placeholder: 'SN / Engine No...' },
+    { key: 'chassis_no', labelKm: 'លេខតួ / VIN', labelEn: 'Chassis / VIN', mono: true, placeholder: 'Chassis No...' },
+    { key: 'vehicle_capacity', labelKm: 'សមត្ថភាពលើក (Ton)', labelEn: 'Lifting Capacity', placeholder: '3T / 5T / 45T' },
+    { key: 'engine_hours', labelKm: 'ម៉ោងដំណើរការ (Hours)', labelEn: 'Engine Hours', placeholder: '1,250 hrs' },
+    { key: 'fuel_type', labelKm: 'ប្រភេទថាមពល / ប្រេង', labelEn: 'Fuel / Power', placeholder: 'Diesel / Electric' }
+  ],
+  'Vehicle/Operation': [
+    { key: 'brand', labelKm: 'ម៉ាក (Brand)', labelEn: 'Brand', placeholder: 'Bosch, GS, Bridgestone...' },
+    { key: 'model', labelKm: 'ម៉ូដែល / Spec', labelEn: 'Model / Spec', placeholder: 'Model...' },
+    { key: 'serial_number', labelKm: 'លេខ Serial / កូដផលិត', labelEn: 'Serial / Batch Code', mono: true, placeholder: 'SN...' },
+    { key: 'voltage_size', labelKm: 'ទំហំ / វ៉ុល (Size / Voltage)', labelEn: 'Size / Voltage', placeholder: '12V 100Ah / 295/80R22.5' },
+    { key: 'compatible_vehicle', labelKm: 'ប្រភេទរថយន្តត្រូវគ្នា', labelEn: 'Compatible Vehicle', placeholder: 'Hino 500, Isuzu...' }
+  ],
+  'Maintenance & Workshop': [
+    { key: 'brand', labelKm: 'ម៉ាក (Brand)', labelEn: 'Brand', placeholder: 'Makita, Bosch, DeWalt...' },
+    { key: 'model', labelKm: 'ម៉ូដែល (Model)', labelEn: 'Model', placeholder: 'Model...' },
+    { key: 'serial_number', labelKm: 'លេខ Serial (S/N)', labelEn: 'Serial No.', mono: true, placeholder: 'SN...' },
+    { key: 'power_rating', labelKm: 'កម្លាំងម៉ូទ័រ (W / V)', labelEn: 'Power Rating (W/V)', placeholder: '1200W / 220V' },
+    { key: 'kit_items', labelKm: 'ចំនួនឈុត / គ្រឿងបន្លាស់', labelEn: 'Kit Completeness', placeholder: '1 set (24 pcs)' }
+  ],
+  'Spare Parts & Consumables': [
+    { key: 'brand', labelKm: 'ម៉ាក (Brand)', labelEn: 'Brand', placeholder: 'OEM, Denso, Sakura...' },
+    { key: 'part_number', labelKm: 'លេខកូដគ្រឿងបន្លាស់ (Part No.)', labelEn: 'OEM Part Number', mono: true, highlight: true, placeholder: 'OEM-12345-AB' },
+    { key: 'compatible_vehicle', labelKm: 'ម៉ាក/ម៉ូដែលឡានត្រូវគ្នា', labelEn: 'Compatible Vehicle', placeholder: 'Hino / Volvo / Isuzu' },
+    { key: 'unit_qty', labelKm: 'ខ្នាត / ចំនួនក្នុងឈុត', labelEn: 'Unit / Pack Qty', placeholder: '1 pc / 1 box' },
+    { key: 'expiry_date', labelKm: 'ថ្ងៃផុតកំណត់ (បើមាន)', labelEn: 'Expiry Date', type: 'date' }
+  ],
+  'Safety/Uniform': [
+    { key: 'brand', labelKm: 'ម៉ាក / អ្នកផ្គត់ផ្គង់', labelEn: 'Brand', placeholder: '3M, Safety Jogger...' },
+    { key: 'size', labelKm: 'ទំហំ (S/M/L/XL ឬលេខស្បែកជើង)', labelEn: 'Size', placeholder: 'M / L / XL / 42' },
+    { key: 'color', labelKm: 'ពណ៌ / ប្រភេទ', labelEn: 'Color / Type', placeholder: 'ទឹកក្រូច / ខៀវ / ស' },
+    { key: 'safety_standard', labelKm: 'ស្តង់ដារសុវត្ថិភាព', labelEn: 'Safety Standard', placeholder: 'CE / EN ISO 20345' },
+    { key: 'expiry_date', labelKm: 'ថ្ងៃផុតកំណត់ / ត្រួតពិនិត្យ', labelEn: 'Expiry / Inspection Date', type: 'date' }
+  ],
+  'Warehouse Equipment': [
+    { key: 'brand', labelKm: 'ម៉ាក (Brand)', labelEn: 'Brand', placeholder: 'Noblelift, Jungheinrich...' },
+    { key: 'model', labelKm: 'ម៉ូដែល (Model)', labelEn: 'Model', placeholder: 'Model...' },
+    { key: 'serial_number', labelKm: 'លេខ Serial (S/N)', labelEn: 'Serial No.', mono: true, placeholder: 'SN...' },
+    { key: 'vehicle_capacity', labelKm: 'ទម្ងន់ផ្ទុកអតិបរមា (Kg/Ton)', labelEn: 'Max Load Capacity', placeholder: '2,500 kg / 3 Ton' },
+    { key: 'dimensions', labelKm: 'ទំហំ / ប្រភេទកង់', labelEn: 'Dimensions / Wheels', placeholder: '1150 × 550 mm (PU)' }
+  ],
+  'Facilities': [
+    { key: 'brand', labelKm: 'ម៉ាក (Brand)', labelEn: 'Brand', placeholder: 'Daikin, LG, Honda...' },
+    { key: 'model', labelKm: 'ម៉ូដែល (Model)', labelEn: 'Model', placeholder: 'Model...' },
+    { key: 'serial_number', labelKm: 'លេខ Serial (S/N)', labelEn: 'Serial No.', mono: true, placeholder: 'SN...' },
+    { key: 'power_rating', labelKm: 'អានុភាពភ្លើង (BTU / W / kVA)', labelEn: 'Power Rating', placeholder: '18,000 BTU / 5kVA' },
+    { key: 'install_zone', labelKm: 'តំបន់ដំឡើង / បន្ទប់', labelEn: 'Installation Zone', placeholder: 'ជាន់ទី 2 / បន្ទប់ប្រជុំ' }
+  ]
+};
+
+function getAssetFieldsForGroup(group) {
+  return ASSET_DYNAMIC_FIELDS[group] || [
+    { key: 'brand', labelKm: 'ម៉ាក (Brand)', labelEn: 'Brand', placeholder: 'Brand...' },
+    { key: 'model', labelKm: 'ម៉ូដែល (Model)', labelEn: 'Model', placeholder: 'Model...' },
+    { key: 'serial_number', labelKm: 'លេខ Serial (S/N)', labelEn: 'Serial No.', mono: true, placeholder: 'Serial...' }
+  ];
+}
+
+function getAssetSpecEntries(a) {
+  if (!a) return [];
+  const fields = getAssetFieldsForGroup(a.category_group);
+  const specsObj = a.specs || {};
+  const entries = [];
+  const seenKeys = new Set();
+  fields.forEach(f => {
+    const val = (specsObj[f.key] ?? a[f.key] ?? '').toString().trim();
+    if (val) {
+      entries.push({ key: f.key, labelKm: f.labelKm, labelEn: f.labelEn, value: val, mono: !!f.mono, highlight: !!f.highlight });
+      seenKeys.add(f.key);
+    }
+  });
+  Object.keys(specsObj).forEach(k => {
+    if (!seenKeys.has(k) && specsObj[k] && String(specsObj[k]).trim()) {
+      entries.push({ key: k, labelKm: k, labelEn: k, value: String(specsObj[k]).trim(), mono: false, highlight: false });
+    }
+  });
+  return entries;
+}
+
+function buildAssetQRPayload(a) {
+  if (!a) return '';
+  const catObj = (DB.assetCategories || []).find(c => c.id === a.category_id);
+  const locObj = (DB.assetLocations || []).find(l => l.id === a.location_id);
+  const lines = [
+    `Asset ID: ${a.asset_id || '-'}`,
+    `Name: ${a.item_name || '-'}`,
+    `Category: ${catObj ? (catObj.name_en || catObj.name || locName(catObj)) : (a.category_name || a.category_group || '-')}`
+  ];
+  getAssetSpecEntries(a).forEach(sp => {
+    lines.push(`${sp.labelEn}: ${sp.value}`);
+  });
+  if (a.purchase_date) lines.push(`Purchased: ${a.purchase_date}`);
+  if (Number(a.purchase_price || 0) > 0) lines.push(`Price: $${Number(a.purchase_price).toFixed(2)}`);
+  if (a.warranty_expiry) lines.push(`Warranty: ${a.warranty_expiry}`);
+  lines.push(`Condition: ${locAssetCondition(a.condition || 'good')}`);
+  lines.push(`Status: ${locAssetStatus(a.status || 'in_stock')}`);
+  lines.push(`Location: ${locObj ? locName(locObj) : (a.location_name || '-')}`);
+  lines.push(`Holder: ${a.current_holder_name || 'In Stock'}`);
+  return lines.join('\n');
+}
+
+function captureCurrentAssetDynamicInputs() {
+  if (!window._editingAssetSpecs) window._editingAssetSpecs = {};
+  document.querySelectorAll('[data-asset-spec-key]').forEach(el => {
+    const k = el.getAttribute('data-asset-spec-key');
+    if (k) window._editingAssetSpecs[k] = el.value;
+  });
+}
+
+function renderAssetDynamicFields(cat) {
+  const container = document.getElementById('assetDynamicSpecsContainer');
+  if (!container) return;
+  const km = currentLang === 'km';
+  if (!cat) {
+    container.innerHTML = '';
+    return;
+  }
+  const fields = getAssetFieldsForGroup(cat.group);
+  const saved = window._editingAssetSpecs || {};
+  const isVehicle = ['Truck & Tractor Head', 'Truck Head', 'Trailer & Chassis', 'Container Chassis', 'Heavy Equipment'].includes(cat.group);
+  const accentBox = isVehicle
+    ? 'border-2 border-amber-300 bg-amber-50/70 dark:bg-amber-950/20'
+    : 'border border-blue-200 bg-blue-50/40 dark:bg-slate-800/50';
+  const headingColor = isVehicle ? 'text-amber-900 dark:text-amber-200' : 'text-blue-900 dark:text-blue-200';
+  const groupLabel = getCatalogLabel(MASTER_CATALOGS.assetCategoryGroup, cat.group, cat.group || '');
+
+  container.innerHTML = `
+    <div class="p-4 rounded-xl ${accentBox}">
+      <h4 class="font-bold ${headingColor} mb-3 text-sm flex items-center gap-2">
+        <span>${cat.icon || '🔧'}</span>
+        <span>${km ? 'ព័ត៌មានជាក់ស្ដែងសម្រាប់' : 'Specifications for'}: ${escapeHtml(groupLabel)}</span>
+      </h4>
+      <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
+        ${fields.map(f => {
+          const val = saved[f.key] || '';
+          const cls = `input ${f.mono ? 'font-mono' : ''} ${f.highlight ? 'font-bold border-amber-400' : ''}`;
+          return `
+            <div>
+              <label class="text-xs font-semibold ${f.highlight ? 'text-amber-800 dark:text-amber-300' : 'text-slate-700 dark:text-slate-300'}">${escapeHtml(km ? f.labelKm : f.labelEn)}</label>
+              <input type="${f.type || 'text'}" data-asset-spec-key="${f.key}" id="a_spec_${f.key}" class="${cls}" value="${escapeHtml(val)}" placeholder="${escapeHtml(f.placeholder || '')}">
+            </div>
+          `;
+        }).join('')}
+      </div>
+    </div>
+  `;
+}
 
 function isVehicleAssetCategory(cat) {
   if (!cat) return false;
   const g = (cat.group || '').toLowerCase();
-  if (g === 'truck & tractor head' || g === 'trailer & chassis' || g === 'heavy equipment' || g === 'vehicle/operation') return true;
+  if (g === 'truck & tractor head' || g === 'truck head' || g === 'trailer & chassis' || g === 'container chassis' || g === 'heavy equipment' || g === 'vehicle/operation') return true;
   const txt = `${cat.code || ''} ${cat.name || ''} ${cat.name_km || ''} ${cat.name_en || ''}`.toLowerCase();
   return /truck|tractor|trailer|container|forklift|crane|loader|vehicle|car|bus|pickup|ឡាន|រថយន្ត|កុងតឺន័រ|រ៉ឺម៉ក|ស្ទូច/.test(txt);
 }
 
-function toggleVehicleSpecsSection(forceShow) {
-  const sec = document.getElementById('vehicleSpecsSection');
-  const chk = document.getElementById('a_show_vehicle');
-  if (!sec) return;
-  const hasVal = ['a_plate_no', 'a_chassis_no', 'a_engine_no', 'a_capacity'].some(id => (document.getElementById(id)?.value || '').trim());
-  const shouldShow = !!forceShow || !!chk?.checked || hasVal;
-  sec.classList.toggle('hidden', !shouldShow);
-  if (forceShow && chk) chk.checked = true;
-}
+function toggleVehicleSpecsSection() {}
 
 function updateAssetCategoryInfo() {
+  captureCurrentAssetDynamicInputs();
   const box = document.getElementById('assetCategoryDetailBox');
   const sel = document.getElementById('a_category');
   if (!box || !sel) return;
   const catId = +sel.value;
   const km = currentLang === 'km';
   if (!catId) {
-    box.innerHTML = `<div class="p-3 rounded-xl border border-dashed border-slate-300 bg-slate-50 text-xs text-slate-500 flex items-center gap-2"><span>💡</span><span>${km ? 'សូមជ្រើសរើសប្រភេទសម្ភារៈ ដើម្បីមើលព័ត៌មានលម្អិត តម្លៃមធ្យម ស្តុកបច្ចុប្បន្ន និងការណែនាំភ្លាមៗ។' : 'Select an asset category to instantly view live inventory stats, pricing, and specs guide.'}</span></div>`;
-    toggleVehicleSpecsSection(false);
+    box.innerHTML = `<div class="p-3 rounded-xl border border-dashed border-slate-300 bg-slate-50 text-xs text-slate-500 flex items-center gap-2"><span>💡</span><span>${km ? 'សូមជ្រើសរើសប្រភេទសម្ភារៈ ដើម្បីបង្ហាញប្រអប់ព័ត៌មានជាក់ស្ដែងដែលត្រូវបំពេញ តម្លៃមធ្យម និងស្តុកបច្ចុប្បន្ន។' : 'Select an asset category to show only the relevant specification fields, live stats, and pricing.'}</span></div>`;
+    renderAssetDynamicFields(null);
     return;
   }
   const cat = DB.assetCategories.find(c => c.id === catId);
-  if (!cat) { box.innerHTML = ''; toggleVehicleSpecsSection(false); return; }
-  toggleVehicleSpecsSection(isVehicleAssetCategory(cat));
+  if (!cat) {
+    box.innerHTML = '';
+    renderAssetDynamicFields(null);
+    return;
+  }
+
+  renderAssetDynamicFields(cat);
 
   const matchingAssets = (DB.assets || []).filter(a => a.category_id === catId || a.item_code === cat.code);
   const inUseCount = matchingAssets.filter(a => a.status === 'in_use').length;
@@ -12784,7 +15770,8 @@ function autoFillAssetFromCategory(catId) {
   }
   toast('✅ ' + (currentLang === 'km' ? 'បានបំពេញទិន្នន័យណែនាំរួចរាល់!' : 'Recommended details auto-filled!'));
 }
-// ✅ Save Asset
+
+// ✅ Save Asset (with Category-Specific Dynamic Specs)
 function saveAssetForm(e, id) {
   e.preventDefault();
 
@@ -12792,7 +15779,7 @@ function saveAssetForm(e, id) {
   const category = DB.assetCategories.find(c => c.id === categoryId);
 
   const name = document.getElementById('a_name').value.trim();
-  if (!name) {
+  if (!name || !category) {
     toast('❌ ' + t('fillRequired'), 'error');
     return;
   }
@@ -12803,19 +15790,28 @@ function saveAssetForm(e, id) {
   const holderId = +document.getElementById('a_holder').value || null;
   const holder = holderId ? DB.employees.find(e => e.id === holderId) : null;
 
+  const activeFields = getAssetFieldsForGroup(category.group);
+  const specs = {};
+  activeFields.forEach(f => {
+    const el = document.getElementById(`a_spec_${f.key}`);
+    const val = (el?.value || '').trim();
+    if (val) specs[f.key] = val;
+  });
+
   const data = {
     item_code: category?.code || '',
     item_name: name,
     category_id: categoryId || null,
     category_name: category ? locName(category) : '',
     category_group: category?.group || '',
-    brand: document.getElementById('a_brand').value.trim() || '',
-    model: document.getElementById('a_model').value.trim() || '',
-    serial_number: document.getElementById('a_serial').value.trim() || '',
-    plate_no: document.getElementById('a_plate_no')?.value.trim() || '',
-    chassis_no: document.getElementById('a_chassis_no')?.value.trim() || '',
-    engine_no: document.getElementById('a_engine_no')?.value.trim() || '',
-    vehicle_capacity: document.getElementById('a_capacity')?.value.trim() || '',
+    specs,
+    brand: specs.brand || '',
+    model: specs.model || '',
+    serial_number: specs.serial_number || specs.part_number || '',
+    plate_no: specs.plate_no || '',
+    chassis_no: specs.chassis_no || '',
+    engine_no: specs.engine_no || '',
+    vehicle_capacity: specs.vehicle_capacity || '',
     purchase_date: document.getElementById('a_purchase_date').value || '',
     purchase_price: +document.getElementById('a_price').value || 0,
     warranty_expiry: document.getElementById('a_warranty').value || '',
@@ -12866,6 +15862,7 @@ function saveAssetForm(e, id) {
     toast('✅ ' + t('addedMsg'));
   }
 
+  window._editingAssetSpecs = {};
   saveDB();
   closeModal();
   renderAssets();
@@ -12874,11 +15871,14 @@ function saveAssetForm(e, id) {
 function viewAsset(id) {
   const a = DB.assets.find(x => x.id === id);
   if (!a) return;
-
+  const km = currentLang === 'km';
   const statusObj = DB.assetStatuses.find(s => s.code === a.status) || { name: a.status, color: '#64748b' };
   const condObj = DB.assetConditions.find(c => c.code === a.condition) || { name: a.condition, color: '#64748b' };
   const catObj = DB.assetCategories.find(c => c.id === a.category_id);
   const locObj = DB.assetLocations.find(l => l.id === a.location_id);
+  const specEntries = getAssetSpecEntries(a);
+  const qrPayload = buildAssetQRPayload(a);
+  const qrHtml = generateQRCodeSVG(qrPayload, 112);
 
   const history = DB.assetHistory.filter(h => h.asset_id === id).reverse();
 
@@ -12887,44 +15887,52 @@ function viewAsset(id) {
   document.getElementById('modalTitle').textContent = `💼 ${a.item_name}`;
 
   document.getElementById('modalBody').innerHTML = `
-    <div class="p-4 bg-gradient-to-br from-blue-50 to-indigo-50 rounded-lg mb-4">
-      <div class="flex items-start gap-4">
-        <div class="w-16 h-16 bg-gradient-to-br from-blue-500 to-indigo-600 rounded-lg flex items-center justify-center text-white text-3xl">
-          💼
+    <div class="p-4 bg-gradient-to-br from-blue-50 to-indigo-50 rounded-xl border border-blue-100 mb-4">
+      <div class="flex flex-wrap items-center gap-4">
+        <div class="w-16 h-16 bg-gradient-to-br from-blue-500 to-indigo-600 rounded-xl flex items-center justify-center text-white text-3xl shrink-0">
+          ${catObj?.icon || '💼'}
         </div>
-        <div class="flex-1">
-          <h2 class="text-xl font-bold">${escapeHtml(a.item_name)}</h2>
-          <p class="text-sm text-blue-600 font-mono font-bold">${escapeHtml(a.asset_id)}</p>
+        <div class="flex-1 min-w-[180px]">
+          <h2 class="text-xl font-bold text-slate-900">${escapeHtml(a.item_name)}</h2>
+          <p class="text-sm text-blue-700 font-mono font-bold">${escapeHtml(a.asset_id)}</p>
           <div class="flex gap-2 mt-2 flex-wrap">
             <span class="badge" style="background: ${statusObj.color}20; color: ${statusObj.color};">${escapeHtml(locName(statusObj))}</span>
             <span class="badge" style="background: ${condObj.color}20; color: ${condObj.color};">${escapeHtml(locName(condObj))}</span>
             <span class="badge badge-blue">${escapeHtml(getCatalogLabel(MASTER_CATALOGS.assetCategoryGroup, a.category_group, a.category_group || ''))}</span>
           </div>
         </div>
+        <div class="flex flex-col items-center bg-white p-2 rounded-xl border border-slate-200 shadow-sm shrink-0">
+          <div class="w-[112px] h-[112px] flex items-center justify-center">${qrHtml}</div>
+          <div class="text-[10px] font-semibold text-slate-600 mt-1">📱 ${km ? 'ស្កេន QR សម្ភារៈ' : 'Scan Asset QR'}</div>
+        </div>
       </div>
     </div>
 
-    <div class="grid grid-cols-2 gap-4 mb-4">
+    <details class="mb-4 bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 text-xs">
+      <summary class="cursor-pointer font-semibold text-slate-700">📋 ${km ? 'មើលព័ត៌មានជាក់ស្ដែងដែលបង្កប់ក្នុង QR Code' : 'View QR Code Embedded Asset Data'}</summary>
+      <pre class="mt-2 p-2.5 bg-white border border-slate-200 rounded text-[11px] font-mono whitespace-pre-wrap break-all text-slate-700">${escapeHtml(qrPayload)}</pre>
+    </details>
+
+    <div class="grid grid-cols-1 md:grid-cols-2 gap-4 mb-4">
       <div class="p-3 border rounded-lg">
-        <h4 class="font-bold text-sm mb-2 text-blue-600">📋 ${t('empTabBasic')}</h4>
+        <h4 class="font-bold text-sm mb-2 text-blue-600">📋 ${km ? 'ព័ត៌មានជាក់ស្ដែងតាមប្រភេទ' : 'Category Specifications'}</h4>
         <div class="space-y-1 text-xs">
-          <div class="flex justify-between"><span class="text-slate-500">${t('assetCategory')}:</span><span class="font-medium">${escapeHtml(catObj ? locName(catObj) : (a.category_name || '-'))}</span></div>
-          <div class="flex justify-between"><span class="text-slate-500">Brand:</span><span class="font-medium">${escapeHtml(a.brand || '-')}</span></div>
-          <div class="flex justify-between"><span class="text-slate-500">Model:</span><span class="font-medium">${escapeHtml(a.model || '-')}</span></div>
-          <div class="flex justify-between"><span class="text-slate-500">${t('assetSerial')}:</span><span class="font-mono font-medium">${escapeHtml(a.serial_number || '-')}</span></div>
-          ${a.plate_no ? `<div class="flex justify-between"><span class="text-amber-700 font-semibold">🚛 ស្លាកលេខរថយន្ត:</span><span class="font-mono font-bold text-amber-800">${escapeHtml(a.plate_no)}</span></div>` : ''}
-          ${a.chassis_no ? `<div class="flex justify-between"><span class="text-slate-500">លេខតួ (Chassis):</span><span class="font-mono font-medium">${escapeHtml(a.chassis_no)}</span></div>` : ''}
-          ${a.engine_no ? `<div class="flex justify-between"><span class="text-slate-500">លេខម៉ាស៊ីន:</span><span class="font-mono font-medium">${escapeHtml(a.engine_no)}</span></div>` : ''}
-          ${a.vehicle_capacity ? `<div class="flex justify-between"><span class="text-slate-500">ទម្ងន់/ទំហំផ្ទុក:</span><span class="font-medium">${escapeHtml(a.vehicle_capacity)}</span></div>` : ''}
+          <div class="flex justify-between gap-2"><span class="text-slate-500">${t('assetCategory')}:</span><span class="font-medium text-right">${escapeHtml(catObj ? locName(catObj) : (a.category_name || '-'))}</span></div>
+          ${specEntries.length ? specEntries.map(sp => `
+            <div class="flex justify-between gap-2">
+              <span class="text-slate-500">${escapeHtml(km ? sp.labelKm : sp.labelEn)}:</span>
+              <span class="${sp.mono ? 'font-mono' : ''} ${sp.highlight ? 'font-bold text-amber-700' : 'font-medium'} text-right">${escapeHtml(sp.value)}</span>
+            </div>
+          `).join('') : `<div class="text-slate-400 italic py-1">${km ? 'មិនទាន់មានព័ត៌មានបច្ចេកទេស' : 'No specifications entered'}</div>`}
         </div>
       </div>
 
       <div class="p-3 border rounded-lg">
         <h4 class="font-bold text-sm mb-2 text-green-600">💰 ${t('assetPurchaseDate')}</h4>
         <div class="space-y-1 text-xs">
-          <div class="flex justify-between"><span class="text-slate-500">${t('assetPurchaseDate')}:</span><span class="font-medium">${a.purchase_date || '-'}</span></div>
-          <div class="flex justify-between"><span class="text-slate-500">${t('assetPurchasePrice')}:</span><span class="font-medium text-green-600">$${(a.purchase_price || 0).toFixed(2)}</span></div>
-          <div class="flex justify-between"><span class="text-slate-500">${t('assetWarranty')}:</span><span class="font-medium">${a.warranty_expiry || '-'}</span></div>
+          <div class="flex justify-between"><span class="text-slate-500">${t('assetPurchaseDate')}:</span><span class="font-medium">${escapeHtml(a.purchase_date || '-')}</span></div>
+          <div class="flex justify-between"><span class="text-slate-500">${t('assetPurchasePrice')}:</span><span class="font-medium text-green-600">$${Number(a.purchase_price || 0).toFixed(2)}</span></div>
+          <div class="flex justify-between"><span class="text-slate-500">${t('assetWarranty')}:</span><span class="font-medium">${escapeHtml(a.warranty_expiry || '-')}</span></div>
         </div>
       </div>
 
@@ -12944,7 +15952,7 @@ function viewAsset(id) {
       </div>
     </div>
     ${a.files && a.files.length > 0 ? `
-      <div class="mt-4">
+      <div class="mt-4 mb-4">
         <h4 class="font-bold text-sm mb-3">🖼️ ${t('empTabDocs')} (${a.files.length})</h4>
         <div class="grid grid-cols-2 md:grid-cols-4 gap-2">
           ${a.files.map(f => `
@@ -12976,7 +15984,7 @@ function viewAsset(id) {
 
     <div class="flex flex-wrap justify-between gap-2 mt-6 pt-4 border-t">
       <div class="flex gap-2">
-        <button onclick="printAssetTagPDF(${a.id})" class="btn btn-secondary">🏷️ ${currentLang === 'km' ? 'បោះពុម្ព QR Tag' : 'Print QR Tag'}</button>
+        <button onclick="printAssetTagPDF(${a.id})" class="btn btn-secondary">🏷️ ${km ? 'បោះពុម្ព QR Tag' : 'Print QR Tag'}</button>
         ${a.status === 'in_stock' ? `<button onclick="closeModal();openIssueModal(${a.id})" class="btn btn-success">📤 ${t('assetIssue')}</button>` : ''}
         ${a.status === 'in_use' ? `<button onclick="closeModal();openTransferModal(${a.id})" class="btn btn-warning">🔄 ${t('assetTransfer')}</button>` : ''}
       </div>
@@ -13537,7 +16545,7 @@ function exportAssetsReportExcel() {
   }
 
   const headerRow = [
-    t('assetCode'), t('assetName'), t('assetCategory'), 'Group', 'Brand', 'Model', t('assetSerial'),
+    t('assetCode'), t('assetName'), t('assetCategory'), 'Group', 'Brand', 'Model', t('assetSerial'), 'Plate No.', 'Category Specs',
     t('assetPurchaseDate'), t('assetPurchasePrice') + ' ($)', t('assetWarranty'),
     t('status'), t('assetCondition'), t('location'), t('assetHolder')
   ];
@@ -13550,6 +16558,8 @@ function exportAssetsReportExcel() {
     a.brand || '',
     a.model || '',
     a.serial_number || '',
+    a.plate_no || '',
+    getAssetSpecEntries(a).map(sp => `${sp.labelEn}: ${sp.value}`).join(' | '),
     a.purchase_date || '',
     (a.purchase_price || 0).toFixed(2),
     a.warranty_expiry || '',
@@ -13571,14 +16581,14 @@ function exportAssetsReportExcel() {
 
   const ws = XLSX.utils.aoa_to_sheet(wsData);
   ws['!cols'] = [
-    { wch: 12 }, { wch: 25 }, { wch: 18 }, { wch: 18 }, { wch: 12 }, { wch: 15 }, { wch: 15 },
-    { wch: 12 }, { wch: 12 }, { wch: 12 }, { wch: 14 }, { wch: 12 }, { wch: 20 }, { wch: 20 }
+    { wch: 12 }, { wch: 24 }, { wch: 18 }, { wch: 18 }, { wch: 12 }, { wch: 14 }, { wch: 16 }, { wch: 14 }, { wch: 30 },
+    { wch: 12 }, { wch: 12 }, { wch: 12 }, { wch: 14 }, { wch: 12 }, { wch: 18 }, { wch: 18 }
   ];
   ws['!merges'] = [
-    { s: { r: 0, c: 0 }, e: { r: 0, c: 13 } },
-    { s: { r: 1, c: 0 }, e: { r: 1, c: 13 } },
-    { s: { r: 2, c: 0 }, e: { r: 2, c: 13 } },
-    { s: { r: 3, c: 0 }, e: { r: 3, c: 13 } }
+    { s: { r: 0, c: 0 }, e: { r: 0, c: 15 } },
+    { s: { r: 1, c: 0 }, e: { r: 1, c: 15 } },
+    { s: { r: 2, c: 0 }, e: { r: 2, c: 15 } },
+    { s: { r: 3, c: 0 }, e: { r: 3, c: 15 } }
   ];
 
   const wb = XLSX.utils.book_new();
@@ -13716,7 +16726,7 @@ function exportAssetsReportPDF2() {
               <td class="name">${escapeHtml(a.item_name)}</td>
               <td>${escapeHtml(a.category_name)}</td>
               <td>${escapeHtml(a.brand || '')} ${escapeHtml(a.model || '')}</td>
-              <td>${escapeHtml(a.serial_number || '-')}</td>
+              <td>${escapeHtml([a.plate_no ? `Plate: ${a.plate_no}` : '', a.serial_number || ''].filter(Boolean).join(' / ') || '-')}</td>
               <td class="money">$${(a.purchase_price || 0).toFixed(2)}</td>
               <td>${escapeHtml(DB.assetStatuses.find(s => s.code === a.status)?.name || a.status)}</td>
               <td>${escapeHtml(a.location_name || '-')}</td>
@@ -16821,7 +19831,9 @@ function getFilteredReportEmployees() {
 }
 
 function renderReports() {
+  const isKm = currentLang === 'km';
   const range = getReportPeriodRange();
+  const rangeLabel = isKm ? range.labelKm : range.labelEn;
   const allReports = [
     { id: 'empMaster', group: 'hr', icon: '👥', name: 'បញ្ជីបុគ្គលិកសរុប', nameEn: 'Employee Master List', color: '#2563eb' },
     { id: 'nssfTax', group: 'hr', icon: '🧾', name: 'បុគ្គលិក ប.ស.ស & ប្រកាសពន្ធ', nameEn: 'NSSF & Tax Declaration', color: '#0891b2' },
@@ -16833,13 +19845,14 @@ function renderReports() {
     { id: 'contractsRep', group: 'hr', icon: '📝', name: 'កិច្ចសន្យាការងារ & កិច្ចព្រមព្រៀង', nameEn: 'Contracts Report', color: '#4f46e5' },
     { id: 'documentsRep', group: 'hr', icon: '📎', name: 'បណ្ណាល័យឯកសារ', nameEn: 'Documents Report', color: '#64748b' },
     { id: 'vehiclesRep', group: 'asset', icon: '🚚', name: 'រថយន្តដឹកជញ្ជូន & ជួសជុល', nameEn: 'Fleet & Vehicles Report', color: '#ea580c' },
+    { id: 'vehicleMaintRep', group: 'asset', icon: '🔧', name: 'ការថែទាំរថយន្ត', nameEn: 'Vehicle Maintenance Report', color: '#0f766e' },
     { id: 'assetRegister', group: 'asset', icon: '💼', name: 'បញ្ជីសម្ភារៈសរុប', nameEn: 'Asset Register', color: '#8b5cf6' },
     { id: 'assetByEmployee', group: 'asset', icon: '👤', name: 'សម្ភារៈតាមបុគ្គលិក', nameEn: 'Asset by Employee', color: '#ec4899' },
     { id: 'assetByDepartment', group: 'asset', icon: '🏛️', name: 'សម្ភារៈតាមផ្នែក', nameEn: 'Asset by Department', color: '#10b981' },
     { id: 'assetByLocation', group: 'asset', icon: '📍', name: 'សម្ភារៈតាមទីតាំង', nameEn: 'Asset by Location', color: '#f59e0b' },
     { id: 'issueReturn', group: 'asset', icon: '📤', name: 'ប្រគល់ និងប្រគល់ត្រឡប់សម្ភារៈ', nameEn: 'Asset Issue & Return', color: '#6366f1' },
     { id: 'lostDamaged', group: 'asset', icon: '⚠️', name: 'សម្ភារៈបាត់ / ខូចខាត', nameEn: 'Lost & Damaged Assets', color: '#ef4444' },
-    { id: 'repairCost', group: 'asset', icon: '🔧', name: 'ថ្លៃជួសជុលសម្ភារៈ', nameEn: 'Asset Repair Cost', color: '#f97316' },
+    { id: 'repairCost', group: 'asset', icon: '🛠️', name: 'ថ្លៃជួសជុលសម្ភារៈ', nameEn: 'Asset Repair Cost', color: '#f97316' },
     { id: 'warrantyExpiry', group: 'asset', icon: '🛡️', name: 'ការធានាសម្ភារៈផុតកំណត់', nameEn: 'Warranty Expiry', color: '#14b8a6' },
     { id: 'disposal', group: 'asset', icon: '🗑️', name: 'បោះបង់សម្ភារៈ', nameEn: 'Asset Disposal', color: '#475569' },
     { id: 'stockBalance', group: 'inv', icon: '📦', name: 'សមតុល្យស្តុកទំនិញ', nameEn: 'Stock Balance', color: '#3b82f6' },
@@ -16859,18 +19872,18 @@ function renderReports() {
     <div class="card space-y-5">
       <div class="flex flex-wrap justify-between items-start gap-3 pb-4 border-b">
         <div>
-          <h3 class="font-bold text-lg">📈 មជ្ឈមណ្ឌលរបាយការណ៍គ្រប់ផ្នែក (Enterprise Reports Center)</h3>
-          <p class="text-xs text-slate-500 mt-1">ទាញយកទិន្នន័យគ្រប់ផ្នែកតាម ប្រចាំថ្ងៃ សប្ដាហ៍ ខែ និងឆ្នាំ (Excel / PDF)</p>
+          <h3 class="font-bold text-lg">${isKm ? '📈 មជ្ឈមណ្ឌលរបាយការណ៍គ្រប់ផ្នែក (Enterprise Reports Center)' : '📈 Enterprise Reports Center'}</h3>
+          <p class="text-xs text-slate-500 mt-1">${isKm ? 'ទាញយកទិន្នន័យគ្រប់ផ្នែកតាម ប្រចាំថ្ងៃ សប្ដាហ៍ ខែ និងឆ្នាំ (Excel / PDF)' : 'Export data across all departments by day, week, month, or year (Excel / PDF)'}</p>
         </div>
-        <button onclick="exportAllReportsWorkbook()" class="btn btn-primary">📦 ទាញយក Excel សរុបគ្រប់ផ្នែក (All-in-One)</button>
+        <button onclick="exportAllReportsWorkbook()" class="btn btn-primary">${isKm ? '📦 ទាញយក Excel សរុបគ្រប់ផ្នែក (All-in-One)' : '📦 Export All-in-One Excel Workbook'}</button>
       </div>
 
       <div class="p-4 bg-slate-50 border rounded-xl flex flex-wrap items-center justify-between gap-3">
         <div class="flex flex-wrap gap-2">
-          <button onclick="setReportPeriodType('daily')" class="btn btn-sm ${repPeriodType==='daily'?'btn-primary':'btn-secondary'}">ប្រចាំថ្ងៃ</button>
-          <button onclick="setReportPeriodType('weekly')" class="btn btn-sm ${repPeriodType==='weekly'?'btn-primary':'btn-secondary'}">ប្រចាំសប្ដាហ៍</button>
-          <button onclick="setReportPeriodType('monthly')" class="btn btn-sm ${repPeriodType==='monthly'?'btn-primary':'btn-secondary'}">ប្រចាំខែ</button>
-          <button onclick="setReportPeriodType('yearly')" class="btn btn-sm ${repPeriodType==='yearly'?'btn-primary':'btn-secondary'}">ប្រចាំឆ្នាំ</button>
+          <button onclick="setReportPeriodType('daily')" class="btn btn-sm ${repPeriodType==='daily'?'btn-primary':'btn-secondary'}">${isKm ? 'ប្រចាំថ្ងៃ' : 'Daily'}</button>
+          <button onclick="setReportPeriodType('weekly')" class="btn btn-sm ${repPeriodType==='weekly'?'btn-primary':'btn-secondary'}">${isKm ? 'ប្រចាំសប្ដាហ៍' : 'Weekly'}</button>
+          <button onclick="setReportPeriodType('monthly')" class="btn btn-sm ${repPeriodType==='monthly'?'btn-primary':'btn-secondary'}">${isKm ? 'ប្រចាំខែ' : 'Monthly'}</button>
+          <button onclick="setReportPeriodType('yearly')" class="btn btn-sm ${repPeriodType==='yearly'?'btn-primary':'btn-secondary'}">${isKm ? 'ប្រចាំឆ្នាំ' : 'Yearly'}</button>
         </div>
         <div class="flex flex-wrap items-center gap-2">
           ${repPeriodType === 'daily' || repPeriodType === 'weekly'
@@ -16879,28 +19892,28 @@ function renderReports() {
             ? `<input type="month" class="input" style="width:165px;" value="${repMonthValue}" onchange="repMonthValue=this.value;renderReports()">`
             : `<input type="number" class="input" style="width:120px;" min="2020" max="2099" value="${repYearValue}" onchange="repYearValue=this.value;renderReports()">`}
           <select class="input" style="width:155px;" onchange="repNssfFilter=this.value;renderReports()">
-            <option value="" ${repNssfFilter===''?'selected':''}>ប.ស.ស (ទាំងអស់)</option>
-            <option value="has" ${repNssfFilter==='has'?'selected':''}>មាន ប.ស.ស</option>
-            <option value="none" ${repNssfFilter==='none'?'selected':''}>គ្មាន ប.ស.ស</option>
+            <option value="" ${repNssfFilter===''?'selected':''}>${isKm ? 'ប.ស.ស (ទាំងអស់)' : 'NSSF (All)'}</option>
+            <option value="has" ${repNssfFilter==='has'?'selected':''}>${isKm ? 'មាន ប.ស.ស' : 'Has NSSF'}</option>
+            <option value="none" ${repNssfFilter==='none'?'selected':''}>${isKm ? 'គ្មាន ប.ស.ស' : 'No NSSF'}</option>
           </select>
           <select class="input" style="width:175px;" onchange="repTaxFilter=this.value;renderReports()">
-            <option value="" ${repTaxFilter===''?'selected':''}>ប្រកាសពន្ធ (ទាំងអស់)</option>
-            <option value="has" ${repTaxFilter==='has'?'selected':''}>មានឈ្មោះប្រកាសពន្ធ</option>
-            <option value="none" ${repTaxFilter==='none'?'selected':''}>មិនទាន់ប្រកាសពន្ធ</option>
+            <option value="" ${repTaxFilter===''?'selected':''}>${isKm ? 'ប្រកាសពន្ធ (ទាំងអស់)' : 'Tax Filing (All)'}</option>
+            <option value="has" ${repTaxFilter==='has'?'selected':''}>${isKm ? 'មានឈ្មោះប្រកាសពន្ធ' : 'Tax Declared'}</option>
+            <option value="none" ${repTaxFilter==='none'?'selected':''}>${isKm ? 'មិនទាន់ប្រកាសពន្ធ' : 'Not Declared'}</option>
           </select>
-          <span class="text-xs font-medium text-blue-700 bg-blue-50 border border-blue-200 px-3 py-1.5 rounded-lg">📅 ${escapeHtml(range.labelKm)}</span>
+          <span class="text-xs font-medium text-blue-700 bg-blue-50 border border-blue-200 px-3 py-1.5 rounded-lg">📅 ${escapeHtml(rangeLabel)}</span>
         </div>
       </div>
 
       <div class="flex flex-wrap gap-2">
         ${[
-          ['all', `ទាំងអស់ (${allReports.length})`],
-          ['hr', 'ធនធានមនុស្ស & ច្បាប់'],
-          ['ops', 'វត្តមាន ច្បាប់ & ប្រាក់ខែ'],
-          ['fin', 'ថវិកា និងចំណាយ'],
-          ['asset', 'សម្ភារៈ & រថយន្ត'],
-          ['inv', 'ស្តុក អ្នកផ្គត់ផ្គង់ & PO'],
-          ['sys', 'ជូនដំណឹង & សវនកម្ម']
+          ['all', isKm ? `ទាំងអស់ (${allReports.length})` : `All (${allReports.length})`],
+          ['hr', isKm ? 'ធនធានមនុស្ស & ច្បាប់' : 'HR & Legal'],
+          ['ops', isKm ? 'វត្តមាន ច្បាប់ & ប្រាក់ខែ' : 'Attendance, Leave & Payroll'],
+          ['fin', isKm ? 'ថវិកា និងចំណាយ' : 'Budget & Expense'],
+          ['asset', isKm ? 'សម្ភារៈ & រថយន្ត' : 'Assets & Vehicles'],
+          ['inv', isKm ? 'ស្តុក អ្នកផ្គត់ផ្គង់ & PO' : 'Inventory, Suppliers & PO'],
+          ['sys', isKm ? 'ជូនដំណឹង & សវនកម្ម' : 'Alerts & Audit']
         ].map(([k, lbl]) => `<button onclick="repGroupFilter='${k}';renderReports()" class="btn btn-sm ${repGroupFilter===k?'btn-primary':'btn-secondary'}">${lbl}</button>`).join('')}
       </div>
 
@@ -16910,13 +19923,13 @@ function renderReports() {
             <div class="flex items-start gap-3">
               <div class="w-11 h-11 rounded-lg flex items-center justify-center text-xl flex-shrink-0" style="background: ${r.color}18;">${r.icon}</div>
               <div class="flex-1 min-w-0">
-                <h4 class="font-bold text-sm text-slate-800">${r.name}</h4>
-                <p class="text-xs text-slate-500 mt-0.5">${r.nameEn}</p>
-                <div class="text-[11px] text-slate-400 mt-1">${escapeHtml(range.labelKm)}</div>
+                <h4 class="font-bold text-sm text-slate-800">${escapeHtml(isKm ? r.name : r.nameEn)}</h4>
+                <p class="text-xs text-slate-500 mt-0.5">${escapeHtml(isKm ? r.nameEn : r.name)}</p>
+                <div class="text-[11px] text-slate-400 mt-1">${escapeHtml(rangeLabel)}</div>
               </div>
             </div>
             <div class="flex gap-2 mt-3 pt-3 border-t">
-              <button onclick="previewReport('${r.id}')" class="btn btn-primary btn-sm">👁️ ${currentLang === 'km' ? 'មើល' : 'Preview'}</button>
+              <button onclick="previewReport('${r.id}')" class="btn btn-primary btn-sm">👁️ ${isKm ? 'មើល' : 'Preview'}</button>
               <button onclick="runReport('${r.id}', 'excel')" class="flex-1 btn btn-secondary btn-sm">📊 Excel</button>
               <button onclick="runReport('${r.id}', 'pdf')" class="flex-1 btn btn-secondary btn-sm">📕 PDF</button>
             </div>
@@ -16949,6 +19962,7 @@ function runReport(reportId, format = 'pdf') {
     return existingMap[reportId][format]();
   }
 
+  const isKm = currentLang === 'km';
   const builders = {
     empMaster: () => {
       const rows = getFilteredReportEmployees();
@@ -16957,12 +19971,14 @@ function runReport(reportId, format = 'pdf') {
         titleEn: `Employee Master Report - ${range.labelEn}`,
         file: `Employees_${range.fileTag}`,
         stats: [
-          { label: 'បុគ្គលិកសរុប', value: rows.length, color: '#1e40af' },
-          { label: 'កំពុងធ្វើការ', value: rows.filter(e => e.status === 'active').length, color: '#16a34a' },
-          { label: 'មានធនាគារ', value: rows.filter(e => e.bank_name || e.bank_account).length, color: '#059669' },
-          { label: 'មានឡាន/ស្លាកលេខ', value: rows.filter(e => e.car_name || e.plate_no).length, color: '#d97706' }
+          { label: isKm ? 'បុគ្គលិកសរុប' : 'Total Employees', value: rows.length, color: '#1e40af' },
+          { label: isKm ? 'កំពុងធ្វើការ' : 'Active', value: rows.filter(e => e.status === 'active').length, color: '#16a34a' },
+          { label: isKm ? 'មានធនាគារ' : 'With Bank Info', value: rows.filter(e => e.bank_name || e.bank_account).length, color: '#059669' },
+          { label: isKm ? 'មានឡាន/ស្លាកលេខ' : 'With Vehicle/Plate', value: rows.filter(e => e.car_name || e.plate_no).length, color: '#d97706' }
         ],
-        headers: ['អត្តលេខ', 'ឈ្មោះ', 'ថ្ងៃខែឆ្នាំកំណើត', 'ផ្នែក', 'មុខតំណែង', 'ធនាគារ', 'លេខគណនី', 'ឈ្មោះឡាន', 'ស្លាកលេខរថយន្ត', 'ថ្ងៃចូលធ្វើការ', 'អាយុកាលការងារ', 'ប.ស.ស', 'ប្រកាសពន្ធ', 'ស្ថានភាព'],
+        headers: isKm
+          ? ['អត្តលេខ', 'ឈ្មោះ', 'ថ្ងៃខែឆ្នាំកំណើត', 'ផ្នែក', 'មុខតំណែង', 'ធនាគារ', 'លេខគណនី', 'ឈ្មោះឡាន', 'ស្លាកលេខរថយន្ត', 'ថ្ងៃចូលធ្វើការ', 'អាយុកាលការងារ', 'ប.ស.ស', 'ប្រកាសពន្ធ', 'ស្ថានភាព']
+          : ['Emp ID', 'Name', 'DOB', 'Department', 'Position', 'Bank', 'Bank Account', 'Vehicle Name', 'Plate No.', 'Hire Date', 'Tenure', 'NSSF', 'Tax Filing', 'Status'],
         rows: rows.map(e => [
           e.employee_id || e.code,
           e.full_name,
@@ -16975,8 +19991,8 @@ function runReport(reportId, format = 'pdf') {
           e.plate_no || '-',
           e.hire_date || '-',
           calculateYearsOfService(e.hire_date),
-          hasEmpNssf(e) ? (getEmpNssfNo(e) || 'មាន') : 'គ្មាន',
-          hasEmpTax(e) ? (e.tax_name || e.tax_tin || 'ប្រកាសពន្ធ') : 'មិនទាន់',
+          hasEmpNssf(e) ? (getEmpNssfNo(e) || (isKm ? 'មាន' : 'Yes')) : (isKm ? 'គ្មាន' : 'No'),
+          hasEmpTax(e) ? (e.tax_name || e.tax_tin || (isKm ? 'ប្រកាសពន្ធ' : 'Declared')) : (isKm ? 'មិនទាន់' : 'Pending'),
           e.status
         ])
       };
@@ -16988,24 +20004,28 @@ function runReport(reportId, format = 'pdf') {
         titleEn: `NSSF & Tax Declaration Report - ${range.labelEn}`,
         file: `NSSF_Tax_${range.fileTag}`,
         stats: [
-          { label: 'មាន ប.ស.ស', value: rows.filter(hasEmpNssf).length, color: '#0891b2' },
-          { label: 'គ្មាន ប.ស.ស', value: rows.filter(e => !hasEmpNssf(e)).length, color: '#dc2626' },
-          { label: 'ប្រកាសពន្ធ', value: rows.filter(hasEmpTax).length, color: '#d97706' },
-          { label: 'មិនទាន់ប្រកាស', value: rows.filter(e => !hasEmpTax(e)).length, color: '#64748b' }
+          { label: isKm ? 'មាន ប.ស.ស' : 'Has NSSF', value: rows.filter(hasEmpNssf).length, color: '#0891b2' },
+          { label: isKm ? 'គ្មាន ប.ស.ស' : 'No NSSF', value: rows.filter(e => !hasEmpNssf(e)).length, color: '#dc2626' },
+          { label: isKm ? 'ប្រកាសពន្ធ' : 'Tax Declared', value: rows.filter(hasEmpTax).length, color: '#d97706' },
+          { label: isKm ? 'មិនទាន់ប្រកាស' : 'Not Declared', value: rows.filter(e => !hasEmpTax(e)).length, color: '#64748b' }
         ],
-        headers: ['កូដ', 'ឈ្មោះបុគ្គលិក', 'ថ្ងៃខែឆ្នាំកំណើត', 'ផ្នែក', 'អាយុកាលការងារ', 'មាន ប.ស.ស', 'លេខ ប.ស.ស', 'ប្រកាសពន្ធ', 'ឈ្មោះប្រកាសពន្ធ', 'លេខ TIN', 'បន្ទុក(ប្ដី/ប្រពន្ធ/កូន)'],
+        headers: isKm
+          ? ['កូដ', 'ឈ្មោះបុគ្គលិក', 'ថ្ងៃខែឆ្នាំកំណើត', 'ផ្នែក', 'អាយុកាលការងារ', 'មាន ប.ស.ស', 'លេខ ប.ស.ស', 'ប្រកាសពន្ធ', 'ឈ្មោះប្រកាសពន្ធ', 'លេខ TIN', 'បន្ទុក(ប្ដី/ប្រពន្ធ/កូន)']
+          : ['Code', 'Employee Name', 'DOB', 'Department', 'Tenure', 'Has NSSF', 'NSSF No.', 'Tax Filing', 'Tax Name', 'TIN', 'Dependents'],
         rows: rows.map(e => [
           e.code,
           e.full_name,
           e.date_of_birth || '-',
           getDeptName(e.department_id),
           calculateYearsOfService(e.hire_date),
-          hasEmpNssf(e) ? 'មាន' : 'គ្មាន',
+          hasEmpNssf(e) ? (isKm ? 'មាន' : 'Yes') : (isKm ? 'គ្មាន' : 'No'),
           getEmpNssfNo(e) || '-',
-          hasEmpTax(e) ? 'មាន' : 'គ្មាន',
+          hasEmpTax(e) ? (isKm ? 'មាន' : 'Yes') : (isKm ? 'គ្មាន' : 'No'),
           e.tax_name || '-',
           e.tax_tin || '-',
-          `${e.tax_spouse ? 'មានប្ដី/ប្រពន្ធ' : 'គ្មាន'} / កូន ${e.tax_children || 0}`
+          isKm
+            ? `${e.tax_spouse ? 'មានប្ដី/ប្រពន្ធ' : 'គ្មាន'} / កូន ${e.tax_children || 0}`
+            : `${e.tax_spouse ? 'Spouse' : 'No Spouse'} / ${e.tax_children || 0} Children`
         ])
       };
     },
@@ -17014,11 +20034,11 @@ function runReport(reportId, format = 'pdf') {
       titleEn: `Organization & Positions - ${range.labelEn}`,
       file: `Organization_${range.fileTag}`,
       stats: [
-        { label: 'សាខា', value: DB.branches.length, color: '#1e40af' },
-        { label: 'ផ្នែក', value: DB.departments.length, color: '#7c3aed' },
-        { label: 'មុខតំណែង', value: DB.positions.length, color: '#059669' }
+        { label: isKm ? 'សាខា' : 'Branches', value: DB.branches.length, color: '#1e40af' },
+        { label: isKm ? 'ផ្នែក' : 'Departments', value: DB.departments.length, color: '#7c3aed' },
+        { label: isKm ? 'មុខតំណែង' : 'Positions', value: DB.positions.length, color: '#059669' }
       ],
-      headers: ['ផ្នែក', 'សាខា', 'ចំនួនបុគ្គលិកសកម្ម', 'ចំនួនមុខតំណែង'],
+      headers: isKm ? ['ផ្នែក', 'សាខា', 'ចំនួនបុគ្គលិកសកម្ម', 'ចំនួនមុខតំណែង'] : ['Department', 'Branch', 'Active Staff', 'Positions'],
       rows: DB.departments.map(d => [
         locName(d),
         locName(DB.branches.find(b => b.id === d.branch_id)) || '-',
@@ -17028,18 +20048,23 @@ function runReport(reportId, format = 'pdf') {
     }),
     attendanceRep: () => {
       const rows = (DB.attendance || []).filter(a => inReportPeriod(a.work_date, 'period'));
+      const stTxt = s => s === 'present' ? t('stPresent') : s === 'late' ? t('stLate') : s === 'mission' ? t('stMission') : s === 'early_leave' ? t('stEarlyLeave') : s === 'overtime' ? t('stOvertime') : s === 'absent' ? t('stAbsent') : s;
       return {
         titleKm: `របាយការណ៍វត្តមានបុគ្គលិក (${range.labelKm})`,
         titleEn: `Attendance Report - ${range.labelEn}`,
         file: `Attendance_${range.fileTag}`,
         stats: [
-          { label: 'សរុបកំណត់ត្រា', value: rows.length, color: '#1e40af' },
-          { label: 'មកធ្វើការ', value: rows.filter(a => a.status === 'present').length, color: '#16a34a' },
-          { label: 'យឺត', value: rows.filter(a => a.status === 'late').length, color: '#d97706' },
-          { label: 'អវត្តមាន', value: rows.filter(a => a.status === 'absent').length, color: '#dc2626' }
+          { label: isKm ? 'សរុបកំណត់ត្រា' : 'Total Records', value: rows.length, color: '#1e40af' },
+          { label: t('stPresent'), value: rows.filter(a => a.status === 'present').length, color: '#16a34a' },
+          { label: t('stLate'), value: rows.filter(a => a.status === 'late').length, color: '#d97706' },
+          { label: t('stMission'), value: rows.filter(a => a.status === 'mission').length, color: '#0f766e' },
+          { label: t('stEarlyLeave'), value: rows.filter(a => a.status === 'early_leave').length, color: '#ea580c' },
+          { label: t('stAbsent'), value: rows.filter(a => a.status === 'absent').length, color: '#dc2626' }
         ],
-        headers: ['កាលបរិច្ឆេទ', 'បុគ្គលិក', 'ម៉ោងចូល', 'ម៉ោងចេញ', 'យឺត (នាទី)', 'ស្ថានភាព'],
-        rows: rows.map(a => [a.work_date, getEmpName(a.employee_id), a.check_in || '-', a.check_out || '-', a.late_minutes || 0, a.status])
+        headers: isKm
+          ? ['កាលបរិច្ឆេទ', 'បុគ្គលិក', 'ម៉ោងចូល', 'ម៉ោងចេញ', 'យឺត (នាទី)', 'OT (នាទី)', 'ស្ថានភាព', 'កំណត់ចំណាំ']
+          : ['Date', 'Employee', 'Check In', 'Check Out', 'Late (min)', 'OT (min)', 'Status', 'Note'],
+        rows: rows.map(a => [a.work_date, getEmpName(a.employee_id), a.check_in || '-', a.check_out || '-', a.late_minutes || 0, a.overtime_minutes || 0, stTxt(a.status), a.note || '-'])
       };
     },
     leaveRep: () => {
@@ -17049,11 +20074,11 @@ function runReport(reportId, format = 'pdf') {
         titleEn: `Leave Report - ${range.labelEn}`,
         file: `Leaves_${range.fileTag}`,
         stats: [
-          { label: 'សរុបសំណើ', value: rows.length, color: '#1e40af' },
-          { label: 'អនុម័ត', value: rows.filter(l => l.status === 'approved').length, color: '#16a34a' },
-          { label: 'រង់ចាំ', value: rows.filter(l => l.status === 'pending').length, color: '#d97706' }
+          { label: isKm ? 'សរុបសំណើ' : 'Total Requests', value: rows.length, color: '#1e40af' },
+          { label: isKm ? 'អនុម័ត' : 'Approved', value: rows.filter(l => l.status === 'approved').length, color: '#16a34a' },
+          { label: isKm ? 'រង់ចាំ' : 'Pending', value: rows.filter(l => l.status === 'pending').length, color: '#d97706' }
         ],
-        headers: ['កូដ', 'បុគ្គលិក', 'ចាប់ពីថ្ងៃ', 'ដល់ថ្ងៃ', 'ចំនួនថ្ងៃ', 'មូលហេតុ', 'ស្ថានភាព'],
+        headers: isKm ? ['កូដ', 'បុគ្គលិក', 'ចាប់ពីថ្ងៃ', 'ដល់ថ្ងៃ', 'ចំនួនថ្ងៃ', 'មូលហេតុ', 'ស្ថានភាព'] : ['Code', 'Employee', 'Start Date', 'End Date', 'Days', 'Reason', 'Status'],
         rows: rows.map(l => [l.code, getEmpName(l.employee_id), l.start_date, l.end_date, l.total_days, l.reason || '-', l.status])
       };
     },
@@ -17069,11 +20094,13 @@ function runReport(reportId, format = 'pdf') {
         titleEn: `Payroll Summary - ${range.labelEn}`,
         file: `Payroll_${range.fileTag}`,
         stats: [
-          { label: 'ចំនួនបុគ្គលិក', value: rows.length, color: '#1e40af' },
-          { label: 'ពន្ធសរុប ($)', value: '$' + totalTax.toFixed(2), color: '#d97706' },
-          { label: 'ប្រាក់ខែសុទ្ធសរុប ($)', value: '$' + totalNet.toFixed(2), color: '#16a34a' }
+          { label: isKm ? 'ចំនួនបុគ្គលិក' : 'Employees', value: rows.length, color: '#1e40af' },
+          { label: isKm ? 'ពន្ធសរុប ($)' : 'Total Tax ($)', value: '$' + totalTax.toFixed(2), color: '#d97706' },
+          { label: isKm ? 'ប្រាក់ខែសុទ្ធសរុប ($)' : 'Total Net ($)', value: '$' + totalNet.toFixed(2), color: '#16a34a' }
         ],
-        headers: ['ខែ/ឆ្នាំ', 'បុគ្គលិក', 'ធនាគារ', 'លេខគណនី', 'ប្រាក់គោល ($)', 'ប.ស.ស ($)', 'ពន្ធ ($)', 'ប្រាក់សុទ្ធ ($)', 'ស្ថានភាព'],
+        headers: isKm
+          ? ['ខែ/ឆ្នាំ', 'បុគ្គលិក', 'ធនាគារ', 'លេខគណនី', 'ប្រាក់គោល ($)', 'ប.ស.ស ($)', 'ពន្ធ ($)', 'ប្រាក់សុទ្ធ ($)', 'ស្ថានភាព']
+          : ['Month/Year', 'Employee', 'Bank', 'Account No.', 'Base ($)', 'NSSF ($)', 'Tax ($)', 'Net ($)', 'Status'],
         rows: rows.map(p => {
           const emp = DB.employees.find(x => x.id === p.employee_id);
           return [`${p.period_month}/${p.period_year}`, getEmpName(p.employee_id), emp?.bank_name || '-', emp?.bank_account || '-', (+p.base_salary || 0).toFixed(2), (+p.nssf_employee || 0).toFixed(2), (+p.tax_amount || 0).toFixed(2), (+p.net_salary || 0).toFixed(2), p.status];
@@ -17086,32 +20113,36 @@ function runReport(reportId, format = 'pdf') {
       const dmgCount = rows.filter(d => d.incident_type === 'damaged').length;
       const totalDed = rows.reduce((s, d) => s + (+d.deduction_amount || 0), 0);
       const activeMonthly = rows.filter(d => d.status === 'deducting').reduce((s, d) => s + (+d.monthly_deduction || 0), 0);
-      const stLabel = (st) => st === 'settled' ? 'ទូទាត់រួច (Settled)' : st === 'deducting' ? 'កំពុងកាត់ (Deducting)' : st === 'cancelled' ? 'បោះបង់' : 'រង់ចាំ';
+      const stLabel = (st) => isKm
+        ? (st === 'settled' ? 'ទូទាត់រួច (Settled)' : st === 'deducting' ? 'កំពុងកាត់ (Deducting)' : st === 'cancelled' ? 'បោះបង់' : 'រង់ចាំ')
+        : (st === 'settled' ? 'Settled' : st === 'deducting' ? 'Deducting' : st === 'cancelled' ? 'Cancelled' : 'Pending');
       return {
         titleKm: `របាយការណ៍កាត់លុយបុគ្គលិក បាត់/ខូចសម្ភារៈ (${range.labelKm})`,
         titleEn: `Employee Salary Deductions - ${range.labelEn}`,
         file: `Salary_Deductions_${range.fileTag}`,
         stats: [
-          { label: 'ករណីកាត់លុយសរុប', value: rows.length, color: '#1e40af' },
-          { label: 'បាត់ / ខូចខាត', value: `${lostCount} / ${dmgCount}`, color: '#ea580c' },
-          { label: 'ទឹកប្រាក់កាត់សរុប ($)', value: '$' + totalDed.toFixed(2), color: '#dc2626' },
-          { label: 'កាត់ប្រចាំខែសកម្ម ($)', value: '$' + activeMonthly.toFixed(2), color: '#7c3aed' }
+          { label: isKm ? 'ករណីកាត់លុយសរុប' : 'Total Cases', value: rows.length, color: '#1e40af' },
+          { label: isKm ? 'បាត់ / ខូចខាត' : 'Lost / Damaged', value: `${lostCount} / ${dmgCount}`, color: '#ea580c' },
+          { label: isKm ? 'ទឹកប្រាក់កាត់សរុប ($)' : 'Total Deduction ($)', value: '$' + totalDed.toFixed(2), color: '#dc2626' },
+          { label: isKm ? 'កាត់ប្រចាំខែសកម្ម ($)' : 'Active Monthly ($)', value: '$' + activeMonthly.toFixed(2), color: '#7c3aed' }
         ],
-        headers: ['កូដ', 'បុគ្គលិក', 'ផ្នែក', 'ស្លាកលេខរថយន្ត', 'សម្ភារៈ', 'ប្រភេទ', 'រយៈពេលប្រើ', 'តម្លៃដើម ($)', 'អត្រា (%)', 'កាត់សរុប ($)', 'កាត់/ខែ ($)', 'ចំនួនខែ', 'កាត់ប្រាក់ខែ', 'ស្ថានភាព', 'ថ្ងៃកើតហេតុ', 'មូលហេតុ'],
+        headers: isKm
+          ? ['កូដ', 'បុគ្គលិក', 'ផ្នែក', 'ស្លាកលេខរថយន្ត', 'សម្ភារៈ', 'ប្រភេទ', 'រយៈពេលប្រើ', 'តម្លៃដើម ($)', 'អត្រា (%)', 'កាត់សរុប ($)', 'កាត់/ខែ ($)', 'ចំនួនខែ', 'កាត់ប្រាក់ខែ', 'ស្ថានភាព', 'ថ្ងៃកើតហេតុ', 'មូលហេតុ']
+          : ['Code', 'Employee', 'Department', 'Plate No.', 'Asset', 'Type', 'Usage Duration', 'Original ($)', 'Rate (%)', 'Total Ded ($)', 'Monthly ($)', 'Months', 'Payroll Mode', 'Status', 'Incident Date', 'Reason'],
         rows: rows.map(d => [
           d.code,
           `${d.employee_code ? d.employee_code + ' · ' : ''}${d.employee_name}`,
           d.department_name || '-',
           d.plate_no || '-',
           `${d.asset_code ? d.asset_code + ' · ' : ''}${d.asset_name}`,
-          d.incident_type === 'lost' ? 'ធ្វើបាត់ (Lost)' : 'ធ្វើខូច (Damaged)',
-          `${d.usage_months || 0} ខែ (${d.usage_days || 0} ថ្ងៃ)`,
+          d.incident_type === 'lost' ? (isKm ? 'ធ្វើបាត់ (Lost)' : 'Lost') : (isKm ? 'ធ្វើខូច (Damaged)' : 'Damaged'),
+          isKm ? `${d.usage_months || 0} ខែ (${d.usage_days || 0} ថ្ងៃ)` : `${d.usage_months || 0} mo (${d.usage_days || 0} d)`,
           (+d.original_price || 0).toFixed(2),
           `${+d.charge_percent || 0}%`,
           (+d.deduction_amount || 0).toFixed(2),
           (+d.monthly_deduction || 0).toFixed(2),
           d.installment_months || 1,
-          d.apply_to_payroll ? 'ស្វ័យប្រវត្តិ' : 'ផ្ទាល់',
+          d.apply_to_payroll ? (isKm ? 'ស្វ័យប្រវត្តិ' : 'Auto') : (isKm ? 'ផ្ទាល់' : 'Direct'),
           stLabel(d.status),
           d.incident_date || '-',
           d.reason || '-'
@@ -17125,10 +20156,10 @@ function runReport(reportId, format = 'pdf') {
         titleEn: `Contracts Report - ${range.labelEn}`,
         file: `Contracts_${range.fileTag}`,
         stats: [
-          { label: 'កិច្ចសន្យាសរុប', value: rows.length, color: '#1e40af' },
-          { label: 'សកម្ម', value: rows.filter(c => c.status === 'active').length, color: '#16a34a' }
+          { label: isKm ? 'កិច្ចសន្យាសរុប' : 'Total Contracts', value: rows.length, color: '#1e40af' },
+          { label: isKm ? 'សកម្ម' : 'Active', value: rows.filter(c => c.status === 'active').length, color: '#16a34a' }
         ],
-        headers: ['កូដ', 'ចំណងជើង', 'ប្រភេទ', 'ភាគី', 'ថ្ងៃចាប់ផ្ដើម', 'ថ្ងៃបញ្ចប់', 'តម្លៃ ($)', 'ស្ថានភាព'],
+        headers: isKm ? ['កូដ', 'ចំណងជើង', 'ប្រភេទ', 'ភាគី', 'ថ្ងៃចាប់ផ្ដើម', 'ថ្ងៃបញ្ចប់', 'តម្លៃ ($)', 'ស្ថានភាព'] : ['Code', 'Title', 'Type', 'Party', 'Start Date', 'End Date', 'Value ($)', 'Status'],
         rows: rows.map(c => [c.code, c.title, c.type, c.party || '-', c.start_date || '-', c.end_date || '-', (+c.value || 0).toFixed(2), c.status])
       };
     },
@@ -17138,8 +20169,8 @@ function runReport(reportId, format = 'pdf') {
         titleKm: `របាយការណ៍ឯកសារ (${range.labelKm})`,
         titleEn: `Documents Report - ${range.labelEn}`,
         file: `Documents_${range.fileTag}`,
-        stats: [{ label: 'ឯកសារសរុប', value: rows.length, color: '#1e40af' }],
-        headers: ['កូដ', 'ចំណងជើង', 'ឈ្មោះឯកសារ', 'ប្រភេទ', 'ទំហំ'],
+        stats: [{ label: isKm ? 'ឯកសារសរុប' : 'Total Documents', value: rows.length, color: '#1e40af' }],
+        headers: isKm ? ['កូដ', 'ចំណងជើង', 'ឈ្មោះឯកសារ', 'ប្រភេទ', 'ទំហំ'] : ['Code', 'Title', 'File Name', 'Category', 'Size'],
         rows: rows.map(d => [d.code, d.title, d.file_name || '-', d.category || d.type || '-', d.size || '-'])
       };
     },
@@ -17151,19 +20182,65 @@ function runReport(reportId, format = 'pdf') {
         titleEn: `Vehicles Report - ${range.labelEn}`,
         file: `Vehicles_${range.fileTag}`,
         stats: [
-          { label: 'កំណត់ត្រាសរុប', value: rows.length, color: '#1e40af' },
-          { label: 'ចំណាយជួសជុល ($)', value: '$' + totalCost.toFixed(2), color: '#dc2626' }
+          { label: isKm ? 'កំណត់ត្រាសរុប' : 'Total Records', value: rows.length, color: '#1e40af' },
+          { label: isKm ? 'ចំណាយជួសជុល ($)' : 'Repair Cost ($)', value: '$' + totalCost.toFixed(2), color: '#dc2626' }
         ],
-        headers: ['ស្លាកលេខ', 'ប្រភេទរថយន្ត', 'អ្នកបើកបរ', 'កាលបរិច្ឆេទ', 'ប្រភេទថែទាំ', 'គីឡូម៉ែត្រ', 'ថ្លៃចំណាយ ($)', 'ស្ថានភាព'],
-        rows: rows.map(v => [v.plate_no, v.vehicle_type || '-', v.driver_name || '-', v.maintenance_date || '-', v.maint_type || '-', v.odometer || 0, (+v.cost || 0).toFixed(2), v.status])
+        headers: isKm
+          ? ['ស្លាកលេខ', 'ប្រភេទរថយន្ត', 'អ្នកបើកបរ', 'កាលបរិច្ឆេទ', 'ប្រភេទថែទាំ', 'គីឡូម៉ែត្រ', 'ថ្លៃចំណាយ ($)', 'ស្ថានភាព']
+          : ['Plate No.', 'Vehicle Type', 'Driver', 'Date', 'Maintenance Type', 'Odometer (km)', 'Cost ($)', 'Status'],
+        rows: rows.map(v => [
+          v.plate_no,
+          v.vehicle_type ? getCatalogLabel(MASTER_CATALOGS.truckType, v.vehicle_type) : '-',
+          v.driver_name || '-',
+          v.maintenance_date || '-',
+          v.maint_type ? getCatalogLabel(MASTER_CATALOGS.vehicleMaintenanceType, v.maint_type) : '-',
+          v.odometer || 0,
+          (+v.cost || 0).toFixed(2),
+          getCatalogLabel(MASTER_CATALOGS.vehicleStatus, normalizeVehicleStatus(v.status)) || v.status
+        ])
+      };
+    },
+    vehicleMaintRep: () => {
+      const allV = DB.vehicles || [];
+      const rows = allV.filter(v => inReportPeriod(v.maintenance_date, 'period'));
+      const goodCnt = rows.filter(v => normalizeVehicleStatus(v.status) === 'good').length;
+      const issueCnt = rows.filter(v => ['minor_issue', 'broken', 'in_maintenance'].includes(normalizeVehicleStatus(v.status))).length;
+      const totalCost = rows.reduce((s, v) => s + (+v.cost || 0), 0);
+      return {
+        titleKm: `របាយការណ៍ការថែទាំរថយន្ត (${range.labelKm})`,
+        titleEn: `Vehicle Maintenance Report - ${range.labelEn}`,
+        file: `Vehicle_Maintenance_${range.fileTag}`,
+        stats: [
+          { label: isKm ? 'កំណត់ត្រាថែទាំសរុប' : 'Maintenance Records', value: rows.length, color: '#0f766e' },
+          { label: isKm ? 'ស្ថានភាពល្អ' : 'Good Condition', value: goodCnt, color: '#16a34a' },
+          { label: isKm ? 'មានបញ្ហា / កំពុងជួសជុល' : 'Issues / Repairing', value: issueCnt, color: '#ea580c' },
+          { label: isKm ? 'ចំណាយថែទាំសរុប ($)' : 'Total Cost ($)', value: '$' + totalCost.toFixed(2), color: '#dc2626' }
+        ],
+        headers: isKm
+          ? ['កាលបរិច្ឆេទ', 'ស្លាកលេខ', 'ប្រភេទរថយន្ត', 'អ្នកបើកបរ', 'ប្រភេទថែទាំ', 'គីឡូម៉ែត្រ (km)', 'បញ្ហា / កំណត់ចំណាំ', 'ថ្លៃចំណាយ ($)', 'ស្ថានភាព']
+          : ['Date', 'Plate No.', 'Vehicle Type', 'Driver', 'Maintenance Type', 'Odometer (km)', 'Issue / Note', 'Cost ($)', 'Status'],
+        rows: rows.map(v => {
+          const stObj = getCatalogItem(MASTER_CATALOGS.vehicleStatus, normalizeVehicleStatus(v.status));
+          return [
+            v.maintenance_date || '-',
+            v.plate_no || '-',
+            v.vehicle_type ? getCatalogLabel(MASTER_CATALOGS.truckType, v.vehicle_type) : '-',
+            v.driver_name || '-',
+            v.maint_type ? getCatalogLabel(MASTER_CATALOGS.vehicleMaintenanceType, v.maint_type) : '-',
+            v.odometer ? Number(v.odometer).toLocaleString() : '0',
+            v.note || '-',
+            (+v.cost || 0).toFixed(2),
+            stObj ? locName(stObj) : (v.status || '-')
+          ];
+        })
       };
     },
     suppliersRep: () => ({
       titleKm: `បញ្ជីអ្នកផ្គត់ផ្គង់ (${range.labelKm})`,
       titleEn: `Suppliers Directory - ${range.labelEn}`,
       file: `Suppliers_${range.fileTag}`,
-      stats: [{ label: 'អ្នកផ្គត់ផ្គង់សរុប', value: (DB.suppliers || []).length, color: '#0d9488' }],
-      headers: ['កូដ', 'ឈ្មោះ', 'ទូរស័ព្ទ', 'អ៊ីមែល', 'អាសយដ្ឋាន', 'ស្ថានភាព'],
+      stats: [{ label: isKm ? 'អ្នកផ្គត់ផ្គង់សរុប' : 'Total Suppliers', value: (DB.suppliers || []).length, color: '#0d9488' }],
+      headers: isKm ? ['កូដ', 'ឈ្មោះ', 'ទូរស័ព្ទ', 'អ៊ីមែល', 'អាសយដ្ឋាន', 'ស្ថានភាព'] : ['Code', 'Name', 'Phone', 'Email', 'Address', 'Status'],
       rows: (DB.suppliers || []).map(s => [s.code, s.name || locName(s), s.phone || '-', s.email || '-', s.address || '-', s.status || 'active'])
     }),
     purchaseOrdersRep: () => {
@@ -17174,10 +20251,10 @@ function runReport(reportId, format = 'pdf') {
         titleEn: `Purchase Orders - ${range.labelEn}`,
         file: `PurchaseOrders_${range.fileTag}`,
         stats: [
-          { label: 'ចំនួន PO', value: rows.length, color: '#1e40af' },
-          { label: 'ទឹកប្រាក់សរុប ($)', value: '$' + total.toFixed(2), color: '#16a34a' }
+          { label: isKm ? 'ចំនួន PO' : 'Total POs', value: rows.length, color: '#1e40af' },
+          { label: isKm ? 'ទឹកប្រាក់សរុប ($)' : 'Total Amount ($)', value: '$' + total.toFixed(2), color: '#16a34a' }
         ],
-        headers: ['លេខ PO', 'អ្នកផ្គត់ផ្គង់', 'ចំនួនមុខ', 'ទឹកប្រាក់ ($)', 'ថ្ងៃរំពឹងទទួល', 'ស្ថានភាព'],
+        headers: isKm ? ['លេខ PO', 'អ្នកផ្គត់ផ្គង់', 'ចំនួនមុខ', 'ទឹកប្រាក់ ($)', 'ថ្ងៃរំពឹងទទួល', 'ស្ថានភាព'] : ['PO No.', 'Supplier', 'Items', 'Total ($)', 'Expected Date', 'Status'],
         rows: rows.map(p => [p.code, (DB.suppliers.find(s => s.id === p.supplier_id)?.name || '-'), p.items || 0, (+p.total || 0).toFixed(2), p.expected_date || '-', p.status])
       };
     },
@@ -17189,12 +20266,12 @@ function runReport(reportId, format = 'pdf') {
         titleEn: `Budget vs Actual Report - ${range.labelEn}`,
         file: `Budget_vs_Actual_${range.fileTag}`,
         stats: [
-          { label: 'ផែនការថវិកាសកម្ម', value: plans.length, color: '#0f766e' },
-          { label: 'ថវិកាសរុប ($)', value: '$' + overall.totalAllocated.toFixed(2), color: '#1e40af' },
-          { label: 'ចំណាយជាក់ស្ដែង ($)', value: '$' + overall.totalSpent.toFixed(2), color: '#d97706' },
-          { label: 'នៅសល់ ($)', value: '$' + overall.remaining.toFixed(2), color: overall.remaining < 0 ? '#dc2626' : '#16a34a' }
+          { label: isKm ? 'ផែនការថវិកាសកម្ម' : 'Active Plans', value: plans.length, color: '#0f766e' },
+          { label: isKm ? 'ថវិកាសរុប ($)' : 'Allocated ($)', value: '$' + overall.totalAllocated.toFixed(2), color: '#1e40af' },
+          { label: isKm ? 'ចំណាយជាក់ស្ដែង ($)' : 'Actual Spent ($)', value: '$' + overall.totalSpent.toFixed(2), color: '#d97706' },
+          { label: isKm ? 'នៅសល់ ($)' : 'Remaining ($)', value: '$' + overall.remaining.toFixed(2), color: overall.remaining < 0 ? '#dc2626' : '#16a34a' }
         ],
-        headers: ['កូដ', 'ឈ្មោះផែនការ', 'ប្រភេទ', 'រយៈពេល', 'ថវិកាអនុញ្ញាត ($)', 'ចំណាយជាក់ស្ដែង ($)', 'នៅសល់ ($)', 'ភាគរយ (%)'],
+        headers: isKm ? ['កូដ', 'ឈ្មោះផែនការ', 'ប្រភេទ', 'រយៈពេល', 'ថវិកាអនុញ្ញាត ($)', 'ចំណាយជាក់ស្ដែង ($)', 'នៅសល់ ($)', 'ភាគរយ (%)'] : ['Code', 'Plan Title', 'Category', 'Period', 'Allocated ($)', 'Spent ($)', 'Remaining ($)', 'Usage (%)'],
         rows: plans.map(b => {
           const s = computeBudgetActualBreakdown(b);
           return [b.code, b.title, getBudgetCategoryLabel(b.category), `${b.period_type} (${b.period_value})`, Number(b.allocated_amount || 0).toFixed(2), s.spent.toFixed(2), s.remaining.toFixed(2), s.pct.toFixed(1) + '%'];
@@ -17208,11 +20285,11 @@ function runReport(reportId, format = 'pdf') {
         titleEn: `Active System Alerts Report`,
         file: `System_Alerts_${new Date().toISOString().split('T')[0]}`,
         stats: [
-          { label: 'សរុបការជូនដំណឹង', value: alerts.length, color: '#1e40af' },
-          { label: 'បន្ទាន់', value: alerts.filter(a => a.severity === 'critical').length, color: '#dc2626' },
-          { label: 'ព្រមាន', value: alerts.filter(a => a.severity === 'warning').length, color: '#d97706' }
+          { label: isKm ? 'សរុបការជូនដំណឹង' : 'Total Alerts', value: alerts.length, color: '#1e40af' },
+          { label: isKm ? 'បន្ទាន់' : 'Critical', value: alerts.filter(a => a.severity === 'critical').length, color: '#dc2626' },
+          { label: isKm ? 'ព្រមាន' : 'Warning', value: alerts.filter(a => a.severity === 'warning').length, color: '#d97706' }
         ],
-        headers: ['កម្រិត', 'ប្រភេទ', 'ចំណងជើង', 'ព័ត៌មានលម្អិត', 'ស្ថានភាព'],
+        headers: isKm ? ['កម្រិត', 'ប្រភេទ', 'ចំណងជើង', 'ព័ត៌មានលម្អិត', 'ស្ថានភាព'] : ['Severity', 'Category', 'Title', 'Details', 'Status'],
         rows: alerts.map(a => [a.severity.toUpperCase(), a.category, a.title, a.desc, a.isRead ? 'Read' : 'Unread'])
       };
     },
@@ -17222,8 +20299,8 @@ function runReport(reportId, format = 'pdf') {
         titleKm: `របាយការណ៍សវនកម្មប្រព័ន្ធ (${range.labelKm})`,
         titleEn: `Audit Trail Report - ${range.labelEn}`,
         file: `AuditLogs_${range.fileTag}`,
-        stats: [{ label: 'សកម្មភាពសរុប', value: rows.length, color: '#334155' }],
-        headers: ['កាលបរិច្ឆេទ', 'អ្នកប្រើប្រាស់', 'ផ្នែក', 'សកម្មភាព', 'ការពិពណ៌នា'],
+        stats: [{ label: isKm ? 'សកម្មភាពសរុប' : 'Total Activities', value: rows.length, color: '#334155' }],
+        headers: isKm ? ['កាលបរិច្ឆេទ', 'អ្នកប្រើប្រាស់', 'ផ្នែក', 'សកម្មភាព', 'ការពិពណ៌នា'] : ['Date/Time', 'User', 'Module', 'Action', 'Description'],
         rows: rows.slice(0, 300).map(a => [String(a.created_at || '').slice(0, 19).replace('T', ' '), getUserName(a.user_id) || '-', a.module, a.action, a.description || '-'])
       };
     }
@@ -17232,8 +20309,8 @@ function runReport(reportId, format = 'pdf') {
   window._lastReportBuilders = builders;
 
   const rep = builders[reportId]?.();
-  if (!rep) return toast('❌ មិនមានទិន្នន័យ', 'error');
-  if (!rep.rows.length) return toast(`❌ គ្មានទិន្នន័យសម្រាប់ ${range.labelKm}`, 'error');
+  if (!rep) return toast('❌ ' + t('empNoData'), 'error');
+  if (!rep.rows.length) return toast(isKm ? `❌ គ្មានទិន្នន័យសម្រាប់ ${range.labelKm}` : `❌ No data for ${range.labelEn}`, 'error');
 
   if (format === 'excel') {
     const excelData = rep.rows.map(r => {
@@ -17248,6 +20325,7 @@ function runReport(reportId, format = 'pdf') {
 }
 
 function exportAllReportsWorkbook() {
+  const isKm = currentLang === 'km';
   const range = getReportPeriodRange();
   const wb = XLSX.utils.book_new();
   const addSheet = (name, rows) => {
@@ -17256,20 +20334,21 @@ function exportAllReportsWorkbook() {
   };
   const filteredEmps = getFilteredReportEmployees();
   addSheet('Employees', filteredEmps.map(e => ({ Code: e.code, Name: e.full_name, DOB: e.date_of_birth || '', Dept: getDeptName(e.department_id), BankName: e.bank_name || '', BankAccount: e.bank_account || '', CarName: e.car_name || '', PlateNo: e.plate_no || '', ServiceDuration: calculateYearsOfService(e.hire_date), NSSF: hasEmpNssf(e) ? (getEmpNssfNo(e) || 'Yes') : 'No', TaxDeclared: hasEmpTax(e) ? (e.tax_name || e.tax_tin || 'Yes') : 'No', Status: e.status })));
-  addSheet('Attendance', (DB.attendance || []).filter(a => inReportPeriod(a.work_date, 'period')).map(a => ({ Date: a.work_date, Employee: getEmpName(a.employee_id), CheckIn: a.check_in || '', CheckOut: a.check_out || '', Status: a.status })));
+  addSheet('Attendance', (DB.attendance || []).filter(a => inReportPeriod(a.work_date, 'period')).map(a => ({ Date: a.work_date, Employee: getEmpName(a.employee_id), CheckIn: a.check_in || '', CheckOut: a.check_out || '', LateMin: a.late_minutes || 0, OTMin: a.overtime_minutes || 0, Status: a.status, Note: a.note || '' })));
   addSheet('Leaves', (DB.leaves || []).filter(l => inReportPeriod(l.start_date || l.created_at, 'period')).map(l => ({ Code: l.code, Employee: getEmpName(l.employee_id), Start: l.start_date, End: l.end_date, Days: l.total_days, Status: l.status })));
   addSheet('Payroll', (DB.payrolls || []).filter(p => inReportPeriod(`${p.period_year}-${String(p.period_month).padStart(2,'0')}-15`, 'period')).map(p => { const emp = DB.employees.find(x => x.id === p.employee_id); return { Month: `${p.period_month}/${p.period_year}`, Employee: getEmpName(p.employee_id), BankName: emp?.bank_name || '', BankAccount: emp?.bank_account || '', Base: p.base_salary, NSSF: p.nssf_employee, Tax: p.tax_amount, Net: p.net_salary }; }));
   addSheet('SalaryDeductions', (DB.employeeDeductions || []).filter(d => inReportPeriod(d.incident_date || d.created_at, 'period')).map(d => ({ Code: d.code, EmployeeCode: d.employee_code || '', Employee: d.employee_name, Department: d.department_name || '', PlateNo: d.plate_no || '', AssetCode: d.asset_code || '', Asset: d.asset_name, Type: d.incident_type, UsageMonths: d.usage_months, OriginalPrice: d.original_price, ChargePct: d.charge_percent, DeductionAmount: d.deduction_amount, MonthlyDeduction: d.monthly_deduction, Months: d.installment_months, PayrollAuto: d.apply_to_payroll ? 'Yes' : 'No', Status: d.status, IncidentDate: d.incident_date, Reason: d.reason || '' })));
   addSheet('Contracts', (DB.contracts || []).filter(c => inReportPeriod(c.start_date || c.created_at, 'asof')).map(c => ({ Code: c.code, Title: c.title, Party: c.party, Start: c.start_date, End: c.end_date, Status: c.status })));
   addSheet('Assets', (DB.assets || []).filter(a => inReportPeriod(a.purchase_date || a.created_at, 'asof')).map(a => ({ Code: a.asset_id, Item: a.item_name, Category: a.category_name, Holder: a.current_holder_name || '', Price: a.purchase_price, Status: a.status })));
-  addSheet('Vehicles', (DB.vehicles || []).filter(v => inReportPeriod(v.maintenance_date, 'period')).map(v => ({ Plate: v.plate_no, Driver: v.driver_name, Date: v.maintenance_date, Cost: v.cost, Status: v.status })));
+  addSheet('Vehicles', (DB.vehicles || []).filter(v => inReportPeriod(v.maintenance_date, 'period')).map(v => ({ Plate: v.plate_no, Type: v.vehicle_type ? getCatalogLabel(MASTER_CATALOGS.truckType, v.vehicle_type) : '', Driver: v.driver_name, Date: v.maintenance_date, MaintenanceType: v.maint_type ? getCatalogLabel(MASTER_CATALOGS.vehicleMaintenanceType, v.maint_type) : '', Cost: v.cost, Status: v.status })));
+  addSheet('VehicleMaintenance', (DB.vehicles || []).filter(v => inReportPeriod(v.maintenance_date, 'period')).map(v => ({ Date: v.maintenance_date || '', PlateNo: v.plate_no || '', VehicleType: v.vehicle_type ? getCatalogLabel(MASTER_CATALOGS.truckType, v.vehicle_type) : '', Driver: v.driver_name || '', MaintenanceType: v.maint_type ? getCatalogLabel(MASTER_CATALOGS.vehicleMaintenanceType, v.maint_type) : '', OdometerKm: v.odometer || 0, IssueNote: v.note || '', CostUSD: (+v.cost || 0), Status: normalizeVehicleStatus(v.status) })));
   addSheet('Inventory', (DB.inventory || []).map(i => ({ Code: i.code, Name: locName(i), Qty: i.quantity, UnitPrice: i.unit_price, Total: (i.quantity || 0) * (i.unit_price || 0) })));
   addSheet('PurchaseOrders', (DB.purchaseOrders || []).filter(p => inReportPeriod(p.created_at || p.expected_date, 'period')).map(p => ({ Code: p.code, Total: p.total, Expected: p.expected_date, Status: p.status })));
   addSheet('Budgets', (DB.budgets || []).map(b => { const s = computeBudgetActualBreakdown(b); return { Code: b.code, Title: b.title, Category: b.category, Period: `${b.period_type}:${b.period_value}`, Allocated: b.allocated_amount, Spent: s.spent, Remaining: s.remaining, Pct: s.pct.toFixed(1)+'%' }; }));
   addSheet('Expenses', (DB.expenses || []).filter(x => inReportPeriod(x.expense_date || x.created_at, 'period')).map(x => ({ Code: x.code, Title: x.title, Category: x.category, Date: x.expense_date, Amount: x.amount, Vendor: x.vendor || '' })));
   addSheet('AuditLogs', (DB.auditLogs || []).filter(a => inReportPeriod(a.created_at, 'period')).map(a => ({ Date: a.created_at, Module: a.module, Action: a.action, Description: a.description })));
   XLSX.writeFile(wb, `SOKAN_All_Reports_${range.fileTag}.xlsx`);
-  toast('✅ ទាញយករបាយការណ៍សរុបរួចរាល់!');
+  toast(isKm ? '✅ ទាញយករបាយការណ៍សរុបរួចរាល់!' : '✅ All-in-One Excel workbook downloaded!');
 }
 // =====================================================
 // ✅ 1. STOCK BALANCE REPORT
@@ -18587,14 +21666,15 @@ function statusBadge(status) {
   const m = {
     active: 'badge-green', present: 'badge-green', approved: 'badge-green', paid: 'badge-green', received: 'badge-green', normal: 'badge-green',
     probation: 'badge-yellow', pending: 'badge-yellow', late: 'badge-yellow', partial_received: 'badge-yellow', low: 'badge-yellow', reserved: 'badge-yellow',
-    on_leave: 'badge-blue', in_use: 'badge-blue', in_stock: 'badge-blue', ordered: 'badge-blue', in_transfer: 'badge-blue',
+    on_leave: 'badge-blue', in_use: 'badge-blue', in_stock: 'badge-blue', ordered: 'badge-blue', in_transfer: 'badge-blue', mission: 'badge-purple', overtime: 'badge-purple',
+    early_leave: 'badge-yellow',
     absent: 'badge-red', rejected: 'badge-red', terminated: 'badge-red', maintenance: 'badge-red', under_repair: 'badge-red', damaged: 'badge-red', cancelled: 'badge-red', lost: 'badge-red', expired: 'badge-red', out: 'badge-red',
     resigned: 'badge-gray', inactive: 'badge-gray', draft: 'badge-gray', retired: 'badge-gray', disposed: 'badge-gray'
   };
   const labelKeys = {
     active: 'stActive', inactive: 'stInactive', probation: 'stProbation', on_leave: 'stOnLeave',
     pending: 'stPending', approved: 'stApproved', rejected: 'stRejected',
-    present: 'stPresent', late: 'stLate', absent: 'stAbsent', paid: 'stPaid',
+    present: 'stPresent', late: 'stLate', absent: 'stAbsent', mission: 'stMission', early_leave: 'stEarlyLeave', overtime: 'stOvertime', paid: 'stPaid',
     draft: 'stDraft', ordered: 'stOrdered', partial_received: 'stPartialReceived', received: 'stReceived',
     in_stock: 'stInStock', in_use: 'stInUse', in_transfer: 'stInTransfer',
     maintenance: 'stMaintenance', under_repair: 'stMaintenance', reserved: 'stReserved',
@@ -18715,6 +21795,7 @@ document.addEventListener('DOMContentLoaded', () => {
   applyCompanyLogo();
   initDarkMode();
   initLanguage();
+  if (typeof initSearchableSelects === 'function') initSearchableSelects();
   const savedSession = sessionStorage.getItem(SESSION_KEY);
   const lastActivity = parseInt(sessionStorage.getItem(ACTIVITY_KEY) || 0);
   const elapsed = Date.now() - lastActivity;
@@ -18751,6 +21832,23 @@ document.addEventListener('DOMContentLoaded', () => {
   setInterval(() => { if (currentUser) saveDB(); }, 5 * 60 * 1000);
   window.addEventListener('beforeunload', () => { if (currentUser) saveDB(); });
   setInterval(() => { if (currentUser) updateBadges(); }, 30000);
+
+  function handleAppHashRoute() {
+    const h = String(window.location.hash || '');
+    const searchParams = new URLSearchParams(window.location.search || '');
+    if (h.startsWith('#att-checkin') || searchParams.get('att_checkin') === '1') {
+      const qs = h.includes('?') ? h.split('?')[1] : '';
+      const hashParams = new URLSearchParams(qs);
+      const act = hashParams.get('act') || searchParams.get('act') || 'check_in';
+      const empCode = hashParams.get('emp') || searchParams.get('emp') || '';
+      openAttendanceKiosk(act, empCode);
+    } else if (h.startsWith('#emp-profile=')) {
+      const empCode = decodeURIComponent(h.replace('#emp-profile=', ''));
+      if (currentUser) openQRProfileScannerModal(findEmployeeByScanInput(empCode)?.id || null);
+    }
+  }
+  handleAppHashRoute();
+  window.addEventListener('hashchange', handleAppHashRoute);
 });
 // =====================================================
 // ✅ MOBILE SIDEBAR TOGGLE
@@ -19509,33 +22607,33 @@ function renderQuickSearchDetail() {
     const a = DB.assets.find(x => x.id === _qsSelected.id);
     if (!a) return;
     const cat = DB.assetCategories.find(c => c.id === a.category_id);
-    const guide = ASSET_GROUP_SPECS_GUIDE[a.category_group] || ASSET_GROUP_SPECS_GUIDE['Office Equipment'];
+    const specEntries = getAssetSpecEntries(a);
+    const qrPayload = buildAssetQRPayload(a);
+    const qrHtml = generateQRCodeSVG(qrPayload, 96);
     det.innerHTML = `
       <div class="space-y-4">
         <div class="flex items-start justify-between gap-3">
-          <div>
+          <div class="min-w-0">
             <div class="font-mono text-xs font-bold text-blue-600">${escapeHtml(a.asset_id)}</div>
             <h3 class="text-lg font-bold">${escapeHtml(a.item_name)}</h3>
-            <div class="text-xs text-slate-500">${escapeHtml(cat ? locName(cat) : (a.category_name || ''))} · ${escapeHtml(a.brand || '-')} ${escapeHtml(a.model || '')}</div>
+            <div class="text-xs text-slate-500">${escapeHtml(cat ? locName(cat) : (a.category_name || ''))} · ${escapeHtml(getCatalogLabel(MASTER_CATALOGS.assetCategoryGroup, a.category_group, a.category_group || ''))}</div>
+            <div class="flex gap-1.5 flex-wrap mt-2">
+              <span class="badge badge-blue">${escapeHtml(locAssetStatus(a.status))}</span>
+              <span class="badge badge-gray">${escapeHtml(locAssetCondition(a.condition || 'good'))}</span>
+            </div>
           </div>
-          <div class="flex gap-1.5 flex-wrap">
-            <span class="badge badge-blue">${escapeHtml(locAssetStatus(a.status))}</span>
-            <span class="badge badge-gray">${escapeHtml(locAssetCondition(a.condition || 'good'))}</span>
+          <div class="p-1.5 bg-white border border-slate-200 rounded-lg shrink-0 text-center">
+            <div class="w-[96px] h-[96px] flex items-center justify-center">${qrHtml}</div>
+            <div class="text-[9px] text-slate-500 mt-0.5">QR Code</div>
           </div>
         </div>
         <div class="grid grid-cols-2 gap-2.5 text-xs bg-white p-3 rounded-xl border">
-          <div><span class="text-slate-500">Serial No:</span> <b class="font-mono">${escapeHtml(a.serial_number || '-')}</b></div>
-          ${a.plate_no ? `<div><span class="text-amber-700 font-semibold">🚛 ស្លាកលេខ:</span> <b class="font-mono text-amber-800">${escapeHtml(a.plate_no)}</b></div>` : ''}
+          ${specEntries.map(sp => `<div><span class="text-slate-500">${escapeHtml(km ? sp.labelKm : sp.labelEn)}:</span> <b class="${sp.mono ? 'font-mono' : ''} ${sp.highlight ? 'text-amber-800' : ''}">${escapeHtml(sp.value)}</b></div>`).join('')}
           <div><span class="text-slate-500">${t('location')}:</span> <b>${escapeHtml(a.location_name || '-')}</b></div>
           <div><span class="text-slate-500">${t('assetHolder')}:</span> <b>${escapeHtml(a.current_holder_name || '-')}</b></div>
           <div><span class="text-slate-500">${t('assetPurchasePrice')}:</span> <b class="text-emerald-700">$${Number(a.purchase_price || 0).toFixed(2)}</b></div>
-          <div><span class="text-slate-500">${t('assetPurchaseDate')}:</span> <b>${a.purchase_date || '-'}</b></div>
-          <div><span class="text-slate-500">${t('assetWarranty')}:</span> <b>${a.warranty_expiry || '-'}</b></div>
-        </div>
-        <div class="p-3 rounded-xl bg-blue-50 border border-blue-200 text-xs">
-          <div class="font-bold text-blue-800 mb-1">📋 ${km ? 'ព័ត៌មានបច្ចេកទេស & ការត្រួតពិនិត្យ' : 'Specs & Inspection'}</div>
-          <div class="text-slate-700">${escapeHtml(km ? guide.specsKm : guide.specsEn)}</div>
-          <div class="text-slate-500 mt-1">🔍 ${escapeHtml(km ? guide.inspectionKm : guide.inspectionEn)}</div>
+          <div><span class="text-slate-500">${t('assetPurchaseDate')}:</span> <b>${escapeHtml(a.purchase_date || '-')}</b></div>
+          <div><span class="text-slate-500">${t('assetWarranty')}:</span> <b>${escapeHtml(a.warranty_expiry || '-')}</b></div>
         </div>
         <div class="flex flex-wrap gap-2 pt-2 border-t">
           <button onclick="viewAsset(${a.id})" class="btn btn-primary btn-sm">👁️ ${t('view')}</button>
@@ -19586,35 +22684,43 @@ document.addEventListener('keydown', function(e) {
 function printAssetTagPDF(assetId) {
   const a = DB.assets.find(x => x.id === assetId);
   if (!a) return;
-  const qrText = encodeURIComponent(`${a.asset_id} | ${a.item_name} | Plate:${a.plate_no || 'N/A'} | SN:${a.serial_number || 'N/A'} | Holder:${a.current_holder_name || 'Stock'}`);
-  const qrUrl = `https://api.qrserver.com/v1/create-qr-code/?size=160x160&data=${qrText}`;
+  const specEntries = getAssetSpecEntries(a);
+  const qrPayload = buildAssetQRPayload(a);
+  const qrHtml = generateQRCodeSVG(qrPayload, 130);
+  const catObj = DB.assetCategories.find(c => c.id === a.category_id);
   const w = window.open('', '_blank');
   if (!w) return toast('❌ Popup blocked', 'error');
   w.document.write(`
-    <!DOCTYPE html><html lang="km"><head><meta charset="UTF-8"><title>Asset Tag - ${escapeHtml(a.asset_id)}</title>
-    <link href="https://fonts.googleapis.com/css2?family=Kantumruy+Pro:wght@600;700&display=swap" rel="stylesheet">
+    <!DOCTYPE html><html lang="km"><head><meta charset="UTF-8"><title>Asset QR Tag - ${escapeHtml(a.asset_id)}</title>
+    <link href="https://fonts.googleapis.com/css2?family=Kantumruy+Pro:wght@500;600;700&display=swap" rel="stylesheet">
     <style>
-      body { font-family: 'Kantumruy Pro', sans-serif; display:flex; flex-direction:column; align-items:center; justify-content:center; min-height:100vh; margin:0; background:#f8fafc; }
-      .tag { width: 340px; border: 2px solid #0f172a; border-radius: 12px; padding: 14px; background: #fff; display:flex; gap:12px; align-items:center; }
-      .qr { width: 96px; height: 96px; border: 1px solid #cbd5e1; border-radius: 8px; }
+      body { font-family: 'Kantumruy Pro', sans-serif; display:flex; flex-direction:column; align-items:center; justify-content:center; min-height:100vh; margin:0; background:#f8fafc; padding:16px; }
+      .tag { width: 420px; max-width: 100%; border: 2px solid #0f172a; border-radius: 12px; padding: 14px; background: #fff; display:flex; gap:14px; align-items:flex-start; }
+      .qr { width: 132px; height: 132px; border: 1px solid #cbd5e1; border-radius: 8px; padding:3px; background:#fff; flex-shrink:0; display:flex; align-items:center; justify-content:center; }
+      .qr svg, .qr img { width:100%; height:100%; display:block; }
       .meta { flex:1; min-width:0; font-size:11px; line-height:1.5; }
-      .code { font-family: monospace; font-size: 15px; font-weight: 700; color: #1d4ed8; }
-      @media print { .no-print { display:none; } body { background:#fff; } }
+      .code { font-family: monospace; font-size: 16px; font-weight: 700; color: #1d4ed8; }
+      .row { display:flex; gap:4px; border-bottom:1px dashed #e2e8f0; padding:1px 0; }
+      .row span { color:#64748b; flex-shrink:0; }
+      .row b { color:#0f172a; word-break:break-word; }
+      @media print { .no-print { display:none !important; } body { background:#fff; padding:0; } }
     </style></head><body>
       <div class="tag">
-        <img class="qr" src="${qrUrl}" alt="QR">
+        <div class="qr">${qrHtml}</div>
         <div class="meta">
-          <div style="font-size:10px;color:#64748b;font-weight:700;">${escapeHtml(DB.settings.companyNameEn || 'SOKAN TRANSPORT')}</div>
+          <div style="font-size:10px;color:#1e40af;font-weight:700;">${escapeHtml(DB.settings.companyNameEn || 'SOKAN TRANSPORT')}</div>
           <div class="code">${escapeHtml(a.asset_id)}</div>
-          <div style="font-weight:700;font-size:12px;">${escapeHtml(a.item_name)}</div>
-          ${a.plate_no ? `<div>Plate: <b style="color:#b45309;font-family:monospace;">${escapeHtml(a.plate_no)}</b></div>` : ''}
-          <div>S/N: <b>${escapeHtml(a.serial_number || '-')}</b></div>
-          <div>Loc: <b>${escapeHtml(a.location_name || '-')}</b></div>
+          <div style="font-weight:700;font-size:13px;margin-bottom:3px;">${escapeHtml(a.item_name)}</div>
+          <div class="row"><span>ប្រភេទ:</span><b>${escapeHtml(catObj ? locName(catObj) : (a.category_name || '-'))}</b></div>
+          ${specEntries.slice(0, 5).map(sp => `<div class="row"><span>${escapeHtml(sp.labelEn)}:</span><b style="${sp.highlight ? 'color:#b45309;' : ''}${sp.mono ? 'font-family:monospace;' : ''}">${escapeHtml(sp.value)}</b></div>`).join('')}
+          <div class="row"><span>ទីតាំង:</span><b>${escapeHtml(a.location_name || '-')}</b></div>
+          <div class="row"><span>អ្នកកាន់:</span><b>${escapeHtml(a.current_holder_name || 'In Stock')}</b></div>
+          <div class="row"><span>ស្ថានភាព:</span><b>${escapeHtml(locAssetStatus(a.status || 'in_stock'))}</b></div>
         </div>
       </div>
       <div class="no-print" style="margin-top:16px;display:flex;gap:8px;">
-        <button onclick="window.print()" style="padding:10px 20px;background:#1d4ed8;color:#fff;border:none;border-radius:8px;cursor:pointer;font-weight:600;">🖨️ Print Tag</button>
-        <button onclick="window.close()" style="padding:10px 20px;background:#64748b;color:#fff;border:none;border-radius:8px;cursor:pointer;">Close</button>
+        <button onclick="window.print()" style="padding:10px 20px;background:#1d4ed8;color:#fff;border:none;border-radius:8px;cursor:pointer;font-weight:600;">🖨️ បោះពុម្ព QR Tag</button>
+        <button onclick="window.close()" style="padding:10px 20px;background:#64748b;color:#fff;border:none;border-radius:8px;cursor:pointer;">បិទ</button>
       </div>
     </body></html>
   `);
@@ -19713,21 +22819,36 @@ function previewReport(reportId) {
     // Trigger runReport builders capture cleanly via silent helper if needed
     const empRows = getFilteredReportEmployees();
     const fallbacks = {
-      empMaster: () => ({ titleKm: `បញ្ជីបុគ្គលិក (${range.labelKm})`, titleEn: 'Employee Master', stats: [{ label: 'សរុប', value: empRows.length, color: '#1e40af' }, { label: 'មានធនាគារ', value: empRows.filter(e=>e.bank_name||e.bank_account).length, color: '#059669' }, { label: 'មានឡាន/ស្លាកលេខ', value: empRows.filter(e=>e.car_name||e.plate_no).length, color: '#d97706' }], headers: ['អត្តលេខ','ឈ្មោះ','ផ្នែក','តំណែង','ធនាគារ','លេខគណនី','ឈ្មោះឡាន','ស្លាកលេខរថយន្ត','ស្ថានភាព'], rows: empRows.map(e=>[e.employee_id||e.code,e.full_name,getDeptName(e.department_id),getPosName(e.position_id),e.bank_name||'-',e.bank_account||'-',e.car_name||'-',e.plate_no||'-',e.status]) }),
-      nssfTax: () => ({ titleKm: `ប.ស.ស & ពន្ធ (${range.labelKm})`, titleEn: 'NSSF & Tax', stats: [{ label: 'មាន ប.ស.ស', value: empRows.filter(hasEmpNssf).length, color: '#0891b2' }, { label: 'ប្រកាសពន្ធ', value: empRows.filter(hasEmpTax).length, color: '#d97706' }], headers: ['កូដ','ឈ្មោះ','ប.ស.ស','លេខ ប.ស.ស','ប្រកាសពន្ធ','TIN'], rows: empRows.map(e=>[e.code,e.full_name,hasEmpNssf(e)?'មាន':'គ្មាន',getEmpNssfNo(e)||'-',hasEmpTax(e)?'មាន':'គ្មាន',e.tax_tin||'-']) }),
-      orgStructure: () => ({ titleKm: 'រចនាសម្ព័ន្ធ & តំណែង', titleEn: 'Organization', stats: [{ label: 'ផ្នែក', value: DB.departments.length, color: '#7c3aed' }], headers: ['ផ្នែក','សាខា','បុគ្គលិក','មុខតំណែង'], rows: DB.departments.map(d=>[locName(d),locName(DB.branches.find(b=>b.id===d.branch_id))||'-',DB.employees.filter(e=>e.department_id===d.id).length,DB.positions.filter(p=>p.department_id===d.id).length]) }),
-      attendanceRep: () => { const r=(DB.attendance||[]).filter(a=>inReportPeriod(a.work_date,'period')); return { titleKm: `វត្តមាន (${range.labelKm})`, titleEn: 'Attendance', stats: [{ label: 'សរុប', value: r.length, color: '#059669' }], headers: ['ថ្ងៃ','បុគ្គលិក','ចូល','ចេញ','ស្ថានភាព'], rows: r.map(a=>[a.work_date,getEmpName(a.employee_id),a.check_in||'-',a.check_out||'-',a.status]) }; },
-      leaveRep: () => { const r=(DB.leaves||[]).filter(l=>inReportPeriod(l.start_date||l.created_at,'period')); return { titleKm: `សុំច្បាប់ (${range.labelKm})`, titleEn: 'Leave Requests', stats: [{ label: 'សរុប', value: r.length, color: '#d97706' }], headers: ['កូដ','បុគ្គលិក','ចាប់ពី','ដល់','ថ្ងៃ','ស្ថានភាព'], rows: r.map(l=>[l.code,getEmpName(l.employee_id),l.start_date,l.end_date,l.total_days,l.status]) }; },
-      payrollRep: () => { const r=(DB.payrolls||[]).filter(p=>inReportPeriod(`${p.period_year}-${String(p.period_month).padStart(2,'0')}-15`,'period')); return { titleKm: `ប្រាក់បៀវត្សរ៍ (${range.labelKm})`, titleEn: 'Payroll', stats: [{ label: 'ប្រាក់សុទ្ធសរុប', value: '$'+r.reduce((s,p)=>s+(+p.net_salary||0),0).toFixed(2), color: '#16a34a' }], headers: ['ខែ/ឆ្នាំ','បុគ្គលិក','ធនាគារ','លេខគណនី','គោល','ប.ស.ស','ពន្ធ','សុទ្ធ'], rows: r.map(p=>{ const emp=DB.employees.find(x=>x.id===p.employee_id); return [`${p.period_month}/${p.period_year}`,getEmpName(p.employee_id),emp?.bank_name||'-',emp?.bank_account||'-',p.base_salary,p.nssf_employee,p.tax_amount,p.net_salary]; }) }; },
-      deductionsRep: () => { const r=(DB.employeeDeductions||[]).filter(d=>inReportPeriod(d.incident_date||d.created_at,'period')); const lost=r.filter(d=>d.incident_type==='lost').length; const dmg=r.filter(d=>d.incident_type==='damaged').length; const tot=r.reduce((s,d)=>s+(+d.deduction_amount||0),0); const actMo=r.filter(d=>d.status==='deducting').reduce((s,d)=>s+(+d.monthly_deduction||0),0); return { titleKm: `របាយការណ៍កាត់លុយបុគ្គលិក (${range.labelKm})`, titleEn: `Salary Deductions - ${range.labelEn}`, stats: [{ label: 'ករណីសរុប', value: r.length, color: '#1e40af' }, { label: 'បាត់ / ខូច', value: `${lost} / ${dmg}`, color: '#ea580c' }, { label: 'កាត់សរុប ($)', value: '$'+tot.toFixed(2), color: '#dc2626' }, { label: 'កាត់/ខែសកម្ម ($)', value: '$'+actMo.toFixed(2), color: '#7c3aed' }], headers: ['កូដ','បុគ្គលិក','ស្លាកលេខ','សម្ភារៈ','ប្រភេទ','ប្រើប្រាស់','តម្លៃដើម ($)','អត្រា','កាត់សរុប ($)','កាត់/ខែ ($)','ស្ថានភាព','ថ្ងៃកើតហេតុ'], rows: r.map(d=>[d.code,d.employee_name,d.plate_no||'-',d.asset_name,d.incident_type==='lost'?'ធ្វើបាត់':'ធ្វើខូច',`${d.usage_months||0} ខែ`,(+d.original_price||0).toFixed(2),`${+d.charge_percent||0}%`,(+d.deduction_amount||0).toFixed(2),(+d.monthly_deduction||0).toFixed(2),d.status==='settled'?'ទូទាត់រួច':d.status==='deducting'?'កំពុងកាត់':d.status,d.incident_date||'-']) }; },
-      contractsRep: () => { const r=(DB.contracts||[]).filter(c=>inReportPeriod(c.start_date||c.created_at,'asof')); return { titleKm: 'កិច្ចសន្យា', titleEn: 'Contracts', stats: [{ label: 'សរុប', value: r.length, color: '#4f46e5' }], headers: ['កូដ','ចំណងជើង','ភាគី','ចាប់ផ្ដើម','បញ្ចប់','ស្ថានភាព'], rows: r.map(c=>[c.code,c.title,c.party||'-',c.start_date||'-',c.end_date||'-',c.status]) }; },
-      documentsRep: () => { const r=(DB.documents||[]).filter(d=>inReportPeriod(d.uploaded_at||d.created_at,'period')); return { titleKm: 'ឯកសារ', titleEn: 'Documents', stats: [{ label: 'សរុប', value: r.length, color: '#64748b' }], headers: ['កូដ','ចំណងជើង','ឯកសារ','ប្រភេទ'], rows: r.map(d=>[d.code,d.title,d.file_name||'-',d.category||'-']) }; },
-      vehiclesRep: () => { const r=(DB.vehicles||[]).filter(v=>inReportPeriod(v.maintenance_date,'period')); return { titleKm: 'រថយន្ត & ជួសជុល', titleEn: 'Vehicles', stats: [{ label: 'សរុប', value: r.length, color: '#ea580c' }], headers: ['ស្លាកលេខ','អ្នកបើក','ថ្ងៃ','ថ្លៃ ($)'], rows: r.map(v=>[v.plate_no,v.driver_name||'-',v.maintenance_date||'-',v.cost||0]) }; },
-      suppliersRep: () => ({ titleKm: 'អ្នកផ្គត់ផ្គង់', titleEn: 'Suppliers', stats: [{ label: 'សរុប', value: DB.suppliers.length, color: '#0d9488' }], headers: ['កូដ','ឈ្មោះ','ទូរស័ព្ទ','អាសយដ្ឋាន'], rows: DB.suppliers.map(s=>[s.code,locName(s),s.phone||'-',s.address||'-']) }),
-      purchaseOrdersRep: () => { const r=(DB.purchaseOrders||[]).filter(p=>inReportPeriod(p.created_at||p.expected_date,'period')); return { titleKm: 'ការបញ្ជាទិញ PO', titleEn: 'Purchase Orders', stats: [{ label: 'សរុប', value: r.length, color: '#7c2d12' }], headers: ['លេខ PO','អ្នកផ្គត់ផ្គង់','ចំនួន','ទឹកប្រាក់ ($)'], rows: r.map(p=>[p.code,getSupName(p.supplier_id),p.items||0,p.total||0]) }; },
-      budgetVsActual: () => { const ov = computeOverallBudgetStats(); return { titleKm: 'ថវិកា vs ចំណាយជាក់ស្ដែង', titleEn: 'Budget vs Actual', stats: [{ label: 'ថវិកា', value: '$'+ov.totalAllocated.toFixed(2), color: '#1e40af' }, { label: 'ចំណាយ', value: '$'+ov.totalSpent.toFixed(2), color: '#d97706' }], headers: ['កូដ','ផែនការ','ថវិកា ($)','ចំណាយ ($)','នៅសល់ ($)','%'], rows: (DB.budgets||[]).map(b=>{const s=computeBudgetActualBreakdown(b);return [b.code,b.title,s.allocated.toFixed(2),s.spent.toFixed(2),s.remaining.toFixed(2),s.pct.toFixed(1)+'%'];}) }; },
-      autoAlertsRep: () => { const al = generateAutoNotifications(); return { titleKm: 'ការជូនដំណឹង និងហានិភ័យ', titleEn: 'Active Alerts', stats: [{ label: 'សរុប', value: al.length, color: '#dc2626' }], headers: ['កម្រិត','ប្រភេទ','ចំណងជើង','ព័ត៌មាន'], rows: al.map(a=>[a.severity.toUpperCase(),a.category,a.title,a.desc]) }; },
-      auditLogsRep: () => { const r=(DB.auditLogs||[]).filter(a=>inReportPeriod(a.created_at,'period')); return { titleKm: 'សវនកម្មប្រព័ន្ធ', titleEn: 'Audit Logs', stats: [{ label: 'សរុប', value: r.length, color: '#334155' }], headers: ['ថ្ងៃ','អ្នកប្រើ','ផ្នែក','សកម្មភាព'], rows: r.slice(0,200).map(a=>[String(a.created_at||'').slice(0,19),getUserName(a.user_id)||'-',a.module,a.action]) }; }
+      empMaster: () => ({ titleKm: `បញ្ជីបុគ្គលិក (${range.labelKm})`, titleEn: `Employee Master - ${range.labelEn}`, stats: [{ label: km ? 'សរុប' : 'Total', value: empRows.length, color: '#1e40af' }, { label: km ? 'មានធនាគារ' : 'With Bank', value: empRows.filter(e=>e.bank_name||e.bank_account).length, color: '#059669' }, { label: km ? 'មានឡាន/ស្លាកលេខ' : 'With Vehicle', value: empRows.filter(e=>e.car_name||e.plate_no).length, color: '#d97706' }], headers: km ? ['អត្តលេខ','ឈ្មោះ','ផ្នែក','តំណែង','ធនាគារ','លេខគណនី','ឈ្មោះឡាន','ស្លាកលេខរថយន្ត','ស្ថានភាព'] : ['Emp ID','Name','Department','Position','Bank','Account No.','Vehicle','Plate No.','Status'], rows: empRows.map(e=>[e.employee_id||e.code,e.full_name,getDeptName(e.department_id),getPosName(e.position_id),e.bank_name||'-',e.bank_account||'-',e.car_name||'-',e.plate_no||'-',e.status]) }),
+      nssfTax: () => ({ titleKm: `ប.ស.ស & ពន្ធ (${range.labelKm})`, titleEn: `NSSF & Tax - ${range.labelEn}`, stats: [{ label: km ? 'មាន ប.ស.ស' : 'Has NSSF', value: empRows.filter(hasEmpNssf).length, color: '#0891b2' }, { label: km ? 'ប្រកាសពន្ធ' : 'Tax Declared', value: empRows.filter(hasEmpTax).length, color: '#d97706' }], headers: km ? ['កូដ','ឈ្មោះ','ប.ស.ស','លេខ ប.ស.ស','ប្រកាសពន្ធ','TIN'] : ['Code','Name','NSSF','NSSF No.','Tax Filing','TIN'], rows: empRows.map(e=>[e.code,e.full_name,hasEmpNssf(e)?(km?'មាន':'Yes'):(km?'គ្មាន':'No'),getEmpNssfNo(e)||'-',hasEmpTax(e)?(km?'មាន':'Yes'):(km?'គ្មាន':'No'),e.tax_tin||'-']) }),
+      orgStructure: () => ({ titleKm: 'រចនាសម្ព័ន្ធ & តំណែង', titleEn: 'Organization Structure', stats: [{ label: km ? 'ផ្នែក' : 'Departments', value: DB.departments.length, color: '#7c3aed' }], headers: km ? ['ផ្នែក','សាខា','បុគ្គលិក','មុខតំណែង'] : ['Department','Branch','Employees','Positions'], rows: DB.departments.map(d=>[locName(d),locName(DB.branches.find(b=>b.id===d.branch_id))||'-',DB.employees.filter(e=>e.department_id===d.id).length,DB.positions.filter(p=>p.department_id===d.id).length]) }),
+      attendanceRep: () => { const r=(DB.attendance||[]).filter(a=>inReportPeriod(a.work_date,'period')); const stLbl=s=>s==='present'?t('stPresent'):s==='late'?t('stLate'):s==='mission'?t('stMission'):s==='early_leave'?t('stEarlyLeave'):s==='overtime'?t('stOvertime'):s==='absent'?t('stAbsent'):s; return { titleKm: `វត្តមាន (${range.labelKm})`, titleEn: `Attendance - ${range.labelEn}`, stats: [{ label: km ? 'សរុប' : 'Total', value: r.length, color: '#059669' }, { label: t('stMission'), value: r.filter(a=>a.status==='mission').length, color: '#0f766e' }, { label: t('stEarlyLeave'), value: r.filter(a=>a.status==='early_leave').length, color: '#ea580c' }], headers: km ? ['ថ្ងៃ','បុគ្គលិក','ចូល','ចេញ','យឺត(ន)','OT(ន)','ស្ថានភាព'] : ['Date','Employee','Check In','Check Out','Late(m)','OT(m)','Status'], rows: r.map(a=>[a.work_date,getEmpName(a.employee_id),a.check_in||'-',a.check_out||'-',a.late_minutes||0,a.overtime_minutes||0,stLbl(a.status)]) }; },
+      leaveRep: () => { const r=(DB.leaves||[]).filter(l=>inReportPeriod(l.start_date||l.created_at,'period')); return { titleKm: `សុំច្បាប់ (${range.labelKm})`, titleEn: `Leave Requests - ${range.labelEn}`, stats: [{ label: km ? 'សរុប' : 'Total', value: r.length, color: '#d97706' }], headers: km ? ['កូដ','បុគ្គលិក','ចាប់ពី','ដល់','ថ្ងៃ','ស្ថានភាព'] : ['Code','Employee','Start','End','Days','Status'], rows: r.map(l=>[l.code,getEmpName(l.employee_id),l.start_date,l.end_date,l.total_days,l.status]) }; },
+      payrollRep: () => { const r=(DB.payrolls||[]).filter(p=>inReportPeriod(`${p.period_year}-${String(p.period_month).padStart(2,'0')}-15`,'period')); return { titleKm: `ប្រាក់បៀវត្សរ៍ (${range.labelKm})`, titleEn: `Payroll - ${range.labelEn}`, stats: [{ label: km ? 'ប្រាក់សុទ្ធសរុប' : 'Total Net', value: '$'+r.reduce((s,p)=>s+(+p.net_salary||0),0).toFixed(2), color: '#16a34a' }], headers: km ? ['ខែ/ឆ្នាំ','បុគ្គលិក','ធនាគារ','លេខគណនី','គោល','ប.ស.ស','ពន្ធ','សុទ្ធ'] : ['Month/Year','Employee','Bank','Account','Base','NSSF','Tax','Net'], rows: r.map(p=>{ const emp=DB.employees.find(x=>x.id===p.employee_id); return [`${p.period_month}/${p.period_year}`,getEmpName(p.employee_id),emp?.bank_name||'-',emp?.bank_account||'-',p.base_salary,p.nssf_employee,p.tax_amount,p.net_salary]; }) }; },
+      deductionsRep: () => { const r=(DB.employeeDeductions||[]).filter(d=>inReportPeriod(d.incident_date||d.created_at,'period')); const lost=r.filter(d=>d.incident_type==='lost').length; const dmg=r.filter(d=>d.incident_type==='damaged').length; const tot=r.reduce((s,d)=>s+(+d.deduction_amount||0),0); const actMo=r.filter(d=>d.status==='deducting').reduce((s,d)=>s+(+d.monthly_deduction||0),0); return { titleKm: `របាយការណ៍កាត់លុយបុគ្គលិក (${range.labelKm})`, titleEn: `Salary Deductions - ${range.labelEn}`, stats: [{ label: km ? 'ករណីសរុប' : 'Total Cases', value: r.length, color: '#1e40af' }, { label: km ? 'បាត់ / ខូច' : 'Lost / Damaged', value: `${lost} / ${dmg}`, color: '#ea580c' }, { label: km ? 'កាត់សរុប ($)' : 'Total Ded ($)', value: '$'+tot.toFixed(2), color: '#dc2626' }, { label: km ? 'កាត់/ខែសកម្ម ($)' : 'Active Monthly ($)', value: '$'+actMo.toFixed(2), color: '#7c3aed' }], headers: km ? ['កូដ','បុគ្គលិក','ស្លាកលេខ','សម្ភារៈ','ប្រភេទ','ប្រើប្រាស់','តម្លៃដើម ($)','អត្រា','កាត់សរុប ($)','កាត់/ខែ ($)','ស្ថានភាព','ថ្ងៃកើតហេតុ'] : ['Code','Employee','Plate No.','Asset','Type','Usage','Original ($)','Rate','Total Ded ($)','Monthly ($)','Status','Date'], rows: r.map(d=>[d.code,d.employee_name,d.plate_no||'-',d.asset_name,d.incident_type==='lost'?(km?'ធ្វើបាត់':'Lost'):(km?'ធ្វើខូច':'Damaged'),km?`${d.usage_months||0} ខែ`:`${d.usage_months||0} mo`,(+d.original_price||0).toFixed(2),`${+d.charge_percent||0}%`,(+d.deduction_amount||0).toFixed(2),(+d.monthly_deduction||0).toFixed(2),d.status,d.incident_date||'-']) }; },
+      contractsRep: () => { const r=(DB.contracts||[]).filter(c=>inReportPeriod(c.start_date||c.created_at,'asof')); return { titleKm: 'កិច្ចសន្យា', titleEn: 'Contracts', stats: [{ label: km ? 'សរុប' : 'Total', value: r.length, color: '#4f46e5' }], headers: km ? ['កូដ','ចំណងជើង','ភាគី','ចាប់ផ្ដើម','បញ្ចប់','ស្ថានភាព'] : ['Code','Title','Party','Start','End','Status'], rows: r.map(c=>[c.code,c.title,c.party||'-',c.start_date||'-',c.end_date||'-',c.status]) }; },
+      documentsRep: () => { const r=(DB.documents||[]).filter(d=>inReportPeriod(d.uploaded_at||d.created_at,'period')); return { titleKm: 'ឯកសារ', titleEn: 'Documents', stats: [{ label: km ? 'សរុប' : 'Total', value: r.length, color: '#64748b' }], headers: km ? ['កូដ','ចំណងជើង','ឯកសារ','ប្រភេទ'] : ['Code','Title','File','Category'], rows: r.map(d=>[d.code,d.title,d.file_name||'-',d.category||'-']) }; },
+      vehiclesRep: () => { const r=(DB.vehicles||[]).filter(v=>inReportPeriod(v.maintenance_date,'period')); return { titleKm: 'រថយន្ត & ជួសជុល', titleEn: 'Fleet & Vehicles', stats: [{ label: km ? 'សរុប' : 'Total', value: r.length, color: '#ea580c' }], headers: km ? ['ស្លាកលេខ','អ្នកបើក','ថ្ងៃ','ថ្លៃ ($)'] : ['Plate No.','Driver','Date','Cost ($)'], rows: r.map(v=>[v.plate_no,v.driver_name||'-',v.maintenance_date||'-',(+v.cost||0).toFixed(2)]) }; },
+      vehicleMaintRep: () => {
+        const r = (DB.vehicles || []).filter(v => inReportPeriod(v.maintenance_date, 'period'));
+        const tot = r.reduce((s, v) => s + (+v.cost || 0), 0);
+        return {
+          titleKm: `ការថែទាំរថយន្ត (${range.labelKm})`,
+          titleEn: `Vehicle Maintenance (${range.labelEn})`,
+          stats: [
+            { label: km ? 'កំណត់ត្រាសរុប' : 'Records', value: r.length, color: '#0f766e' },
+            { label: km ? 'ស្ថានភាពល្អ' : 'Good', value: r.filter(v => normalizeVehicleStatus(v.status) === 'good').length, color: '#16a34a' },
+            { label: km ? 'ចំណាយសរុប ($)' : 'Total Cost ($)', value: '$' + tot.toFixed(2), color: '#dc2626' }
+          ],
+          headers: km ? ['ថ្ងៃ','ស្លាកលេខ','ប្រភេទ','អ្នកបើក','ការថែទាំ','គ.ម','បញ្ហា','ថ្លៃ ($)','ស្ថានភាព'] : ['Date','Plate No.','Type','Driver','Maintenance','Odometer','Issue / Note','Cost ($)','Status'],
+          rows: r.map(v => [v.maintenance_date||'-', v.plate_no||'-', v.vehicle_type?getCatalogLabel(MASTER_CATALOGS.truckType,v.vehicle_type):'-', v.driver_name||'-', v.maint_type?getCatalogLabel(MASTER_CATALOGS.vehicleMaintenanceType,v.maint_type):'-', v.odometer||0, v.note||'-', (+v.cost||0).toFixed(2), getCatalogLabel(MASTER_CATALOGS.vehicleStatus, normalizeVehicleStatus(v.status))||v.status])
+        };
+      },
+      suppliersRep: () => ({ titleKm: 'អ្នកផ្គត់ផ្គង់', titleEn: 'Suppliers', stats: [{ label: km ? 'សរុប' : 'Total', value: DB.suppliers.length, color: '#0d9488' }], headers: km ? ['កូដ','ឈ្មោះ','ទូរស័ព្ទ','អាសយដ្ឋាន'] : ['Code','Name','Phone','Address'], rows: DB.suppliers.map(s=>[s.code,locName(s),s.phone||'-',s.address||'-']) }),
+      purchaseOrdersRep: () => { const r=(DB.purchaseOrders||[]).filter(p=>inReportPeriod(p.created_at||p.expected_date,'period')); return { titleKm: 'ការបញ្ជាទិញ PO', titleEn: 'Purchase Orders', stats: [{ label: km ? 'សរុប' : 'Total', value: r.length, color: '#7c2d12' }], headers: km ? ['លេខ PO','អ្នកផ្គត់ផ្គង់','ចំនួន','ទឹកប្រាក់ ($)'] : ['PO No.','Supplier','Items','Total ($)'], rows: r.map(p=>[p.code,getSupName(p.supplier_id),p.items||0,p.total||0]) }; },
+      budgetVsActual: () => { const ov = computeOverallBudgetStats(); return { titleKm: 'ថវិកា vs ចំណាយជាក់ស្ដែង', titleEn: 'Budget vs Actual', stats: [{ label: km ? 'ថវិកា' : 'Budget', value: '$'+ov.totalAllocated.toFixed(2), color: '#1e40af' }, { label: km ? 'ចំណាយ' : 'Spent', value: '$'+ov.totalSpent.toFixed(2), color: '#d97706' }], headers: km ? ['កូដ','ផែនការ','ថវិកា ($)','ចំណាយ ($)','នៅសល់ ($)','%'] : ['Code','Plan','Budget ($)','Spent ($)','Remaining ($)','%'], rows: (DB.budgets||[]).map(b=>{const s=computeBudgetActualBreakdown(b);return [b.code,b.title,s.allocated.toFixed(2),s.spent.toFixed(2),s.remaining.toFixed(2),s.pct.toFixed(1)+'%'];}) }; },
+      autoAlertsRep: () => { const al = generateAutoNotifications(); return { titleKm: 'ការជូនដំណឹង និងហានិភ័យ', titleEn: 'Active Alerts', stats: [{ label: km ? 'សរុប' : 'Total', value: al.length, color: '#dc2626' }], headers: km ? ['កម្រិត','ប្រភេទ','ចំណងជើង','ព័ត៌មាន'] : ['Severity','Category','Title','Details'], rows: al.map(a=>[a.severity.toUpperCase(),a.category,a.title,a.desc]) }; },
+      auditLogsRep: () => { const r=(DB.auditLogs||[]).filter(a=>inReportPeriod(a.created_at,'period')); return { titleKm: 'សវនកម្មប្រព័ន្ធ', titleEn: 'Audit Logs', stats: [{ label: km ? 'សរុប' : 'Total', value: r.length, color: '#334155' }], headers: km ? ['ថ្ងៃ','អ្នកប្រើ','ផ្នែក','សកម្មភាព'] : ['Date','User','Module','Action'], rows: r.slice(0,200).map(a=>[String(a.created_at||'').slice(0,19),getUserName(a.user_id)||'-',a.module,a.action]) }; }
     };
     rep = fallbacks[reportId]?.();
   }
@@ -19923,7 +23044,7 @@ function openInAppPrintPreview(docHtml, titleText) {
   const html = String(docHtml || '');
 
   const iframeBridgeScript =
-    '<script>(function(){try{window.print=function(){if(window.parent&&typeof window.parent.__triggerInAppPrint==="function"){window.parent.__triggerInAppPrint();}};}catch(e){}})();</' +
+    '<script>(function(){try{window.print=function(){if(window.parent&&typeof window.parent.__triggerInAppPrint==="function"){window.parent.__triggerInAppPrint();}};window.close=function(){try{window.parent.document.getElementById("inapp-print-overlay")?.remove();}catch(e){}};}catch(e){}})();</' +
     'script>';
   const iframeHtml = /<\/head>/i.test(html)
     ? html.replace(/<\/head>/i, iframeBridgeScript + '</head>')
@@ -20344,7 +23465,7 @@ function markEmployeeDeductionSettled(id) {
 }
 
 function deleteEmployeeDeduction(id) {
-  if (!confirm(t('confirmDelete'))) return;
+  if (!confirm(t('deleteConfirm'))) return;
   DB.employeeDeductions = (DB.employeeDeductions || []).filter(x => x.id !== id);
   saveDB();
   renderAssetIssues();
@@ -20359,7 +23480,8 @@ function printEmployeeDeductionPDF(id) {
   if (!w) { toast('❌ Browser blocked popup', 'error'); return; }
   const emp = DB.employees.find(e => e.id === ded.employee_id);
   const company = (DB.companies || [])[0] || {};
-  const logoHtml = getCompanyLogo() ? `<img src="${getCompanyLogo()}" style="width:100%;height:100%;object-fit:contain;">` : '<span style="font-weight:bold;color:#1e3a8a;">LOGO</span>';
+  const logoSrc = (DB.settings && DB.settings.companyLogo) ? DB.settings.companyLogo : '';
+  const logoHtml = logoSrc ? `<img src="${escapeHtml(logoSrc)}" style="width:100%;height:100%;object-fit:contain;">` : '<span style="font-weight:bold;color:#1e3a8a;">LOGO</span>';
   const incidentLabel = ded.incident_type === 'lost' ? 'ធ្វើបាត់បង់សម្ភារៈក្រុមហ៊ុន (Lost)' : 'ធ្វើខូចខាតសម្ភារៈក្រុមហ៊ុន (Damaged)';
   const now = new Date();
   const dateDisplay = `${now.getDate()}/${now.getMonth()+1}/${now.getFullYear()}`;
@@ -20453,6 +23575,197 @@ function printEmployeeDeductionPDF(id) {
 }
 
 // =====================================================
+// ✅ PRINTABLE ASSET ISSUE / TRANSFER / RETURN FORMS
+// =====================================================
+function renderAssetHandoverPrintDoc({ titleKm, titleEn, code, date, metaRows, asset, extraRows, noticeKm, signatures }) {
+  const w = window.open('', '_blank');
+  if (!w) { toast('❌ Browser blocked popup', 'error'); return; }
+  const company = (DB.companies || [])[0] || {};
+  const logoSrc = (DB.settings && DB.settings.companyLogo) ? DB.settings.companyLogo : '';
+  const logoHtml = logoSrc ? `<img src="${escapeHtml(logoSrc)}" style="width:100%;height:100%;object-fit:contain;">` : '<span style="font-weight:bold;color:#1e3a8a;">LOGO</span>';
+  const specEntries = asset ? getAssetSpecEntries(asset) : [];
+  const qrHtml = asset ? generateQRCodeSVG(buildAssetQRPayload(asset), 94) : '';
+  const catObj = asset ? (DB.assetCategories || []).find(c => c.id === asset.category_id) : null;
+
+  w.document.write(`<!DOCTYPE html><html lang="km"><head><meta charset="UTF-8"><title>${escapeHtml(titleKm)} - ${escapeHtml(code)}</title>
+  <link href="https://fonts.googleapis.com/css2?family=Moul&family=Siemreap&family=Kantumruy+Pro:wght@500;600;700&display=swap" rel="stylesheet">
+  <style>
+    @page { size: A4 portrait; margin: 12mm; }
+    * { box-sizing: border-box; }
+    body { font-family: 'Siemreap', 'Kantumruy Pro', sans-serif; color: #0f172a; font-size: 11.5px; line-height: 1.6; margin: 0; padding: 14px 18px; background: #fff; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+    .moul { font-family: 'Moul', serif; color: #1e3a8a; }
+    .hdr { display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 2px solid #1e3a8a; padding-bottom: 10px; margin-bottom: 12px; }
+    .hdr-left { display: flex; gap: 10px; align-items: center; max-width: 62%; }
+    .logo { width: 58px; height: 58px; border: 1px solid #cbd5e1; border-radius: 8px; overflow: hidden; display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
+    .hdr-right { text-align: center; line-height: 1.7; font-size: 11px; }
+    .doc-title { text-align: center; margin: 10px 0 3px; font-size: 15px; }
+    .doc-sub { text-align: center; font-size: 10.5px; color: #475569; margin-bottom: 12px; font-weight: 700; letter-spacing: 0.06em; }
+    .meta-bar { display: flex; justify-content: space-between; align-items: center; background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 8px; padding: 8px 12px; margin-bottom: 12px; font-size: 11px; gap: 12px; }
+    .sec-title { font-weight: 700; color: #1e3a8a; background: #eff6ff; border-left: 3px solid #1e40af; padding: 4px 8px; margin: 10px 0 6px; font-size: 11.5px; }
+    table { width: 100%; border-collapse: collapse; margin-bottom: 10px; font-size: 11px; }
+    th, td { border: 1px solid #475569; padding: 6px 8px; text-align: left; vertical-align: top; }
+    th { background: #f1f5f9; font-weight: 700; color: #1e293b; width: 22%; }
+    .qr-wrap { display: flex; align-items: center; gap: 12px; }
+    .qr-box { width: 98px; height: 98px; border: 1px solid #cbd5e1; border-radius: 6px; padding: 2px; background: #fff; flex-shrink: 0; display: flex; align-items: center; justify-content: center; }
+    .qr-box svg, .qr-box img { width: 100%; height: 100%; display: block; }
+    .notice { border: 1px dashed #64748b; background: #fffbeb; padding: 8px 11px; border-radius: 6px; font-size: 10.5px; margin: 10px 0 14px; }
+    .sig-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; margin-top: 18px; text-align: center; }
+    .sig-box { border: 1px solid #cbd5e1; border-radius: 8px; padding: 10px 8px; min-height: 145px; display: flex; flex-direction: column; justify-content: space-between; }
+    .sig-role { font-weight: 700; color: #1e3a8a; font-size: 11px; }
+    .sig-space { height: 68px; }
+    .sig-name { border-top: 1px dotted #475569; padding-top: 4px; font-size: 10.5px; }
+    .no-print { text-align: center; margin-top: 20px; padding-top: 12px; border-top: 1px dashed #cbd5e1; }
+    .btn { padding: 10px 24px; background: #1e40af; color: #fff; border: none; border-radius: 8px; cursor: pointer; font-family: inherit; font-size: 12.5px; margin: 0 5px; font-weight: 600; }
+    @media print { .no-print { display: none !important; } body { padding: 0; } }
+  </style></head><body>
+  <div class="hdr">
+    <div class="hdr-left">
+      <div class="logo">${logoHtml}</div>
+      <div>
+        <div class="moul" style="font-size:11.5px;">${escapeHtml(DB.settings.companyName || 'ក្រុមហ៊ុន សុកន ត្រេនស្ព័ត ឯ.ក')}</div>
+        <div style="font-weight:700;font-size:10px;color:#334155;">${escapeHtml(DB.settings.companyNameEn || 'SOKAN TRANSPORT PTE., LTD.')}</div>
+        <div style="font-size:9.5px;color:#64748b;">${escapeHtml(company.address || 'ភ្នំពេញ')} · Tel: ${escapeHtml(company.phone || '-')}</div>
+      </div>
+    </div>
+    <div class="hdr-right">
+      <div class="moul" style="font-size:11px;">ព្រះរាជាណាចក្រកម្ពុជា</div>
+      <div class="moul" style="font-size:10.5px;">ជាតិ សាសនា ព្រះមហាក្សត្រ</div>
+    </div>
+  </div>
+
+  <div class="doc-title moul">${escapeHtml(titleKm)}</div>
+  <div class="doc-sub">${escapeHtml(titleEn)}</div>
+
+  <div class="meta-bar">
+    <div style="flex:1;">
+      <div><strong>លេខឯកសារ:</strong> <span style="font-family:monospace;color:#1e40af;font-weight:700;">${escapeHtml(code)}</span></div>
+      <div><strong>កាលបរិច្ឆេទ:</strong> ${escapeHtml(date || '-')}</div>
+    </div>
+    ${asset ? `<div class="qr-wrap"><div style="text-align:right;font-size:10px;color:#475569;">ស្កេន QR<br/>មើលព័ត៌មានសម្ភារៈ</div><div class="qr-box">${qrHtml}</div></div>` : ''}
+  </div>
+
+  <div class="sec-title">១. ព័ត៌មានប្រតិបត្តិការ</div>
+  <table><tbody>
+    ${metaRows.map(r => `<tr><th>${escapeHtml(r[0])}</th><td>${escapeHtml(r[1] ?? '-')}</td></tr>`).join('')}
+  </tbody></table>
+
+  <div class="sec-title">២. ព័ត៌មានលម្អិតសម្ភារៈ</div>
+  <table><tbody>
+    <tr><th>លេខកូដសម្ភារៈ</th><td style="font-family:monospace;font-weight:700;color:#1e40af;">${escapeHtml(asset?.asset_id || '-')}</td></tr>
+    <tr><th>ឈ្មោះសម្ភារៈ</th><td style="font-weight:700;">${escapeHtml(asset?.item_name || '-')}</td></tr>
+    <tr><th>ប្រភេទសម្ភារៈ</th><td>${escapeHtml(catObj ? locName(catObj) : (asset?.category_name || '-'))}</td></tr>
+    ${specEntries.map(sp => `<tr><th>${escapeHtml(sp.labelKm)}</th><td style="${sp.mono ? 'font-family:monospace;' : ''}${sp.highlight ? 'font-weight:700;color:#b45309;' : ''}">${escapeHtml(sp.value)}</td></tr>`).join('')}
+    <tr><th>តម្លៃទិញ / ថ្ងៃទិញ</th><td>$${Number(asset?.purchase_price || 0).toFixed(2)} · ${escapeHtml(asset?.purchase_date || '-')}</td></tr>
+    ${(extraRows || []).map(r => `<tr><th>${escapeHtml(r[0])}</th><td>${escapeHtml(r[1] ?? '-')}</td></tr>`).join('')}
+  </tbody></table>
+
+  <div class="notice">${noticeKm}</div>
+
+  <div class="sig-grid">
+    ${signatures.map(s => `
+      <div class="sig-box">
+        <div class="sig-role">${escapeHtml(s.role)}</div>
+        <div class="sig-space"></div>
+        <div class="sig-name"><strong>${escapeHtml(s.name || '__________________')}</strong><br/>ថ្ងៃទី: ____/____/20____</div>
+      </div>
+    `).join('')}
+  </div>
+
+  <div class="no-print">
+    <button onclick="window.print()" class="btn">🖨️ បោះពុម្ព / Save PDF</button>
+    <button onclick="try{window.parent.document.getElementById('inapp-print-overlay')?.remove();}catch(e){window.close();}" class="btn" style="background:#64748b;">✖️ បិទ</button>
+  </div>
+  </body></html>`);
+  w.document.close();
+}
+
+function printAssetIssuePDF(issueId) {
+  const rec = (DB.assetIssues || []).find(x => x.id === issueId);
+  if (!rec) return toast('❌ រកមិនឃើញកំណត់ត្រាប្រគល់សម្ភារៈ', 'error');
+  const asset = DB.assets.find(a => a.id === rec.asset_id) || { asset_id: rec.asset_code, item_name: rec.asset_name };
+  renderAssetHandoverPrintDoc({
+    titleKm: 'លិខិតប្រគល់-ទទួលសម្ភារៈ',
+    titleEn: 'ASSET ISSUE & HANDOVER FORM',
+    code: rec.code,
+    date: rec.issue_date,
+    asset,
+    metaRows: [
+      ['បុគ្គលិកទទួល', rec.employee_name || '-'],
+      ['ផ្នែក / នាយកដ្ឋាន', rec.department_name || '-'],
+      ['ទីតាំងប្រើប្រាស់', rec.location_name || asset.location_name || '-'],
+      ['ស្ថានភាពសម្ភារៈពេលប្រគល់', locAssetCondition(rec.condition || 'good')],
+      ['ស្ថានភាពកំណត់ត្រា', rec.status === 'active' ? 'កំពុងកាន់ប្រើប្រាស់' : 'បានប្រគល់ត្រឡប់រួច'],
+      ['អ្នកអនុម័ត', rec.approver_name || '-']
+    ],
+    extraRows: [['កំណត់ចំណាំ', rec.note || '-']],
+    noticeKm: '<strong>សេចក្តីបញ្ជាក់៖</strong> អ្នកទទួលសូមទទួលស្គាល់ថាបានទទួលសម្ភារៈខាងលើក្នុងស្ថានភាពត្រឹមត្រូវ ហើយសន្យាថែរក្សាប្រើប្រាស់សម្រាប់ការងារក្រុមហ៊ុន និងប្រគល់ត្រឡប់វិញនៅពេលបញ្ចប់ការងារ ឬតាមការស្នើសុំរបស់ក្រុមហ៊ុន។',
+    signatures: [
+      { role: 'អ្នកប្រគល់ (រដ្ឋបាល/ឃ្លាំង)', name: rec.approver_name || '__________________' },
+      { role: 'អ្នកទទួល (បុគ្គលិក)', name: rec.employee_name || '' },
+      { role: 'អ្នកអនុម័ត', name: '__________________' }
+    ]
+  });
+}
+
+function printAssetTransferPDF(transferId) {
+  const rec = (DB.assetTransfers || []).find(x => x.id === transferId);
+  if (!rec) return toast('❌ រកមិនឃើញកំណត់ត្រាផ្ទេរសម្ភារៈ', 'error');
+  const asset = DB.assets.find(a => a.id === rec.asset_id) || { asset_id: rec.asset_code, item_name: rec.asset_name };
+  renderAssetHandoverPrintDoc({
+    titleKm: 'លិខិតផ្ទេរសម្ភារៈ',
+    titleEn: 'ASSET TRANSFER FORM',
+    code: rec.code,
+    date: rec.transfer_date,
+    asset,
+    metaRows: [
+      ['ផ្ទេរពីអ្នកកាន់', rec.from_employee_name || 'Warehouse'],
+      ['ទីតាំងដើម', rec.from_location_name || '-'],
+      ['ផ្ទេរទៅអ្នកទទួលថ្មី', rec.to_employee_name || '-'],
+      ['ផ្នែក / ទីតាំងថ្មី', [rec.to_department_name, rec.to_location_name].filter(Boolean).join(' · ') || '-'],
+      ['មូលហេតុផ្ទេរ', rec.reason || '-'],
+      ['អ្នកអនុម័ត', rec.approver_name || '-']
+    ],
+    extraRows: [],
+    noticeKm: '<strong>សេចក្តីបញ្ជាក់៖</strong> ការផ្ទេរសម្ភារៈនេះត្រូវបានត្រួតពិនិត្យ និងប្រគល់-ទទួលរវាងអ្នកប្រគល់ និងអ្នកទទួលថ្មីដោយត្រឹមត្រូវ។',
+    signatures: [
+      { role: 'អ្នកប្រគល់ (ពី)', name: rec.from_employee_name || '' },
+      { role: 'អ្នកទទួលថ្មី (ទៅ)', name: rec.to_employee_name || '' },
+      { role: 'អ្នកត្រួតពិនិត្យ / អនុម័ត', name: rec.approver_name || '__________________' }
+    ]
+  });
+}
+
+function printAssetReturnPDF(returnId) {
+  const rec = (DB.assetReturns || []).find(x => x.id === returnId);
+  if (!rec) return toast('❌ រកមិនឃើញកំណត់ត្រាប្រគល់ត្រឡប់', 'error');
+  const asset = DB.assets.find(a => a.id === rec.asset_id) || { asset_id: rec.asset_code, item_name: rec.asset_name };
+  renderAssetHandoverPrintDoc({
+    titleKm: 'លិខិតប្រគល់ត្រឡប់សម្ភារៈចូលស្តុក',
+    titleEn: 'ASSET RETURN RECEIPT FORM',
+    code: rec.code,
+    date: rec.return_date,
+    asset,
+    metaRows: [
+      ['បុគ្គលិកប្រគល់ត្រឡប់', rec.employee_name || '-'],
+      ['ទីតាំងទទួលចូល', rec.location_name || asset.location_name || 'Warehouse'],
+      ['ស្ថានភាពពេលប្រគល់ត្រឡប់', locAssetCondition(rec.condition || 'good')],
+      ['អ្នកទទួលពិនិត្យ', rec.receiver_name || '-']
+    ],
+    extraRows: [
+      ['គ្រឿងបន្លាស់ដែលខ្វះ', rec.missing_parts || 'គ្មាន'],
+      ['ការខូចខាត', rec.damage || 'គ្មាន'],
+      ['កំណត់ចំណាំ', rec.note || '-']
+    ],
+    noticeKm: '<strong>សេចក្តីបញ្ជាក់៖</strong> សម្ភារៈខាងលើត្រូវបានប្រគល់ត្រឡប់ចូលស្តុក និងត្រួតពិនិត្យស្ថានភាពជាក់ស្ដែងរួចរាល់។ ករណីមានការខ្វះខាត ឬខូចខាត នឹងដោះស្រាយតាមគោលការណ៍ក្រុមហ៊ុន។',
+    signatures: [
+      { role: 'អ្នកប្រគល់ត្រឡប់ (បុគ្គលិក)', name: rec.employee_name || '' },
+      { role: 'អ្នកទទួលចូលស្តុក', name: rec.receiver_name || '__________________' },
+      { role: 'ប្រធានរដ្ឋបាល', name: '__________________' }
+    ]
+  });
+}
+
+// =====================================================
 // AFTER EFFECTS LOTTIE INITIALIZER
 // =====================================================
 (function initAfterEffectsLottie() {
@@ -20528,3 +23841,619 @@ function printEmployeeDeductionPDF(id) {
       mountWithPack({ loginCrest: fallbackOrbit, loadingOrbit: fallbackOrbit });
     });
 })();
+
+// =====================================================
+// ✅ GLOBAL DUAL-MODE SEARCHABLE SELECT DROPDOWNS
+// Makes EVERY <select> across the entire app (Employee Names, Assets,
+// Materials, Departments, Vehicles, Statuses, Modals, Tables, etc.)
+// support BOTH:
+//   1) Instant typing to search (Khmer + English, ignores zero-width spaces)
+//   2) Classic click/tap dropdown selection (preserves exact width, style,
+//      id, name, value, required, onchange, form.reset, and dynamic updates)
+// =====================================================
+(function() {
+  let activeSS = null;
+  let bodyObserver = null;
+  let scanTimer = null;
+  let initialized = false;
+
+  function isKmLang() {
+    return typeof currentLang !== 'undefined' ? currentLang === 'km' : true;
+  }
+
+  // Normalize Khmer + English search text (strips invisible ZWSP/ZWNJ/ZWJ/BOM)
+  function normSearch(str) {
+    let s = String(str || '').replace(/[\u200B\u200C\u200D\uFEFF]/g, '');
+    try { s = s.normalize('NFC'); } catch (e) {}
+    return s.replace(/\s+/g, ' ').trim().toLowerCase();
+  }
+
+  function shouldEnhanceSelect(sel) {
+    if (!sel || sel.tagName !== 'SELECT') return false;
+    if (sel.dataset.ssEnhanced === '1') return false;
+    if (sel.hasAttribute('data-no-search')) return false;
+    if (sel.multiple) return false;
+    if (sel.size && Number(sel.size) > 1) return false;
+    if (sel.closest('#ss-floating-panel') || sel.closest('#inapp-print-overlay')) return false;
+    return true;
+  }
+
+  function getOptionLabel(opt) {
+    if (!opt) return '';
+    return String(opt.textContent || opt.label || opt.value || '').replace(/\s+/g, ' ').trim();
+  }
+
+  function getSelectSignature(sel) {
+    if (!sel) return '';
+    const parts = [String(sel.selectedIndex), sel.disabled ? '1' : '0'];
+    for (let i = 0; i < sel.options.length; i++) {
+      const o = sel.options[i];
+      parts.push((o.disabled ? '!' : '') + o.value + ':' + getOptionLabel(o));
+    }
+    return parts.join('|');
+  }
+
+  function syncSearchableSelect(sel) {
+    if (!sel || !sel._ssRefs) return;
+    const { trigger, textEl, wrap } = sel._ssRefs;
+    const selectedOpt = sel.selectedIndex >= 0 ? sel.options[sel.selectedIndex] : null;
+    const label = selectedOpt ? getOptionLabel(selectedOpt) : (sel.getAttribute('data-placeholder') || '');
+    const isEmptyVal = !selectedOpt || selectedOpt.value === '';
+    textEl.textContent = label || (isKmLang() ? '-- ជ្រើសរើស --' : '-- Select --');
+    textEl.classList.toggle('ss-placeholder', isEmptyVal && !!label);
+    trigger.disabled = !!sel.disabled;
+    trigger.title = label || '';
+    if (sel.classList.contains('hidden') || sel.style.display === 'none') {
+      wrap.style.display = 'none';
+    } else {
+      wrap.style.display = wrap.dataset.baseDisplay || '';
+    }
+    if (activeSS && activeSS.sel === sel) {
+      const sig = getSelectSignature(sel);
+      if (sig !== activeSS.lastSig) {
+        activeSS.lastSig = sig;
+        renderPanelOptions(activeSS, true);
+      }
+    }
+  }
+
+  function closeAllSearchableSelects(restoreFocus) {
+    if (!activeSS) return;
+    const { panel, trigger } = activeSS;
+    if (trigger) {
+      trigger.classList.remove('ss-open');
+      trigger.setAttribute('aria-expanded', 'false');
+    }
+    if (panel && panel.parentNode) panel.parentNode.removeChild(panel);
+    activeSS = null;
+    if (restoreFocus && trigger && document.contains(trigger)) {
+      try { trigger.focus({ preventScroll: true }); } catch (e) {}
+    }
+  }
+
+  function positionPanel(state) {
+    const { trigger, panel } = state;
+    if (!trigger || !panel || !document.contains(trigger)) return closeAllSearchableSelects(false);
+    const rect = trigger.getBoundingClientRect();
+    const vw = window.innerWidth || document.documentElement.clientWidth;
+    const vh = window.innerHeight || document.documentElement.clientHeight;
+    const desiredW = Math.min(Math.max(rect.width, 250), vw - 16);
+    let left = rect.left;
+    if (left + desiredW > vw - 8) left = Math.max(8, vw - desiredW - 8);
+    if (left < 8) left = 8;
+
+    panel.style.width = desiredW + 'px';
+    panel.style.left = left + 'px';
+
+    const spaceBelow = vh - rect.bottom - 12;
+    const spaceAbove = rect.top - 12;
+
+    if (spaceBelow >= 190 || spaceBelow >= spaceAbove) {
+      const top = Math.min(rect.bottom + 4, vh - 120);
+      panel.style.top = Math.max(8, top) + 'px';
+      panel.style.bottom = 'auto';
+      const list = panel.querySelector('.ss-list');
+      if (list) list.style.maxHeight = Math.max(120, Math.min(280, spaceBelow - 82)) + 'px';
+    } else {
+      panel.style.top = 'auto';
+      panel.style.bottom = Math.max(8, vh - rect.top + 4) + 'px';
+      const list = panel.querySelector('.ss-list');
+      if (list) list.style.maxHeight = Math.max(120, Math.min(280, spaceAbove - 82)) + 'px';
+    }
+  }
+
+  function buildOptionEntries(sel) {
+    const entries = [];
+    Array.from(sel.children).forEach(child => {
+      if (child.tagName === 'OPTGROUP') {
+        const gLabel = child.getAttribute('label') || '';
+        Array.from(child.children).forEach(opt => {
+          if (opt.tagName === 'OPTION') {
+            const lbl = getOptionLabel(opt);
+            entries.push({
+              opt,
+              group: gLabel,
+              label: lbl,
+              search: normSearch(lbl + ' ' + (opt.value || '') + ' ' + (opt.dataset.search || '') + ' ' + gLabel)
+            });
+          }
+        });
+      } else if (child.tagName === 'OPTION') {
+        const lbl = getOptionLabel(child);
+        entries.push({
+          opt: child,
+          group: '',
+          label: lbl,
+          search: normSearch(lbl + ' ' + (child.value || '') + ' ' + (child.dataset.search || ''))
+        });
+      }
+    });
+    return entries;
+  }
+
+  function selectOptionValue(state, opt) {
+    const { sel } = state;
+    if (!sel || !opt || opt.disabled) return;
+    const prevIdx = sel.selectedIndex;
+    const nextIdx = Array.from(sel.options).indexOf(opt);
+    closeAllSearchableSelects(false);
+    if (nextIdx >= 0) sel.selectedIndex = nextIdx;
+    syncSearchableSelect(sel);
+    if (prevIdx !== nextIdx) {
+      sel.dispatchEvent(new Event('input', { bubbles: true }));
+      sel.dispatchEvent(new Event('change', { bubbles: true }));
+    }
+    if (sel._ssRefs && sel._ssRefs.trigger && document.contains(sel._ssRefs.trigger)) {
+      const ae = document.activeElement;
+      if (!ae || ae === document.body) {
+        try { sel._ssRefs.trigger.focus({ preventScroll: true }); } catch (e) {}
+      }
+    }
+  }
+
+  function updateActiveHighlight(state, scrollIntoViewFlag) {
+    const btns = Array.from(state.listEl.querySelectorAll('.ss-option:not(:disabled)'));
+    btns.forEach((b, i) => {
+      const isActive = i === state.activeIdx;
+      b.classList.toggle('ss-active', isActive);
+      if (isActive && scrollIntoViewFlag !== false) {
+        try { b.scrollIntoView({ block: 'nearest' }); } catch (e) {}
+      }
+    });
+  }
+
+  function renderPanelOptions(state, keepScroll) {
+    const { sel, searchInput, listEl, metaEl } = state;
+    const prevScroll = keepScroll ? listEl.scrollTop : 0;
+    const rawQ = normSearch(searchInput.value || '');
+    const tokens = rawQ ? rawQ.split(' ').filter(Boolean) : [];
+    const entries = buildOptionEntries(sel);
+    const filtered = tokens.length
+      ? entries.filter(en => tokens.every(tk => en.search.includes(tk)))
+      : entries;
+
+    listEl.innerHTML = '';
+    const km = isKmLang();
+
+    if (filtered.length === 0) {
+      const empty = document.createElement('div');
+      empty.className = 'ss-empty';
+      empty.textContent = entries.length === 0
+        ? (km ? 'មិនទាន់មានទិន្នន័យសម្រាប់ជ្រើសរើស' : 'No options available')
+        : (km ? '🔍 រកមិនឃើញទិន្នន័យត្រូវនឹង "' + searchInput.value.trim() + '"' : '🔍 No matches found for "' + searchInput.value.trim() + '"');
+      listEl.appendChild(empty);
+      state.activeIdx = -1;
+      if (metaEl) metaEl.textContent = km ? '0 លទ្ធផល' : '0 results';
+      return;
+    }
+
+    let lastGroup = null;
+    const currentOpt = sel.selectedIndex >= 0 ? sel.options[sel.selectedIndex] : null;
+    let enabledCount = 0;
+    let selectedEnabledIdx = -1;
+
+    filtered.forEach(en => {
+      if (en.group && en.group !== lastGroup) {
+        lastGroup = en.group;
+        const gEl = document.createElement('div');
+        gEl.className = 'ss-group-label';
+        gEl.textContent = en.group;
+        listEl.appendChild(gEl);
+      }
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'ss-option';
+      const isSelected = en.opt === currentOpt;
+      if (isSelected) btn.classList.add('ss-selected');
+      if (en.opt.disabled) {
+        btn.disabled = true;
+      } else {
+        if (isSelected && selectedEnabledIdx === -1) selectedEnabledIdx = enabledCount;
+        enabledCount++;
+      }
+
+      const txt = document.createElement('span');
+      txt.textContent = en.label || (km ? '(ទទេ)' : '(Empty)');
+      btn.appendChild(txt);
+
+      if (isSelected) {
+        const chk = document.createElement('span');
+        chk.className = 'ss-option-check';
+        chk.textContent = '✓';
+        btn.appendChild(chk);
+      }
+
+      btn.addEventListener('mousedown', ev => {
+        ev.preventDefault();
+      });
+      btn.addEventListener('click', ev => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        selectOptionValue(state, en.opt);
+      });
+      listEl.appendChild(btn);
+    });
+
+    if (keepScroll) {
+      listEl.scrollTop = prevScroll;
+    }
+    state.activeIdx = rawQ ? (enabledCount > 0 ? 0 : -1) : selectedEnabledIdx;
+    updateActiveHighlight(state, !keepScroll);
+
+    if (metaEl) {
+      metaEl.innerHTML = '';
+      const leftSpan = document.createElement('span');
+      leftSpan.textContent = km
+        ? `បង្ហាញ ${filtered.length} / ${entries.length}`
+        : `Showing ${filtered.length} of ${entries.length}`;
+      const rightSpan = document.createElement('span');
+      rightSpan.textContent = km ? 'វាយស្វែងរក ឬ ចុចជ្រើស' : 'Type or click to pick';
+      metaEl.appendChild(leftSpan);
+      metaEl.appendChild(rightSpan);
+    }
+  }
+
+  function openSearchableSelectPanel(sel, initialChar) {
+    if (!sel || sel.disabled || !sel._ssRefs) return;
+    if (activeSS && activeSS.sel === sel && !initialChar) {
+      closeAllSearchableSelects(true);
+      return;
+    }
+    closeAllSearchableSelects(false);
+    syncSearchableSelect(sel);
+
+    const { trigger } = sel._ssRefs;
+    const km = isKmLang();
+
+    const panel = document.createElement('div');
+    panel.id = 'ss-floating-panel';
+    panel.className = 'ss-panel';
+
+    const searchBox = document.createElement('div');
+    searchBox.className = 'ss-search-box';
+    const icon = document.createElement('span');
+    icon.className = 'ss-search-icon';
+    icon.textContent = '🔍';
+    const searchInput = document.createElement('input');
+    searchInput.type = 'search';
+    searchInput.className = 'ss-search-input';
+    searchInput.autocomplete = 'off';
+    searchInput.spellcheck = false;
+    searchInput.placeholder = km ? 'វាយដើម្បីស្វែងរក ឬ ជ្រើសរើស...' : 'Type to search or pick...';
+    if (initialChar) searchInput.value = initialChar;
+
+    const clearBtn = document.createElement('button');
+    clearBtn.type = 'button';
+    clearBtn.className = 'ss-search-clear';
+    clearBtn.textContent = '✕';
+    clearBtn.title = km ? 'សម្អាត' : 'Clear';
+    clearBtn.style.display = searchInput.value ? 'inline-flex' : 'none';
+
+    searchBox.appendChild(icon);
+    searchBox.appendChild(searchInput);
+    searchBox.appendChild(clearBtn);
+
+    const listEl = document.createElement('div');
+    listEl.className = 'ss-list';
+    const metaEl = document.createElement('div');
+    metaEl.className = 'ss-meta';
+
+    panel.appendChild(searchBox);
+    panel.appendChild(listEl);
+    panel.appendChild(metaEl);
+    document.body.appendChild(panel);
+
+    trigger.classList.add('ss-open');
+    trigger.setAttribute('aria-expanded', 'true');
+
+    const state = {
+      sel,
+      trigger,
+      panel,
+      searchInput,
+      listEl,
+      metaEl,
+      activeIdx: -1,
+      lastSig: getSelectSignature(sel)
+    };
+    activeSS = state;
+
+    renderPanelOptions(state, false);
+    positionPanel(state);
+
+    // Focus synchronously inside user gesture so desktop, iOS, and Android accept typing immediately
+    try { searchInput.focus({ preventScroll: true }); } catch (e) {}
+    if (initialChar) {
+      try {
+        const len = searchInput.value.length;
+        searchInput.setSelectionRange(len, len);
+      } catch (e) {}
+    }
+
+    searchInput.addEventListener('input', () => {
+      clearBtn.style.display = searchInput.value ? 'inline-flex' : 'none';
+      renderPanelOptions(state, false);
+      positionPanel(state);
+    });
+
+    clearBtn.addEventListener('click', ev => {
+      ev.preventDefault();
+      ev.stopPropagation();
+      searchInput.value = '';
+      clearBtn.style.display = 'none';
+      renderPanelOptions(state, false);
+      positionPanel(state);
+      try { searchInput.focus({ preventScroll: true }); } catch (e) {}
+    });
+
+    searchInput.addEventListener('keydown', ev => {
+      const enabledBtns = Array.from(listEl.querySelectorAll('.ss-option:not(:disabled)'));
+      if (ev.key === 'ArrowDown') {
+        ev.preventDefault();
+        if (enabledBtns.length) {
+          state.activeIdx = (state.activeIdx + 1) % enabledBtns.length;
+          updateActiveHighlight(state, true);
+        }
+      } else if (ev.key === 'ArrowUp') {
+        ev.preventDefault();
+        if (enabledBtns.length) {
+          state.activeIdx = state.activeIdx <= 0 ? enabledBtns.length - 1 : state.activeIdx - 1;
+          updateActiveHighlight(state, true);
+        }
+      } else if (ev.key === 'Enter') {
+        ev.preventDefault();
+        if (state.activeIdx >= 0 && enabledBtns[state.activeIdx]) {
+          enabledBtns[state.activeIdx].click();
+        }
+      } else if (ev.key === 'Escape') {
+        ev.preventDefault();
+        closeAllSearchableSelects(true);
+      } else if (ev.key === 'Tab') {
+        closeAllSearchableSelects(false);
+      }
+    });
+  }
+
+  function enhanceSelectElement(sel) {
+    if (!shouldEnhanceSelect(sel) || !sel.parentNode) return;
+    sel.dataset.ssEnhanced = '1';
+
+    const wrap = document.createElement('div');
+    wrap.className = 'ss-wrap';
+    const cls = sel.className || '';
+    const tokens = cls.split(/\s+/).filter(Boolean);
+    const hasExplicitWidthStyle = !!(sel.style.width && sel.style.width !== '100%');
+    const hasExplicitWidthClass = tokens.some(c => /^(sm:|md:|lg:)?w-/.test(c) && c !== 'w-full');
+    const hasInputClass = tokens.includes('input');
+    // Match exact native .input behavior: width 100% unless an explicit width is provided
+    const isBlock = tokens.includes('w-full') || sel.style.width === '100%' || (hasInputClass && !hasExplicitWidthStyle && !hasExplicitWidthClass);
+    if (isBlock) wrap.classList.add('ss-block');
+    if (tokens.includes('flex-1')) wrap.style.flex = '1 1 0%';
+    if (tokens.includes('flex-auto')) wrap.style.flex = '1 1 auto';
+    if (hasExplicitWidthStyle) wrap.style.width = sel.style.width;
+    if (sel.style.minWidth) wrap.style.minWidth = sel.style.minWidth;
+    if (sel.style.maxWidth) wrap.style.maxWidth = sel.style.maxWidth;
+    tokens.forEach(c => {
+      if (/^(sm:|md:|lg:)?(w-|min-w-|max-w-|col-span-|flex-|m[trblxy]?-|self-|shrink-)/.test(c) && c !== 'w-full') {
+        wrap.classList.add(c);
+      }
+    });
+    wrap.dataset.baseDisplay = isBlock ? 'block' : 'inline-block';
+
+    const trigger = document.createElement('button');
+    trigger.type = 'button';
+    trigger.className = 'ss-trigger';
+    const isCompact = (sel.style.fontSize && parseFloat(sel.style.fontSize) <= 12.5) ||
+      (sel.style.padding && parseFloat(sel.style.padding) <= 5) ||
+      tokens.includes('text-xs');
+    if (isCompact) trigger.classList.add('ss-compact');
+    if (sel.style.padding) trigger.style.padding = sel.style.padding;
+    if (sel.style.fontSize) trigger.style.fontSize = sel.style.fontSize;
+    if (sel.style.height) trigger.style.height = sel.style.height;
+    trigger.setAttribute('aria-haspopup', 'listbox');
+    trigger.setAttribute('aria-expanded', 'false');
+
+    const textEl = document.createElement('span');
+    textEl.className = 'ss-trigger-text';
+    const iconsEl = document.createElement('span');
+    iconsEl.className = 'ss-trigger-icons';
+    iconsEl.innerHTML = '<span class="ss-search-badge">🔍</span><span class="ss-chevron">▾</span>';
+
+    trigger.appendChild(textEl);
+    trigger.appendChild(iconsEl);
+
+    sel.parentNode.insertBefore(wrap, sel);
+    wrap.appendChild(sel);
+    wrap.appendChild(trigger);
+
+    sel.classList.add('ss-native-hidden');
+    sel.tabIndex = -1;
+    sel._ssRefs = { wrap, trigger, textEl };
+
+    trigger.addEventListener('click', ev => {
+      ev.preventDefault();
+      ev.stopPropagation();
+      openSearchableSelectPanel(sel);
+    });
+
+    trigger.addEventListener('keydown', ev => {
+      if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp' || ev.key === 'Enter' || ev.key === ' ') {
+        ev.preventDefault();
+        openSearchableSelectPanel(sel);
+      } else if (ev.key.length === 1 && !ev.ctrlKey && !ev.metaKey && !ev.altKey) {
+        // Direct type-ahead: start typing on trigger opens search immediately!
+        ev.preventDefault();
+        openSearchableSelectPanel(sel, ev.key);
+      }
+    });
+
+    // If native select receives change or HTML5 validation error, sync trigger
+    sel.addEventListener('change', () => syncSearchableSelect(sel));
+    sel.addEventListener('focus', () => {
+      if (document.contains(trigger)) {
+        try { trigger.focus({ preventScroll: true }); } catch (e) {}
+      }
+    });
+    sel.addEventListener('invalid', () => {
+      trigger.style.borderColor = '#dc2626';
+      setTimeout(() => { trigger.style.borderColor = ''; }, 2500);
+    });
+
+    // Sync immediately whenever programmatic JS sets select.value = ... or selectedIndex = ...
+    try {
+      const desc = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value');
+      if (desc && desc.get && desc.set) {
+        Object.defineProperty(sel, 'value', {
+          configurable: true,
+          get() { return desc.get.call(this); },
+          set(v) {
+            desc.set.call(this, v);
+            syncSearchableSelect(this);
+          }
+        });
+      }
+      const idxDesc = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'selectedIndex');
+      if (idxDesc && idxDesc.get && idxDesc.set) {
+        Object.defineProperty(sel, 'selectedIndex', {
+          configurable: true,
+          get() { return idxDesc.get.call(this); },
+          set(v) {
+            idxDesc.set.call(this, v);
+            syncSearchableSelect(this);
+          }
+        });
+      }
+    } catch (e) {}
+
+    // Observe dynamic option/disabled/class/style changes
+    try {
+      const obs = new MutationObserver(() => syncSearchableSelect(sel));
+      obs.observe(sel, { childList: true, subtree: true, attributes: true, attributeFilter: ['disabled', 'class', 'style'] });
+    } catch (e) {}
+
+    syncSearchableSelect(sel);
+  }
+
+  function scanAllSelects(root) {
+    const scope = root && root.querySelectorAll ? root : document;
+    scope.querySelectorAll('select').forEach(enhanceSelectElement);
+  }
+
+  function scheduleScan() {
+    if (scanTimer) clearTimeout(scanTimer);
+    scanTimer = setTimeout(() => {
+      scanTimer = null;
+      if (activeSS && !document.contains(activeSS.trigger)) {
+        closeAllSearchableSelects(false);
+      }
+      scanAllSelects(document);
+    }, 45);
+  }
+
+  function initSearchableSelects() {
+    if (initialized) {
+      scanAllSelects(document);
+      return;
+    }
+    initialized = true;
+    scanAllSelects(document);
+
+    // Watch DOM for dynamically injected pages, modals, forms, and overlays
+    try {
+      bodyObserver = new MutationObserver(mutations => {
+        if (activeSS && !document.contains(activeSS.trigger)) {
+          closeAllSearchableSelects(false);
+        }
+        let needsScan = false;
+        for (let i = 0; i < mutations.length; i++) {
+          const m = mutations[i];
+          if (m.addedNodes && m.addedNodes.length) {
+            for (let j = 0; j < m.addedNodes.length; j++) {
+              const n = m.addedNodes[j];
+              if (n.nodeType === 1 && (n.tagName === 'SELECT' || (n.querySelector && n.querySelector('select')))) {
+                needsScan = true;
+                break;
+              }
+            }
+          }
+          if (needsScan) break;
+        }
+        if (needsScan) scheduleScan();
+      });
+      bodyObserver.observe(document.body, { childList: true, subtree: true });
+    } catch (e) {}
+
+    // Support clicking <label for="selectId"> to open the searchable dropdown
+    document.addEventListener('click', ev => {
+      const lbl = ev.target && ev.target.closest ? ev.target.closest('label[for]') : null;
+      if (!lbl) return;
+      const target = document.getElementById(lbl.getAttribute('for'));
+      if (target && target.tagName === 'SELECT' && target._ssRefs) {
+        ev.preventDefault();
+        openSearchableSelectPanel(target);
+      }
+    });
+
+    // Support form.reset() syncing visually
+    document.addEventListener('reset', ev => {
+      const form = ev.target;
+      if (!form || !form.querySelectorAll) return;
+      setTimeout(() => {
+        form.querySelectorAll('select').forEach(syncSearchableSelect);
+      }, 0);
+    }, true);
+
+    // Close panel when clicking outside
+    document.addEventListener('mousedown', ev => {
+      if (!activeSS) return;
+      if (activeSS.panel.contains(ev.target)) return;
+      if (activeSS.trigger.contains(ev.target)) return;
+      closeAllSearchableSelects(false);
+    }, true);
+
+    // Reposition on scroll / resize
+    window.addEventListener('resize', () => {
+      if (activeSS) positionPanel(activeSS);
+    });
+    window.addEventListener('scroll', ev => {
+      if (!activeSS) return;
+      if (activeSS.panel.contains(ev.target)) return;
+      positionPanel(activeSS);
+    }, true);
+
+    // Escape closes open dropdown cleanly
+    document.addEventListener('keydown', ev => {
+      if (ev.key === 'Escape' && activeSS) {
+        ev.stopPropagation();
+        closeAllSearchableSelects(true);
+      }
+    }, true);
+  }
+
+  window.initSearchableSelects = initSearchableSelects;
+  window.enhanceSelectElement = enhanceSelectElement;
+  window.syncSearchableSelect = syncSearchableSelect;
+  window.openSearchableSelectPanel = openSearchableSelectPanel;
+  window.closeAllSearchableSelects = closeAllSearchableSelects;
+})();
+
