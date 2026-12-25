@@ -209,6 +209,43 @@
       };
     }, [tick]);
 
+    const fleetAndBank = useMemo(() => {
+      const db = typeof window.DB !== 'undefined' ? window.DB : null;
+      const emps = db && Array.isArray(db.employees) ? db.employees : [];
+      const activeEmps = emps.filter(
+        (e) => e && e.status !== 'resigned' && e.status !== 'terminated'
+      );
+      const bankLinked = activeEmps.filter(
+        (e) =>
+          (e.bank_name && String(e.bank_name).trim()) ||
+          (e.bank_account && String(e.bank_account).trim())
+      ).length;
+      const carNamed = activeEmps.filter(
+        (e) => e.car_name && String(e.car_name).trim()
+      ).length;
+      const plateAssigned = activeEmps.filter(
+        (e) => e.plate_no && String(e.plate_no).trim()
+      ).length;
+      const vehicleList = activeEmps.filter(
+        (e) =>
+          (e.car_name && String(e.car_name).trim()) ||
+          (e.plate_no && String(e.plate_no).trim())
+      );
+      const sampleFleetText = vehicleList
+        .slice(0, 2)
+        .map((e) => [e.car_name, e.plate_no].filter(Boolean).join(' · '))
+        .join(' | ');
+
+      return {
+        activeTotal: activeEmps.length,
+        bankLinked,
+        carNamed,
+        plateAssigned,
+        vehicleCount: vehicleList.length,
+        sampleFleetText
+      };
+    }, [tick]);
+
     const lang = typeof window.currentLang !== 'undefined' ? window.currentLang : 'km';
     const km = lang === 'km';
     const isLoggedIn = typeof window.currentUser !== 'undefined' && Boolean(window.currentUser);
@@ -218,6 +255,21 @@
       window.HREngineTS && window.HREngineTS.formatUsdTabular
         ? window.HREngineTS.formatUsdTabular(v)
         : '$' + Number(v || 0).toFixed(2);
+
+    const navigateTo = (page) => {
+      if (typeof window.showPage === 'function') {
+        window.showPage(page);
+      }
+    };
+
+    const openNewEmp = () => {
+      if (typeof window.showPage === 'function') {
+        window.showPage('employees');
+      }
+      if (typeof window.openEmpForm === 'function') {
+        window.openEmpForm();
+      }
+    };
 
     return (
       <>
@@ -234,13 +286,50 @@
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-5 text-xs">
+          <div className="flex flex-wrap items-center gap-4 text-xs">
             <div>
               <div className="text-[11px] text-slate-500">{km ? 'បុគ្គលិកសកម្ម' : 'Active Staff'}</div>
               <div className="font-bold text-slate-900 dark:text-white tabular-nums font-mono">
                 {snapshot.activeEmployees}
               </div>
             </div>
+            <div className="h-6 w-px bg-slate-200 dark:bg-slate-800" />
+            <button
+              type="button"
+              onClick={() => navigateTo('employees')}
+              className="text-left hover:opacity-80 transition cursor-pointer"
+              title={km ? 'ចុចដើម្បីមើលបញ្ជីធនាគារបុគ្គលិក' : 'View employee bank details'}
+            >
+              <div className="text-[11px] text-slate-500">
+                {km ? '🏦 ធនាគារបុគ្គលិក' : '🏦 Bank Linked'}
+              </div>
+              <div className="font-bold text-emerald-600 dark:text-emerald-400 tabular-nums font-mono">
+                {fleetAndBank.bankLinked}/{fleetAndBank.activeTotal}
+              </div>
+            </button>
+            <div className="h-6 w-px bg-slate-200 dark:bg-slate-800" />
+            <button
+              type="button"
+              onClick={() => navigateTo('employees')}
+              className="text-left hover:opacity-80 transition cursor-pointer"
+              title={
+                fleetAndBank.sampleFleetText ||
+                (km ? 'ចុចដើម្បីមើលឈ្មោះឡាន និងស្លាកលេខរថយន្ត' : 'View cars & license plates')
+              }
+            >
+              <div className="text-[11px] text-slate-500">
+                {km ? '🚗 ឡាន & ស្លាកលេខ' : '🚗 Cars & Plates'}
+              </div>
+              <div className="font-bold text-sky-600 dark:text-sky-400 tabular-nums font-mono">
+                {fleetAndBank.carNamed} {km ? 'ឡាន' : 'cars'} · {fleetAndBank.plateAssigned}{' '}
+                {km ? 'ស្លាក' : 'plates'}
+              </div>
+              {fleetAndBank.sampleFleetText ? (
+                <div className="text-[10px] text-slate-500 dark:text-slate-400 truncate max-w-[190px]">
+                  {fleetAndBank.sampleFleetText}
+                </div>
+              ) : null}
+            </button>
             <div className="h-6 w-px bg-slate-200 dark:bg-slate-800" />
             <div>
               <div className="text-[11px] text-slate-500">{km ? 'ទ្រព្យសម្ភារៈ' : 'Assets Value'}</div>
@@ -272,13 +361,29 @@
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={() => setStudioOpen(true)}
-            className="px-3 py-1.5 rounded-lg bg-slate-900 dark:bg-blue-600 hover:bg-slate-800 dark:hover:bg-blue-500 text-white text-xs font-semibold transition whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            {km ? 'មើលចលនា After Effects' : 'After Effects Studio'}
-          </button>
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={openNewEmp}
+              className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold transition whitespace-nowrap cursor-pointer"
+            >
+              {km ? '+ បុគ្គលិកថ្មី' : '+ New Staff'}
+            </button>
+            <button
+              type="button"
+              onClick={() => navigateTo('reports')}
+              className="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-semibold transition whitespace-nowrap cursor-pointer"
+            >
+              {km ? '📊 របាយការណ៍' : '📊 Reports'}
+            </button>
+            <button
+              type="button"
+              onClick={() => setStudioOpen(true)}
+              className="px-3 py-1.5 rounded-lg bg-slate-900 dark:bg-blue-600 hover:bg-slate-800 dark:hover:bg-blue-500 text-white text-xs font-semibold transition whitespace-nowrap cursor-pointer"
+            >
+              {km ? 'មើលចលនា After Effects' : 'After Effects Studio'}
+            </button>
+          </div>
         </div>
 
         <AfterEffectsStudioModal
