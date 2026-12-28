@@ -2692,49 +2692,117 @@ function debounce(fn, wait = 250) {
 // =====================================================
 // INIT DATABASE
 // =====================================================
+let _lastLocalSaveTs = 0;
+let _liveRefreshTimer = null;
+
+function getLocalISODate(dateObj) {
+  const d = dateObj instanceof Date ? dateObj : new Date();
+  const pad = n => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+
+function getLocalISOMonth(dateObj) {
+  return getLocalISODate(dateObj).slice(0, 7);
+}
+
+function hydrateDBFromSnapshot(data) {
+  if (!data || typeof data !== 'object') return false;
+  const defaultNextId = { ...DB.nextId };
+  Object.assign(DB, data);
+  DB.nextId = { ...defaultNextId, ...(data.nextId || {}) };
+  ['users','companies','branches','departments','divisions','teams','positions','jobGrades','employees','attendance','leaves','leaveTypes','payrolls','documents','contracts','suppliers','purchaseOrders','auditLogs','insurances','assets','assetCategories','assetLocations','assetIssues','assetTransfers','assetReturns','assetLost','assetDamages','assetMaintenance','assetDisposals','assetStockCounts','assetHistory','inventory','inventoryMovements','vehicles','budgets','expenses','employeeDeductions'].forEach(k => { if (!Array.isArray(DB[k])) DB[k] = []; });
+  DB.notificationRules = { ...DEFAULT_NOTIFICATION_RULES, ...(DB.notificationRules || {}), readIds: Array.isArray(DB.notificationRules?.readIds) ? DB.notificationRules.readIds : [], dismissedIds: Array.isArray(DB.notificationRules?.dismissedIds) ? DB.notificationRules.dismissedIds : [] };
+  if (typeof syncMasterCatalogs === 'function') syncMasterCatalogs();
+  if (typeof applyCompanyLogo === 'function') applyCompanyLogo();
+  try { localStorage.setItem(STORAGE_KEY, JSON.stringify(DB)); } catch(e) {}
+  return true;
+}
+
+function scheduleLiveUIRefresh(force = false) {
+  clearTimeout(_liveRefreshTimer);
+  _liveRefreshTimer = setTimeout(() => {
+    if (!currentUser) return;
+    if (typeof updateBadges === 'function') updateBadges();
+    window.dispatchEvent(new CustomEvent('hr-db-updated'));
+
+    // Refresh open report preview modal immediately when data changes
+    const modalEl = document.getElementById('modal');
+    const modalOpen = modalEl && !modalEl.classList.contains('hidden');
+    if (modalOpen && window._activePreviewReportId && typeof previewReport === 'function') {
+      previewReport(window._activePreviewReportId, true);
+    }
+
+    // Do not wipe a user's active form modal when background Firebase updates arrive
+    const activePage = window._currentPage || document.querySelector('.sidebar-link.active')?.getAttribute('data-page');
+    if (!activePage) return;
+    if (activePage === 'reports' && typeof renderReports === 'function') {
+      renderReports();
+      return;
+    }
+    if (modalOpen && !force) return;
+    if (activePage === 'dashboard' && typeof renderDashboard === 'function') {
+      if (force || !modalOpen) renderDashboard();
+    } else if (activePage === 'employees' && typeof filterEmployees === 'function' && document.getElementById('empTableBody')) {
+      filterEmployees();
+    } else if (activePage === 'orgchart' && typeof renderOrgChart === 'function') {
+      renderOrgChart();
+    } else if (activePage === 'organization' && typeof renderOrganization === 'function' && !modalOpen) {
+      renderOrganization();
+    } else if (force && activePage && typeof showPage === 'function' && !modalOpen) {
+      showPage(activePage);
+    }
+  }, 120);
+}
+
 function initDB() {
+  // Always hydrate from localStorage first for instant first paint & zero-reload login
+  const savedLocal = localStorage.getItem(STORAGE_KEY);
+  let loadedLocal = false;
+  if (savedLocal) {
+    try {
+      const parsed = JSON.parse(savedLocal);
+      if (parsed && Array.isArray(parsed.users) && parsed.users.length > 0) {
+        hydrateDBFromSnapshot(parsed);
+        loadedLocal = true;
+      }
+    } catch(e) {}
+  }
+
   if (typeof fbDB !== 'undefined') {
     fbDB.ref('hr_data').on('value', (snapshot) => {
       const data = snapshot.val();
-      if (data && data.users && data.users.length > 0) {
+      if (data && Array.isArray(data.users) && data.users.length > 0) {
         const currentSession = sessionStorage.getItem(SESSION_KEY);
-        const defaultNextId = { ...DB.nextId };
-        Object.assign(DB, data);
-        DB.nextId = { ...defaultNextId, ...(data.nextId || {}) };
-        ['users','companies','branches','departments','divisions','teams','positions','jobGrades','employees','attendance','leaves','leaveTypes','payrolls','documents','contracts','suppliers','purchaseOrders','auditLogs','insurances','assets','assetCategories','assetLocations','assetIssues','assetTransfers','assetReturns','assetLost','assetDamages','assetMaintenance','assetDisposals','assetStockCounts','assetHistory','inventory','inventoryMovements','vehicles','budgets','expenses','employeeDeductions'].forEach(k => { if (!Array.isArray(DB[k])) DB[k] = []; });
-        DB.notificationRules = { ...DEFAULT_NOTIFICATION_RULES, ...(DB.notificationRules || {}), readIds: Array.isArray(DB.notificationRules?.readIds) ? DB.notificationRules.readIds : [], dismissedIds: Array.isArray(DB.notificationRules?.dismissedIds) ? DB.notificationRules.dismissedIds : [] };
-        syncMasterCatalogs();
-        applyCompanyLogo();
+        hydrateDBFromSnapshot(data);
         console.log('🔄 ទិន្នន័យត្រូវបាន Update ពី Firebase');
-        
+
         if (currentSession && !currentUser) {
           try {
             currentUser = JSON.parse(currentSession);
+            window.currentUser = currentUser;
           } catch(e) {}
         }
 
         if (typeof currentUser !== 'undefined' && currentUser) {
-          setTimeout(() => {
-            if (typeof updateBadges === 'function') updateBadges();
-            const currentPage = document.querySelector('.sidebar-link.active')?.getAttribute('data-page');
-            if (currentPage && typeof showPage === 'function') showPage(currentPage);
-          }, 200);
+          // Avoid redundant self-echo re-render immediately after a local save
+          const isSelfEcho = (Date.now() - _lastLocalSaveTs) < 800;
+          if (!isSelfEcho) {
+            scheduleLiveUIRefresh(false);
+          } else if (typeof updateBadges === 'function') {
+            updateBadges();
+          }
         }
-        if (typeof refreshKioskEmployeeList === 'function') {
-          refreshKioskEmployeeList();
-        }
-        if (typeof startQRAttendanceQueueListener === 'function') {
-          startQRAttendanceQueueListener();
-        }
-      } else {
+        if (typeof refreshKioskEmployeeList === 'function') refreshKioskEmployeeList();
+        if (typeof startQRAttendanceQueueListener === 'function') startQRAttendanceQueueListener();
+      } else if (!loadedLocal && (!Array.isArray(DB.users) || DB.users.length === 0)) {
         createInitialData();
         saveDB();
       }
     }, (error) => {
       console.error('❌ Firebase error:', error);
-      loadFromLocalStorage();
+      if (!loadedLocal) loadFromLocalStorage();
     });
-  } else {
+  } else if (!loadedLocal) {
     loadFromLocalStorage();
   }
 }
@@ -2742,11 +2810,9 @@ function initDB() {
 function loadFromLocalStorage() {
   const saved = localStorage.getItem(STORAGE_KEY);
   if (saved) {
-    try { 
-      Object.assign(DB, JSON.parse(saved)); 
-      syncMasterCatalogs();
-      applyCompanyLogo(); 
-      return; 
+    try {
+      const parsed = JSON.parse(saved);
+      if (hydrateDBFromSnapshot(parsed)) return;
     } catch(e) {}
   }
   createInitialData();
@@ -2975,6 +3041,7 @@ function createInitialData() {
 function saveDB() {
   try {
     const cleanDB = JSON.parse(JSON.stringify(DB));
+    _lastLocalSaveTs = Date.now();
     localStorage.setItem(STORAGE_KEY, JSON.stringify(cleanDB));
     
     if (typeof fbDB !== 'undefined' && currentUser) { 
@@ -2986,8 +3053,8 @@ function saveDB() {
     }
     
     if (currentUser) {
-      setTimeout(updateBadges, 100);
       window.dispatchEvent(new CustomEvent('hr-db-updated'));
+      scheduleLiveUIRefresh(false);
     }
   } catch(e) {
     console.error('Save error', e);
@@ -3300,6 +3367,52 @@ function showOTPModal(userObj) {
   setTimeout(hideAllLoadingOverlays, 500);
 }
 
+function completeLoginSession(loggedUser, auditMsg) {
+  currentUser = loggedUser;
+  window.currentUser = currentUser;
+  window.currentLang = currentLang;
+  sessionStorage.setItem(SESSION_KEY, JSON.stringify(currentUser));
+  sessionStorage.setItem(ACTIVITY_KEY, Date.now().toString());
+
+  if (typeof hideAllLoadingOverlays === 'function') hideAllLoadingOverlays();
+  if (typeof closeModal === 'function') closeModal();
+  const printOv = document.getElementById('inapp-print-overlay');
+  if (printOv) printOv.remove();
+
+  const loginScreen = document.getElementById('loginScreen');
+  const appScreen = document.getElementById('appScreen');
+  if (loginScreen) loginScreen.classList.add('hidden');
+  if (appScreen) appScreen.classList.remove('hidden');
+
+  const nameEl = document.getElementById('userName');
+  const roleEl = document.getElementById('userRole');
+  const avatarEl = document.getElementById('userAvatar');
+  const dateEl = document.getElementById('currentDate');
+  if (nameEl) nameEl.textContent = currentUser.name || currentUser.username;
+  if (roleEl) roleEl.textContent = typeof getRoleLabel === 'function' ? getRoleLabel(currentUser.role) : currentUser.role;
+  if (avatarEl) avatarEl.textContent = (currentUser.name || currentUser.username || 'U').charAt(0).toUpperCase();
+  if (dateEl && typeof formatCurrentDateText === 'function') dateEl.textContent = formatCurrentDateText();
+
+  const settingsMenu = document.getElementById('menu-settings');
+  if (settingsMenu) settingsMenu.classList.toggle('hidden', currentUser.role !== 'super_admin');
+
+  if (typeof syncReportDateDefaults === 'function') syncReportDateDefaults();
+  if (typeof applyCompanyLogo === 'function') applyCompanyLogo();
+  if (typeof applyStaticTranslations === 'function') applyStaticTranslations();
+  if (typeof startSessionTimer === 'function') startSessionTimer();
+  if (typeof logAudit === 'function') logAudit(currentUser.id, 'LOGIN', 'auth', currentUser.id, auditMsg || `Login: ${currentUser.username}`);
+  if (typeof refreshKioskEmployeeList === 'function') refreshKioskEmployeeList();
+  if (typeof startQRAttendanceQueueListener === 'function') startQRAttendanceQueueListener();
+  if (typeof updateBadges === 'function') updateBadges();
+  if (typeof showPage === 'function') showPage('dashboard');
+  if (typeof initSearchableSelects === 'function') {
+    initSearchableSelects();
+    setTimeout(() => { if (typeof initSearchableSelects === 'function') initSearchableSelects(); }, 150);
+  }
+  window.dispatchEvent(new CustomEvent('hr-db-updated'));
+  if (typeof toast === 'function') toast(currentLang === 'km' ? '✅ ចូលប្រើប្រាស់ជោគជ័យ' : '✅ Signed in successfully');
+}
+
 function verifyOTP(event) {
   event.preventDefault();
   const inputCode = (document.getElementById('otpInput')?.value || '').trim();
@@ -3315,31 +3428,7 @@ function verifyOTP(event) {
   if (inputCode === _pending2FA.code) {
     const loggedUser = _pending2FA.user;
     _pending2FA = null;
-
-    currentUser = loggedUser;
-    window.currentUser = currentUser;
-    sessionStorage.setItem(SESSION_KEY, JSON.stringify(currentUser));
-    sessionStorage.setItem(ACTIVITY_KEY, Date.now().toString());
-    window.dispatchEvent(new CustomEvent('hr-db-updated'));
-    if (typeof startSessionTimer === 'function') startSessionTimer();
-
-    if (typeof closeModal === 'function') closeModal();
-    document.getElementById('loginScreen').classList.add('hidden');
-    document.getElementById('appScreen').classList.remove('hidden');
-
-    const nameEl = document.getElementById('userName');
-    const roleEl = document.getElementById('userRole');
-    const avatarEl = document.getElementById('userAvatar');
-    if (nameEl) nameEl.textContent = currentUser.name || currentUser.username;
-    if (roleEl) roleEl.textContent = typeof getRoleLabel === 'function' ? getRoleLabel(currentUser.role) : currentUser.role;
-    if (avatarEl) avatarEl.textContent = (currentUser.name || currentUser.username || 'U').charAt(0).toUpperCase();
-
-    const settingsMenu = document.getElementById('menu-settings');
-    if (settingsMenu) settingsMenu.classList.toggle('hidden', currentUser.role !== 'super_admin');
-    if (typeof logAudit === 'function') logAudit(currentUser.id, 'LOGIN', 'auth', currentUser.id, `2FA Login: ${currentUser.username}`);
-    if (typeof updateBadges === 'function') updateBadges();
-    if (typeof showPage === 'function') showPage('dashboard');
-    if (typeof toast === 'function') toast('✅ ចូលប្រើប្រាស់ជោគជ័យ');
+    completeLoginSession(loggedUser, `2FA Login: ${loggedUser.username}`);
   } else {
     errBox.textContent = '❌ លេខកូដមិនត្រឹមត្រូវ។ សូមព្យាយាមម្តងទៀត។';
     errBox.classList.remove('hidden');
@@ -3358,8 +3447,20 @@ async function doLogin(event) {
   try {
     if (typeof showLoading === 'function') showLoading(true, 'កំពុងផ្ទៀងផ្ទាត់...');
 
-    // ផ្ទៀងផ្ទាត់ពី DB.users (ដែល sync ពី Firebase hr_data/users) ឬ localStorage
+    // Hydrate the FULL database from Firebase before entering the app so no reload is needed
     let candidateUsers = Array.isArray(DB.users) && DB.users.length ? DB.users : [];
+    if (typeof fbDB !== 'undefined' && (!candidateUsers.length || (!DB.employees.length && !DB.departments.length))) {
+      try {
+        const fullSnap = await fbDB.ref('hr_data').once('value');
+        const fullData = fullSnap.val();
+        if (fullData && typeof fullData === 'object') {
+          hydrateDBFromSnapshot(fullData);
+          if (Array.isArray(DB.users) && DB.users.length) candidateUsers = DB.users;
+        }
+      } catch(syncErr) {
+        console.warn('Login full sync warning:', syncErr);
+      }
+    }
 
     if (!candidateUsers.length && typeof fbDB !== 'undefined') {
       const hrSnap = await fbDB.ref('hr_data/users').once('value');
@@ -3404,23 +3505,7 @@ async function doLogin(event) {
 
     const cfg2FA = getEmailJSConfig();
     if (!cfg2FA.enabled) {
-      currentUser = matchedUser;
-      window.currentUser = currentUser;
-      sessionStorage.setItem(SESSION_KEY, JSON.stringify(currentUser));
-      sessionStorage.setItem(ACTIVITY_KEY, Date.now().toString());
-      window.dispatchEvent(new CustomEvent('hr-db-updated'));
-      if (typeof startSessionTimer === 'function') startSessionTimer();
-      document.getElementById('loginScreen').classList.add('hidden');
-      document.getElementById('appScreen').classList.remove('hidden');
-      document.getElementById('userName').textContent = currentUser.name || currentUser.username;
-      document.getElementById('userRole').textContent = typeof getRoleLabel === 'function' ? getRoleLabel(currentUser.role) : currentUser.role;
-      document.getElementById('userAvatar').textContent = (currentUser.name || currentUser.username || 'U').charAt(0).toUpperCase();
-      const settingsMenu = document.getElementById('menu-settings');
-      if (settingsMenu) settingsMenu.classList.toggle('hidden', currentUser.role !== 'super_admin');
-      if (typeof logAudit === 'function') logAudit(currentUser.id, 'LOGIN', 'auth', currentUser.id, `Login: ${currentUser.username}`);
-      if (typeof updateBadges === 'function') updateBadges();
-      if (typeof showPage === 'function') showPage('dashboard');
-      if (typeof toast === 'function') toast('✅ ចូលប្រើប្រាស់ជោគជ័យ');
+      completeLoginSession(matchedUser, `Login: ${matchedUser.username}`);
       return;
     }
 
@@ -3943,6 +4028,117 @@ function calculateYearsOfService(hireDate) {
 
 const debounceFilterEmployees = debounce(() => { empPage = 1; filterEmployees(); }, 250);
 
+function normHierarchyText(s) {
+  return String(s || '')
+    .normalize('NFC')
+    .replace(/[\u200b\u200c\u200d\ufeff]/g, '')
+    .toLowerCase()
+    .trim();
+}
+
+function getDeptTierRankByName(name) {
+  const t = normHierarchyText(name);
+  if (!t) return 110;
+  // Top Executive Tier
+  if (/(អគ្គនាយក|នាយកប្រតិបត្តិ|ប្រធានក្រុមប្រឹក្សា|\bceo\b|managing\s*director|executive\s*director|president|chairman|\bdirector\b|board\s*of)/.test(t)) return 10;
+  if (/(ប្រធានគ្រប់គ្រងទូទៅ|គ្រប់គ្រងទូទៅ|general\s*manager|deputy\s*gm|\bgm\b)/.test(t)) return 20;
+  // Bottom Operational Tiers (Driver -> Field -> Security -> Cleaner at very bottom)
+  if (/(អនាម័យ|សម្អាត|cleaner|cleaning|hygiene|sanitation|janitor|housekeeping)/.test(t)) return 150;
+  if (/(សន្តិសុខ|យាម|security|guard)/.test(t)) return 140;
+  if (/(ទីលាន|ការដ្ឋាន|\bfield\b|\byard\b|\bground\b|\bsite\b)/.test(t)) return 130;
+  if (/(បើកបរ|អ្នកបើក|driver|chauffeur)/.test(t)) return 120;
+  // Core Corporate Departments (top -> middle)
+  if (/(រដ្ឋបាល|ធនធានមនុស្ស|human\s*resource|\bhr\b|admin|\badm\b|people\s*&?\s*culture)/.test(t)) return 30;
+  if (/(គណនេយ្យ|ហិរញ្ញវត្ថុ|account|finance|\bfin\b|cashier|billing|audit|\btax\b)/.test(t)) return 40;
+  if (/(ព័ត៌មានវិទ្យា|ព័តមានវិទ្យា|បច្ចេកវិទ្យា|\bit\b|information\s*tech|software|system|network|developer|cyber|digital)/.test(t)) return 50;
+  if (/(លក់|ទីផ្សារ|សេវាកម្មអតិថិជន|sales|marketing|commercial|business\s*dev|customer\s*service)/.test(t)) return 60;
+  if (/(ប្រតិបត្តិការ|ភស្តុភារ|ដឹកជញ្ជូន|operation|logistics|transport|dispatch|planning)/.test(t)) return 70;
+  if (/(លទ្ធកម្ម|បញ្ជាទិញ|procurement|purchasing|buyer|supply\s*chain)/.test(t)) return 80;
+  if (/(ឃ្លាំង|ស្តុក|warehouse|inventory|stock|\bstore\b)/.test(t)) return 90;
+  if (/(ថែទាំ|ជួសជុល|ជាង|បច្ចេកទេស|maintenance|mechanic|workshop|repair|engineer)/.test(t)) return 100;
+  return 110;
+}
+
+function getDeptHierarchyRank(deptIdOrObj, emp) {
+  let deptText = '';
+  if (deptIdOrObj && typeof deptIdOrObj === 'object') {
+    deptText = `${deptIdOrObj.name_km || ''} ${deptIdOrObj.name_en || ''} ${deptIdOrObj.name || ''} ${deptIdOrObj.code || ''}`;
+  } else if (deptIdOrObj) {
+    const d = (DB.departments || []).find(x => x.id === deptIdOrObj);
+    deptText = d ? `${d.name_km || ''} ${d.name_en || ''} ${d.name || ''} ${d.code || ''}` : String(getDeptName(deptIdOrObj) || '');
+  }
+  const posText = emp ? String(getPosName(emp.position_id) || '') : '';
+  const posRank = posText ? getDeptTierRankByName(posText) : 110;
+  const deptRank = getDeptTierRankByName(deptText);
+
+  // Explicit executive roles always rise to the very top
+  if (posRank <= 20) return posRank;
+  // Explicit bottom-tier roles (Driver, Field, Security, Cleaner) always sink to exact bottom tier
+  if (posRank >= 120) return posRank;
+  // Otherwise sort by department tier; if dept is unclassified, check position's dept affinity
+  if (deptRank !== 110) return deptRank;
+  return posRank;
+}
+
+function getPosHierarchyRank(posIdOrName) {
+  const raw = (posIdOrName && typeof posIdOrName === 'object')
+    ? `${posIdOrName.title_km || ''} ${posIdOrName.title_en || ''} ${posIdOrName.title || ''}`
+    : (typeof posIdOrName === 'number' ? String(getPosName(posIdOrName) || '') : String(posIdOrName || ''));
+  const t = normHierarchyText(raw);
+  if (!t) return 7;
+  if (/(អគ្គនាយក|នាយកប្រតិបត្តិ|\bceo\b|managing\s*director|president|chairman|executive\s*director|vice\s*president|\bdirector\b|នាយក)/.test(t)) return 1;
+  if (/(ប្រធានគ្រប់គ្រងទូទៅ|គ្រប់គ្រងទូទៅ|general\s*manager|deputy\s*gm|\bgm\b)/.test(t)) return 2;
+  if (/(អនុប្រធាន|assistant\s*manager|asst\.?\s*manager|deputy\s*manager|\bdeputy\b|\bvice\b)/.test(t)) return 4;
+  if (/(ប្រធានសាខា|ប្រធានផ្នែក|ប្រធាននាយកដ្ឋាន|branch\s*manager|department\s*manager|\bmanager\b|\bhead\b|\bchief\b|ប្រធាន)/.test(t)) return 3;
+  if (/(អ្នកគ្រប់គ្រងក្រុម|មេក្រុម|supervisor|team\s*lead|\bleader\b|\blead\b)/.test(t)) return 5;
+  if (/(ជាន់ខ្ពស់|\bsenior\b|\bsr\.?\b)/.test(t)) return 6;
+  if (/(ហាត់ការ|សិក្ខាកាម|intern|trainee|probation)/.test(t)) return 9;
+  if (/(ជំនួយការ|assistant|\bjunior\b|\bjr\.?\b)/.test(t)) return 8;
+  return 7;
+}
+
+function getEmpEntryOrderKey(emp) {
+  if (!emp) return { ts: Number.MAX_SAFE_INTEGER, id: Number.MAX_SAFE_INTEGER };
+  let ts = Number.MAX_SAFE_INTEGER;
+  if (emp.created_at) {
+    const parsed = Date.parse(emp.created_at);
+    if (!Number.isNaN(parsed)) ts = parsed;
+  }
+  const numId = Number(emp.id);
+  return { ts, id: Number.isFinite(numId) ? numId : Number.MAX_SAFE_INTEGER };
+}
+
+function compareEmployeesByHierarchy(a, b, indexMap) {
+  // 1. Strict Department/Role Tier (Director -> GM -> Admin/HR -> Finance -> IT -> Other -> Driver -> Field -> Security -> Cleaner)
+  const tierDiff = getDeptHierarchyRank(a.department_id, a) - getDeptHierarchyRank(b.department_id, b);
+  if (tierDiff !== 0) return tierDiff;
+
+  // 2. Keep employees of the same department grouped together within the same tier
+  const deptA = normHierarchyText(getDeptName(a.department_id));
+  const deptB = normHierarchyText(getDeptName(b.department_id));
+  if (deptA !== deptB && getDeptHierarchyRank(a.department_id, a) < 120) {
+    const deptCmp = deptA.localeCompare(deptB, 'km');
+    if (deptCmp !== 0) return deptCmp;
+  }
+
+  // 3. Position Seniority Rank (Manager -> Deputy -> Supervisor -> Senior -> Staff -> Junior -> Intern)
+  const posDiff = getPosHierarchyRank(a.position_id) - getPosHierarchyRank(b.position_id);
+  if (posDiff !== 0) return posDiff;
+
+  // 4. Job Grade Level (higher grade first)
+  const gradeA = typeof getOrgEmpLevel === 'function' ? getOrgEmpLevel(a) : 1;
+  const gradeB = typeof getOrgEmpLevel === 'function' ? getOrgEmpLevel(b) : 1;
+  if (gradeB !== gradeA) return gradeB - gradeA;
+
+  // 5. Same Role Tie-Breaker: earlier entered employee appears ABOVE later entered
+  const ordA = getEmpEntryOrderKey(a);
+  const ordB = getEmpEntryOrderKey(b);
+  if (ordA.ts !== ordB.ts) return ordA.ts - ordB.ts;
+  if (ordA.id !== ordB.id) return ordA.id - ordB.id;
+  if (indexMap) return (indexMap.get(a) ?? 0) - (indexMap.get(b) ?? 0);
+  return 0;
+}
+
 function getFilteredEmployeesList() {
   const q = (document.getElementById('empSearch')?.value || '').toLowerCase();
   const st = document.getElementById('empStatusF')?.value || '';
@@ -3995,7 +4191,8 @@ function getFilteredEmployeesList() {
 
 function filterEmployees() {
   const list = getFilteredEmployeesList();
-  list.sort((a, b) => getDeptName(a.department_id).toLowerCase().localeCompare(getDeptName(b.department_id).toLowerCase()));
+  const _idxMap = new Map(list.map((emp, idx) => [emp, idx]));
+  list.sort((a, b) => compareEmployeesByHierarchy(a, b, _idxMap));
 
   const total = list.length;
   const totalPages = Math.max(1, Math.ceil(total / empLimit));
@@ -4130,6 +4327,9 @@ function exportEmployeesReportExcel() {
     toast('❌ ' + t('empNoData'), 'error');
     return;
   }
+
+  const _xlsIdxMap = new Map(list.map((emp, idx) => [emp, idx]));
+  list.sort((a, b) => compareEmployeesByHierarchy(a, b, _xlsIdxMap));
 
   const isKm = currentLang === 'km';
   const headerRow = isKm ? [
@@ -8972,76 +9172,8 @@ function exportEmployeesReportPDF2() {
     return;
   }
 
-  const getDeptPriority = (deptName) => {
-    const d = String(deptName || '').toLowerCase();
-    if (d.includes('រដ្ឋបាល') || d.includes('admin')) return 0;
-    return 1;
-  };
-  const getGradeRank = (emp) => {
-    const posObj = (DB.positions || []).find(p => p.id === emp.position_id);
-    const g = String(emp.job_grade || emp.grade || posObj?.grade || '').toUpperCase();
-    const m = g.match(/G(\d+)/);
-    if (m) return Number(m[1]) * 10;
-    if (g.includes('DIRECTOR') || g.includes('នាយក')) return 60;
-    if (g.includes('MANAGER') || g.includes('ប្រធានផ្នែក')) return 50;
-    if (g.includes('LEAD') || g.includes('SUPERVISOR')) return 40;
-    if (g.includes('SENIOR') || g.includes('ជាន់ខ្ពស់')) return 30;
-    if (g.includes('OFFICER') || g.includes('STAFF')) return 20;
-    if (g.includes('JUNIOR')) return 10;
-    return 0;
-  };
-  const getPosRank = (posName) => {
-    const p = String(posName || '').toLowerCase();
-    if (p.includes('director') || p.includes('ceo') || p.includes('នាយក')) return 100;
-    if (p.includes('manager') || p.includes('ប្រធានផ្នែក') || p.includes('ប្រធាននាយកដ្ឋាន')) return 85;
-    if (p.includes('chief') || p.includes('head')) return 75;
-    if (p.includes('supervisor') || p.includes('lead') || p.includes('ប្រធានក្រុម')) return 65;
-    if (p.includes('senior') || p.includes('ជាន់ខ្ពស់')) return 55;
-    if (p.includes('accountant') || p.includes('engineer') || p.includes('officer') || p.includes('executive') || p.includes('មន្ត្រី')) return 45;
-    if (p.includes('staff') || p.includes('assistant') || p.includes('ជំនួយការ')) return 35;
-    if (p.includes('driver') || p.includes('បើកបរ')) return 25;
-    if (p.includes('សំបកទូ') || p.includes('guard') || p.includes('security') || p.includes('សន្តិសុខ')) return 15;
-    return 10;
-  };
-  const isDriverDept = (emp) => {
-    const dept = String(getDeptName(emp.department_id) || '').toLowerCase();
-    return dept.includes('driver') || dept.includes('បើកបរ');
-  };
-  const isDriverEmp = (emp) => {
-    const pos = String(getPosName(emp.position_id) || '').toLowerCase();
-    return isDriverDept(emp) || pos.includes('driver') || pos.includes('បើកបរ');
-  };
-  const compareCode = (a, b) => String(a.code || a.employee_id || '').trim().localeCompare(String(b.code || b.employee_id || '').trim(), undefined, { numeric: true, sensitivity: 'base' });
   const originalIndexMap = new Map(list.map((emp, idx) => [emp, idx]));
-
-  list.sort((a, b) => {
-    const deptA = String(getDeptName(a.department_id) || '');
-    const deptB = String(getDeptName(b.department_id) || '');
-    const deptPriorityDiff = getDeptPriority(deptA) - getDeptPriority(deptB);
-    if (deptPriorityDiff !== 0) return deptPriorityDiff;
-    const deptCmp = deptA.localeCompare(deptB, 'km');
-    if (deptCmp !== 0) return deptCmp;
-    if (isDriverDept(a) && isDriverDept(b)) {
-      const codeCmp = compareCode(a, b);
-      if (codeCmp !== 0) return codeCmp;
-    }
-    const gradeDiff = getGradeRank(b) - getGradeRank(a);
-    if (gradeDiff !== 0) return gradeDiff;
-    const posA = String(getPosName(a.position_id) || '');
-    const posB = String(getPosName(b.position_id) || '');
-    const posRankDiff = getPosRank(posB) - getPosRank(posA);
-    if (posRankDiff !== 0) return posRankDiff;
-    const posNameCmp = posA.localeCompare(posB, 'km');
-    if (posNameCmp !== 0) return posNameCmp;
-    if (isDriverEmp(a) && isDriverEmp(b)) {
-      const codeCmp = compareCode(a, b);
-      if (codeCmp !== 0) return codeCmp;
-    }
-    const dateA = a.hire_date ? new Date(a.hire_date).getTime() : Number.MAX_SAFE_INTEGER;
-    const dateB = b.hire_date ? new Date(b.hire_date).getTime() : Number.MAX_SAFE_INTEGER;
-    if (dateA !== dateB) return dateA - dateB;
-    return (originalIndexMap.get(a) ?? 0) - (originalIndexMap.get(b) ?? 0);
-  });
+  list.sort((a, b) => compareEmployeesByHierarchy(a, b, originalIndexMap));
 
   const printWindow = window.open('', '_blank');
   if (!printWindow) {
@@ -9230,39 +9362,74 @@ function getOrgEmpLevel(emp) {
 
 function buildOrgBranchTreeHtml(visibleEmployees, isKm, forPrint = false) {
   const levelColors = getOrgChartLevelColors(isKm);
-  const sortedEmps = [...visibleEmployees].sort((a, b) => getOrgEmpLevel(b) - getOrgEmpLevel(a));
-  const topLevel = sortedEmps.length ? Math.max(...sortedEmps.map(getOrgEmpLevel)) : 1;
-  const executives = sortedEmps.filter(e => getOrgEmpLevel(e) === topLevel && topLevel >= 4);
+  const idxMap = new Map(visibleEmployees.map((emp, idx) => [emp, idx]));
+  const sortedEmps = [...visibleEmployees].sort((a, b) => compareEmployeesByHierarchy(a, b, idxMap));
+
+  // Top Executives (Director / CEO / General Manager / Grade 6+)
+  const topExecCandidates = sortedEmps.filter(e => getDeptHierarchyRank(e.department_id, e) <= 20 || getOrgEmpLevel(e) >= 6);
+  const executives = topExecCandidates.length ? topExecCandidates : [];
   const execIds = new Set(executives.map(e => e.id));
 
-  const deptGroupsMap = new Map();
-  (DB.departments || []).forEach(d => deptGroupsMap.set(d.id, { dept: d, members: [] }));
+  // Group remaining employees STRICTLY by Branch (even if they share the same department)
+  const branchGroupsMap = new Map();
+  (DB.branches || []).forEach(b => {
+    branchGroupsMap.set(b.id, { branch: b, members: [] });
+  });
   sortedEmps.forEach(e => {
     if (execIds.has(e.id)) return;
-    const key = e.department_id || 0;
-    if (!deptGroupsMap.has(key)) {
-      deptGroupsMap.set(key, {
-        dept: key ? { id: key, name_km: getDeptName(key), name_en: getDeptName(key) } : { id: 0, name_km: 'ផ្នែកទូទៅ', name_en: 'General / Unassigned' },
+    const bId = e.branch_id || 0;
+    if (!branchGroupsMap.has(bId)) {
+      const bObj = (DB.branches || []).find(b => b.id === bId);
+      branchGroupsMap.set(bId, {
+        branch: bObj || { id: 0, code: 'UNASSIGNED', name_km: 'សាខាទូទៅ / មិនទាន់កំណត់សាខា', name_en: 'General / Unassigned Branch', manager_id: null },
         members: []
       });
     }
-    deptGroupsMap.get(key).members.push(e);
+    branchGroupsMap.get(bId).members.push(e);
   });
 
-  const deptGroups = [...deptGroupsMap.values()].filter(g => g.members.length > 0);
+  // Keep branches that have members OR a valid active manager assigned
+  const branchGroups = [...branchGroupsMap.values()].filter(g => {
+    if (g.members.length > 0) return true;
+    if (g.branch?.manager_id && visibleEmployees.some(e => e.id === g.branch.manager_id)) return true;
+    return false;
+  });
 
   function avatarHtml(emp, px = 42) {
+    if (!emp) return '';
     if (emp.photo) {
       return `<img src="${emp.photo}" style="width:${px}px;height:${px}px;border-radius:999px;object-fit:cover;margin:0 auto;border:2px solid #fff;box-shadow:0 2px 5px rgba(0,0,0,0.15);" loading="lazy">`;
     }
-    return `<div style="width:${px}px;height:${px}px;border-radius:999px;background:rgba(255,255,255,0.22);color:#fff;font-weight:700;font-size:${Math.round(px*0.42)}px;display:flex;align-items:center;justify-content:center;margin:0 auto;border:2px solid rgba(255,255,255,0.7);">${escapeHtml((emp.full_name || 'E').charAt(0))}</div>`;
+    return `<div style="width:${px}px;height:${px}px;border-radius:999px;background:rgba(255,255,255,0.22);color:#fff;font-weight:700;font-size:${Math.round(px * 0.42)}px;display:flex;align-items:center;justify-content:center;margin:0 auto;border:2px solid rgba(255,255,255,0.7);">${escapeHtml((emp.full_name || 'E').charAt(0))}</div>`;
   }
 
-  function staffAvatarHtml(emp, color) {
+  function staffAvatarHtml(emp, color, px = 34) {
     if (emp.photo) {
-      return `<img src="${emp.photo}" style="width:36px;height:36px;border-radius:999px;object-fit:cover;margin:0 auto 4px;border:2px solid ${color};" loading="lazy">`;
+      return `<img src="${emp.photo}" style="width:${px}px;height:${px}px;border-radius:999px;object-fit:cover;margin:0 auto 4px;border:2px solid ${color};" loading="lazy">`;
     }
-    return `<div style="width:36px;height:36px;border-radius:999px;background:${color};color:#fff;font-weight:700;font-size:14px;display:flex;align-items:center;justify-content:center;margin:0 auto 4px;">${escapeHtml((emp.full_name || 'E').charAt(0))}</div>`;
+    return `<div style="width:${px}px;height:${px}px;border-radius:999px;background:${color};color:#fff;font-weight:700;font-size:${Math.round(px * 0.4)}px;display:flex;align-items:center;justify-content:center;margin:0 auto 4px;">${escapeHtml((emp.full_name || 'E').charAt(0))}</div>`;
+  }
+
+  function resolveBranchManager(group) {
+    const explicitMgrId = Number(group.branch?.manager_id || 0);
+    if (explicitMgrId) {
+      const explicitMgr = visibleEmployees.find(e => e.id === explicitMgrId);
+      if (explicitMgr) {
+        return { manager: explicitMgr, isExecRef: execIds.has(explicitMgr.id), isExplicit: true };
+      }
+    }
+    // Auto-detect employee whose position is Branch Manager / Head inside this branch
+    const branchMgrRole = group.members.find(e => {
+      const posTxt = normHierarchyText(getPosName(e.position_id));
+      return /(ប្រធានសាខា|branch\s*manager|branch\s*head)/.test(posTxt);
+    });
+    if (branchMgrRole) {
+      return { manager: branchMgrRole, isExecRef: false, isExplicit: false };
+    }
+    // Fallback: highest-ranked employee in this branch (already hierarchy-sorted!)
+    return group.members.length
+      ? { manager: group.members[0], isExecRef: false, isExplicit: false }
+      : { manager: null, isExecRef: false, isExplicit: false };
   }
 
   const companyName = isKm
@@ -9274,53 +9441,110 @@ function buildOrgBranchTreeHtml(visibleEmployees, isKm, forPrint = false) {
     : '';
 
   const execRowHtml = executives.length ? `
-    <div style="display:flex;justify-content:center;gap:14px;flex-wrap:wrap;margin-top:8px;">
+    <div style="display:flex;justify-content:center;gap:12px;flex-wrap:wrap;margin-top:8px;">
       ${executives.map(e => `
-        <div ${forPrint ? '' : `onclick="viewEmpProfile(${e.id})"`} style="background:rgba(255,255,255,0.14);border:1px solid rgba(255,255,255,0.3);border-radius:10px;padding:8px 10px;min-width:130px;${forPrint ? '' : 'cursor:pointer;'}">
+        <div ${forPrint ? '' : `onclick="viewEmpProfile(${e.id})"`} style="background:rgba(255,255,255,0.14);border:1px solid rgba(255,255,255,0.32);border-radius:10px;padding:8px 10px;min-width:132px;${forPrint ? '' : 'cursor:pointer;'}">
           ${avatarHtml(e, 38)}
           <div style="font-weight:700;font-size:11px;margin-top:4px;color:#fff;">${escapeHtml(e.full_name || '-')}</div>
-          <div style="font-size:10px;opacity:0.9;color:#e0e7ff;">${escapeHtml(getPosName(e.position_id))}</div>
+          <div style="font-size:10px;opacity:0.92;color:#e0e7ff;">${escapeHtml(getPosName(e.position_id))}</div>
+          <div style="font-size:9px;opacity:0.75;color:#cbd5e1;">${escapeHtml(e.employee_id || e.code || '')}</div>
         </div>
       `).join('')}
     </div>
   ` : '';
 
-  const deptNodesHtml = deptGroups.length ? `
-    <ul>
-      ${deptGroups.map(group => {
-        const dName = escapeHtml(locName(group.dept));
-        const head = group.members[0];
-        const rest = group.members.slice(1);
-        const headLevel = getOrgEmpLevel(head);
-        const headColor = (levelColors[headLevel] || levelColors[1]).solid;
+  const branchNodesHtml = branchGroups.length ? `
+    <ul class="org-branch-row">
+      ${branchGroups.map(group => {
+        const bName = escapeHtml(locName(group.branch));
+        const bCode = group.branch?.code ? escapeHtml(group.branch.code) : '';
+        const { manager, isExecRef } = resolveBranchManager(group);
+        const managerId = manager && !isExecRef ? manager.id : null;
+        const staffPool = group.members.filter(e => e.id !== managerId);
+
+        // Within this branch, organize staff strictly by Department Hierarchy (top -> bottom)
+        const subDeptMap = new Map();
+        staffPool.forEach(e => {
+          const dKey = e.department_id || 0;
+          if (!subDeptMap.has(dKey)) {
+            const dObj = (DB.departments || []).find(d => d.id === dKey);
+            subDeptMap.set(dKey, {
+              dept: dObj || { id: 0, name_km: 'ផ្នែកទូទៅ', name_en: 'General / Unassigned' },
+              members: []
+            });
+          }
+          subDeptMap.get(dKey).members.push(e);
+        });
+
+        const subDepts = [...subDeptMap.values()]
+          .map(sg => {
+            sg.members.sort((a, b) => compareEmployeesByHierarchy(a, b, idxMap));
+            sg.rank = sg.members.length
+              ? Math.min(...sg.members.map(m => getDeptHierarchyRank(sg.dept.id ? sg.dept : 0, m)))
+              : getDeptHierarchyRank(sg.dept, null);
+            return sg;
+          })
+          .sort((a, b) => {
+            if (a.rank !== b.rank) return a.rank - b.rank;
+            return normHierarchyText(locName(a.dept)).localeCompare(normHierarchyText(locName(b.dept)), 'km');
+          });
+
+        const totalInBranch = group.members.length + (isExecRef ? 0 : 0);
+        const mgrLevel = manager ? getOrgEmpLevel(manager) : 5;
+        const mgrColor = (levelColors[mgrLevel] || levelColors[5] || levelColors[1]).solid;
+
+        const managerCardHtml = manager ? `
+          <div class="org-branch-mgr" ${forPrint ? '' : `onclick="viewEmpProfile(${manager.id})"`}>
+            <div style="font-size:9px;letter-spacing:0.4px;text-transform:uppercase;font-weight:700;color:#b45309;margin-bottom:4px;">
+              ${isExecRef ? (isKm ? 'គ្រប់គ្រងផ្ទាល់ដោយ ថ្នាក់ដឹកនាំ' : 'DIRECT EXECUTIVE LEAD') : (isKm ? 'ប្រធានសាខា / អ្នកដឹកនាំ' : 'BRANCH MANAGER')}
+            </div>
+            ${staffAvatarHtml(manager, mgrColor, 38)}
+            <div style="font-weight:700;font-size:11px;color:#0f172a;">${escapeHtml(manager.full_name || '-')}</div>
+            <div style="font-size:10px;color:${mgrColor};font-weight:600;">${escapeHtml(getPosName(manager.position_id))}</div>
+            <div style="font-size:9px;color:#64748b;">${escapeHtml(manager.employee_id || manager.code || '')}</div>
+          </div>
+        ` : '';
+
+        const subDeptTreeHtml = subDepts.length ? `
+          <div class="org-branch-depts">
+            ${subDepts.map(sg => {
+              const dName = escapeHtml(locName(sg.dept));
+              return `
+                <div class="org-subdept-col">
+                  <div class="org-tree-card org-dept">
+                    <div style="font-size:9px;letter-spacing:0.35px;text-transform:uppercase;opacity:0.86;">${isKm ? 'ផ្នែក' : 'DEPT'}</div>
+                    <div style="font-weight:700;font-size:11px;margin-top:2px;">${dName}</div>
+                    <div style="font-size:9.5px;opacity:0.9;margin-top:2px;">${sg.members.length} ${isKm ? 'នាក់' : 'Staff'}</div>
+                  </div>
+                  <div class="org-dept-staff-list">
+                    ${sg.members.map((emp, sIdx) => {
+                      const lv = getOrgEmpLevel(emp);
+                      const col = (levelColors[lv] || levelColors[1]).solid;
+                      return `
+                        <div class="org-staff-leaf" style="${sIdx === 0 ? `border-top:4px solid ${col};` : `border-left:4px solid ${col};`}" ${forPrint ? '' : `onclick="viewEmpProfile(${emp.id})"`}>
+                          ${staffAvatarHtml(emp, col, 32)}
+                          <div style="font-weight:700;font-size:10.5px;color:#0f172a;">${escapeHtml(emp.full_name || '-')}</div>
+                          <div style="font-size:9.5px;color:${sIdx === 0 ? col : '#475569'};font-weight:${sIdx === 0 ? '600' : '400'};">${escapeHtml(getPosName(emp.position_id))}</div>
+                          <div style="font-size:8.5px;color:#64748b;">${escapeHtml(emp.employee_id || emp.code || '')}</div>
+                        </div>
+                      `;
+                    }).join('')}
+                  </div>
+                </div>
+              `;
+            }).join('')}
+          </div>
+        ` : '';
 
         return `
-          <li>
-            <div class="org-tree-card org-dept">
-              <div style="font-size:10px;letter-spacing:0.4px;text-transform:uppercase;opacity:0.85;">${isKm ? 'ផ្នែក / នាយកដ្ឋាន' : 'DEPARTMENT'}</div>
-              <div style="font-weight:700;font-size:12px;margin-top:2px;">${dName}</div>
-              <div style="font-size:10px;opacity:0.9;margin-top:2px;">${group.members.length} ${isKm ? 'នាក់' : 'Staff'}</div>
+          <li class="org-branch-li">
+            <div class="org-tree-card org-branch">
+              <div style="font-size:9.5px;letter-spacing:0.5px;text-transform:uppercase;opacity:0.88;">${isKm ? 'សាខា' : 'BRANCH'}${bCode ? ` · ${bCode}` : ''}</div>
+              <div style="font-weight:700;font-size:12.5px;margin-top:2px;">${bName}</div>
+              <div style="font-size:10px;opacity:0.92;margin-top:2px;">${totalInBranch} ${isKm ? 'នាក់' : 'Staff'} · ${subDepts.length} ${isKm ? 'ផ្នែក' : 'Depts'}</div>
             </div>
-            <div class="org-dept-staff-list">
-              <div class="org-staff-leaf" style="border-top:4px solid ${headColor};" ${forPrint ? '' : `onclick="viewEmpProfile(${head.id})"`}>
-                ${staffAvatarHtml(head, headColor)}
-                <div style="font-weight:700;font-size:11px;color:#0f172a;">${escapeHtml(head.full_name || '-')}</div>
-                <div style="font-size:10px;color:${headColor};font-weight:600;">${escapeHtml(getPosName(head.position_id))}</div>
-                <div style="font-size:9px;color:#64748b;">${escapeHtml(head.employee_id || head.code || '')}</div>
-              </div>
-              ${rest.map(emp => {
-                const lv = getOrgEmpLevel(emp);
-                const col = (levelColors[lv] || levelColors[1]).solid;
-                return `
-                  <div class="org-staff-leaf" style="border-left:4px solid ${col};" ${forPrint ? '' : `onclick="viewEmpProfile(${emp.id})"`}>
-                    ${staffAvatarHtml(emp, col)}
-                    <div style="font-weight:700;font-size:11px;color:#0f172a;">${escapeHtml(emp.full_name || '-')}</div>
-                    <div style="font-size:10px;color:#475569;">${escapeHtml(getPosName(emp.position_id))}</div>
-                    <div style="font-size:9px;color:#64748b;">${escapeHtml(emp.employee_id || emp.code || '')}</div>
-                  </div>
-                `;
-              }).join('')}
-            </div>
+            ${managerCardHtml ? `<div class="org-branch-connector"></div>${managerCardHtml}` : ''}
+            ${subDeptTreeHtml}
           </li>
         `;
       }).join('')}
@@ -9335,7 +9559,7 @@ function buildOrgBranchTreeHtml(visibleEmployees, isKm, forPrint = false) {
         <div style="font-weight:700;font-size:13px;margin-top:2px;">${escapeHtml(companyName)}</div>
         ${execRowHtml}
       </div>
-      ${deptNodesHtml}
+      ${branchNodesHtml}
     </div>
   `;
 }
@@ -9358,18 +9582,20 @@ function renderOrgChart() {
   }
 
   const levelColors = getOrgChartLevelColors(isKm);
+  const idxMap = new Map(visibleEmployees.map((emp, idx) => [emp, idx]));
   const employeesByGrade = {};
   visibleEmployees.forEach(e => {
     const lv = getOrgEmpLevel(e);
     if (!employeesByGrade[lv]) employeesByGrade[lv] = [];
     employeesByGrade[lv].push(e);
   });
+  Object.values(employeesByGrade).forEach(arr => arr.sort((a, b) => compareEmployeesByHierarchy(a, b, idxMap)));
   const levels = Object.keys(employeesByGrade).map(Number).sort((a, b) => b - a);
 
   const stats = {
     total: DB.employees.length,
     active: visibleEmployees.length,
-    levels: levels.length,
+    branches: [...new Set(visibleEmployees.map(e => e.branch_id).filter(Boolean))].length || (DB.branches || []).length,
     departments: [...new Set(visibleEmployees.map(e => e.department_id).filter(Boolean))].length
   };
 
@@ -9402,7 +9628,8 @@ function renderOrgChart() {
                     ${nodeAvatar(e, 'w-14 h-14')}
                     <div class="font-bold text-xs mt-2">${escapeHtml(e.full_name || '-')}</div>
                     <div class="text-xs opacity-90 mt-1">${escapeHtml(getPosName(e.position_id))}</div>
-                    <div class="text-[11px] opacity-75 mt-0.5">${escapeHtml(getDeptName(e.department_id))}</div>
+                    <div class="text-[11px] opacity-80 mt-0.5">${escapeHtml(getDeptName(e.department_id))}</div>
+                    <div class="text-[10px] opacity-70 mt-0.5">🏬 ${escapeHtml(locName((DB.branches || []).find(b => b.id === e.branch_id)) || '-')}</div>
                   </div>
                 `).join('')}
               </div>
@@ -9421,12 +9648,12 @@ function renderOrgChart() {
       <div class="flex flex-wrap justify-between items-center gap-3 mb-4 pb-4 border-b">
         <div>
           <h3 class="font-bold text-xl">${t('pageOrgchart')}</h3>
-          <p class="text-xs text-slate-500 mt-1">${isKm ? 'រចនាសម្ព័ន្ធបែកខ្នែងតាមនាយកដ្ឋាន និងឋានានុក្រម (ចុចលើបុគ្គលិកដើម្បីមើលប្រវត្តិរូប)' : 'Branching hierarchy by department and reporting level (click any card to view profile)'}</p>
+          <p class="text-xs text-slate-500 mt-1">${isKm ? 'រៀបតាមសាខា ប្រធានសាខា និងថានានុក្រមផ្នែកពីលើចុះក្រោម (ចុចលើបុគ្គលិកដើម្បីមើលប្រវត្តិរូប)' : 'Grouped by branch, branch manager, and department hierarchy (click any card to view profile)'}</p>
         </div>
         <div class="flex flex-wrap gap-2">
-          <button type="button" onclick="setOrgChartViewMode('tree')" class="btn btn-sm ${viewMode === 'tree' ? 'btn-primary' : 'btn-secondary'}">🌳 ${isKm ? 'ទិដ្ឋភាពបែកខ្នែង' : 'Branch Tree'}</button>
+          <button type="button" onclick="setOrgChartViewMode('tree')" class="btn btn-sm ${viewMode === 'tree' ? 'btn-primary' : 'btn-secondary'}">🌳 ${isKm ? 'តាមសាខា & ប្រធានសាខា' : 'By Branch Tree'}</button>
           <button type="button" onclick="setOrgChartViewMode('level')" class="btn btn-sm ${viewMode === 'level' ? 'btn-primary' : 'btn-secondary'}">📊 ${isKm ? 'តាមកម្រិត Grade' : 'By Grade'}</button>
-          <button type="button" onclick="printOrgChartPDF()" class="btn btn-success btn-sm">🖨️ ${isKm ? 'ព្រីន / Save PDF (ដាក់ខាងក្រៅ)' : 'Print Poster PDF'}</button>
+          <button type="button" onclick="printOrgChartPDF()" class="btn btn-success btn-sm">🖨️ ${isKm ? 'ព្រីន / Save PDF (A3 ផ្ដេក)' : 'Print Poster PDF (A3)'}</button>
         </div>
       </div>
 
@@ -9454,9 +9681,9 @@ function renderOrgChart() {
           <div class="text-2xl font-bold text-green-600">${stats.active}</div>
           <div class="text-xs text-slate-500">${t('stActive')}</div>
         </div>
-        <div class="text-center p-3 bg-purple-50 rounded-lg">
-          <div class="text-2xl font-bold text-purple-600">${stats.levels}</div>
-          <div class="text-xs text-slate-500">${t('posLevel')}</div>
+        <div class="text-center p-3 bg-amber-50 rounded-lg">
+          <div class="text-2xl font-bold text-amber-600">${stats.branches}</div>
+          <div class="text-xs text-slate-500">${t('orgBranches')}</div>
         </div>
         <div class="text-center p-3 bg-yellow-50 rounded-lg">
           <div class="text-2xl font-bold text-yellow-600">${stats.departments}</div>
@@ -9498,22 +9725,33 @@ function printOrgChartPDF() {
     .hdr-title p { margin: 2px 0 0; font-size: 11px; color: #64748b; }
     .hdr-right { text-align: center; font-family: 'Moul', serif; font-size: 11px; color: #1e40af; line-height: 1.7; }
     .org-tree { display: flex; flex-direction: column; align-items: center; margin: 0 auto; width: 100%; }
-    .org-tree ul { position: relative; display: flex; justify-content: center; align-items: flex-start; padding: 26px 0 0; margin: 0; list-style: none; gap: 14px; }
-    .org-tree ul::before { content: ''; position: absolute; top: 0; left: 50%; width: 2px; height: 26px; background: #334155; transform: translateX(-50%); }
-    .org-tree li { position: relative; display: flex; flex-direction: column; align-items: center; padding: 26px 4px 0; }
-    .org-tree li::before, .org-tree li::after { content: ''; position: absolute; top: 0; right: 50%; width: 50%; height: 26px; border-top: 2px solid #334155; }
+    .org-tree ul { position: relative; display: flex; justify-content: center; align-items: flex-start; padding: 24px 0 0; margin: 0; list-style: none; gap: 16px; }
+    .org-tree ul::before { content: ''; position: absolute; top: 0; left: 50%; width: 2px; height: 24px; background: #334155; transform: translateX(-50%); }
+    .org-tree li { position: relative; display: flex; flex-direction: column; align-items: center; padding: 24px 6px 0; }
+    .org-tree li::before, .org-tree li::after { content: ''; position: absolute; top: 0; right: 50%; width: 50%; height: 24px; border-top: 2px solid #334155; }
     .org-tree li::after { right: auto; left: 50%; border-left: 2px solid #334155; }
     .org-tree li:only-child::before, .org-tree li:only-child::after { display: none; }
     .org-tree li:only-child { padding-top: 0; }
     .org-tree li:first-child::before, .org-tree li:last-child::after { border: 0 none; }
     .org-tree li:last-child::before { border-right: 2px solid #334155; border-top-right-radius: 10px; }
     .org-tree li:first-child::after { border-top-left-radius: 10px; }
-    .org-tree-card { min-width: 155px; max-width: 210px; border-radius: 12px; padding: 10px; text-align: center; border: 2px solid #1e40af; }
-    .org-tree-card.org-root { min-width: 260px; max-width: 480px; background: linear-gradient(135deg, #1e3a8a, #1d4ed8); color: #fff; }
-    .org-tree-card.org-dept { background: linear-gradient(135deg, #0f766e, #0d9488); color: #fff; border-color: #0f766e; }
-    .org-dept-staff-list { position: relative; display: flex; flex-direction: column; align-items: center; padding-top: 16px; gap: 8px; }
+    .org-tree-card { min-width: 145px; max-width: 195px; border-radius: 11px; padding: 9px; text-align: center; border: 2px solid #1e40af; }
+    .org-tree-card.org-root { min-width: 280px; max-width: 560px; background: linear-gradient(135deg, #1e3a8a, #1d4ed8); color: #fff; }
+    .org-tree-card.org-branch { min-width: 210px; max-width: 260px; background: linear-gradient(135deg, #b45309, #d97706); color: #fff; border-color: #92400e; }
+    .org-branch-connector { width: 2px; height: 14px; background: #92400e; margin: 0 auto; }
+    .org-branch-mgr { min-width: 170px; max-width: 205px; background: #fffbeb; border: 2px solid #d97706; border-radius: 10px; padding: 8px; text-align: center; }
+    .org-branch-depts { position: relative; display: flex; justify-content: center; align-items: flex-start; gap: 10px; padding-top: 18px; margin-top: 2px; }
+    .org-branch-depts::before { content: ''; position: absolute; top: 0; left: 50%; width: 2px; height: 18px; background: #475569; transform: translateX(-50%); }
+    .org-subdept-col { position: relative; display: flex; flex-direction: column; align-items: center; padding-top: 12px; }
+    .org-subdept-col::before { content: ''; position: absolute; top: 0; left: 50%; width: 2px; height: 12px; background: #475569; transform: translateX(-50%); }
+    .org-branch-depts > .org-subdept-col::after { content: ''; position: absolute; top: 0; left: -5px; right: -5px; height: 2px; background: #475569; }
+    .org-branch-depts > .org-subdept-col:first-child::after { left: 50%; }
+    .org-branch-depts > .org-subdept-col:last-child::after { right: 50%; }
+    .org-branch-depts > .org-subdept-col:only-child::after { display: none; }
+    .org-tree-card.org-dept { min-width: 138px; max-width: 162px; background: linear-gradient(135deg, #0f766e, #0d9488); color: #fff; border-color: #0f766e; padding: 7px 8px; }
+    .org-dept-staff-list { position: relative; display: flex; flex-direction: column; align-items: center; padding-top: 12px; gap: 6px; }
     .org-dept-staff-list::before { content: ''; position: absolute; top: 0; left: 50%; width: 2px; height: 100%; background: #475569; transform: translateX(-50%); z-index: 0; }
-    .org-staff-leaf { position: relative; z-index: 1; width: 162px; background: #fff; border: 1.5px solid #94a3b8; border-radius: 9px; padding: 7px 8px; text-align: center; }
+    .org-staff-leaf { position: relative; z-index: 1; width: 146px; background: #fff; border: 1.5px solid #94a3b8; border-radius: 8px; padding: 6px 7px; text-align: center; }
     .foot { margin-top: 22px; display: flex; justify-content: space-between; align-items: flex-end; font-size: 11px; color: #475569; border-top: 1px solid #cbd5e1; padding-top: 10px; }
     .sig { text-align: center; width: 220px; }
     .sig-line { border-top: 1px solid #334155; margin-top: 42px; padding-top: 4px; font-weight: 600; color: #0f172a; }
@@ -9530,7 +9768,7 @@ function printOrgChartPDF() {
       </div>
     </div>
     <div class="hdr-title">
-      <h1>${isKm ? 'រចនាសម្ព័ន្ធស្ថាប័ន' : 'ORGANIZATION CHART'}</h1>
+      <h1>${isKm ? 'រចនាសម្ព័ន្ធស្ថាប័ន (តាមសាខា)' : 'ORGANIZATION CHART (BY BRANCH)'}</h1>
       <p>${isKm ? 'បង្កើតនៅថ្ងៃទី៖' : 'Effective Date:'} ${escapeHtml(todayStr)} · ${visibleEmployees.length} ${isKm ? 'បុគ្គលិកសកម្ម' : 'Active Staff'}</p>
     </div>
     <div class="hdr-right">
@@ -9597,7 +9835,10 @@ function renderOrganization() {
     <div class="card">
       <h3 class="font-bold mb-3">🏬 ${t('orgBranches')}</h3>
       <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
-        ${DB.branches.map(b => `
+        ${DB.branches.map(b => {
+          const mgr = b.manager_id ? (DB.employees || []).find(e => e.id === b.manager_id) : null;
+          const cnt = (DB.employees || []).filter(e => e.branch_id === b.id && e.status !== 'resigned' && e.status !== 'terminated').length;
+          return `
           <div class="p-4 border rounded-lg relative">
             <div class="absolute top-2 right-2 flex gap-1">
               <button onclick="editOrg('branch', ${b.id})" class="text-amber-600 hover:bg-amber-50 px-2 py-1 rounded text-xs" title="${t('edit')}">✏️</button>
@@ -9605,9 +9846,10 @@ function renderOrganization() {
             </div>
             <div class="w-12 h-12 bg-gradient-to-br from-blue-500 to-indigo-600 rounded-lg flex items-center justify-center text-white text-xl">🏬</div>
             <div class="font-bold mt-2">${escapeHtml(locName(b))}</div>
-            <div class="text-xs text-slate-500 font-mono">${escapeHtml(b.code)}</div>
-          </div>
-        `).join('')}
+            <div class="text-xs text-slate-500 font-mono">${escapeHtml(b.code)} · ${cnt} ${currentLang === 'km' ? 'នាក់' : 'staff'}</div>
+            <div class="text-xs text-amber-700 mt-1.5 font-medium">👤 ${currentLang === 'km' ? 'ប្រធានសាខា៖' : 'Manager:'} ${mgr ? escapeHtml(mgr.full_name) : (currentLang === 'km' ? 'ស្វ័យប្រវត្តិ' : 'Auto')}</div>
+          </div>`;
+        }).join('')}
       </div>
     </div>
   `;
@@ -9632,6 +9874,15 @@ function editOrg(type, id) {
   const isKm = currentLang === 'km';
   const valKm = type === 'position' ? (item.title_km || item.title || '') : (item.name_km || item.name || '');
   const valEn = type === 'position' ? (item.title_en || item.title || '') : (item.name_en || item.name || '');
+  const activeEmps = (DB.employees || []).filter(e => e.status !== 'resigned' && e.status !== 'terminated');
+  const mgrSelectHtml = type === 'branch' ? `
+      <div>
+        <label class="text-sm font-medium">${isKm ? 'ប្រធានសាខា (Branch Manager)' : 'Branch Manager'}</label>
+        <select id="org_manager_id" class="input">
+          <option value="">${isKm ? '-- ជ្រើសរើសស្វ័យប្រវត្តិ --' : '-- Auto-detect --'}</option>
+          ${activeEmps.map(emp => `<option value="${emp.id}" ${Number(item.manager_id) === emp.id ? 'selected' : ''}>${escapeHtml(emp.full_name)} (${escapeHtml(getPosName(emp.position_id))})</option>`).join('')}
+        </select>
+      </div>` : '';
 
   document.getElementById('modalContainer').classList.add('modal-md');
   document.getElementById('modalContainer').classList.remove('modal-xl', 'modal-lg');
@@ -9641,6 +9892,7 @@ function editOrg(type, id) {
       <div><label class="text-sm font-medium">${t('code')} <span class="text-red-500">*</span></label><input id="org_code" class="input" value="${escapeHtml(item.code || '')}"></div>
       <div><label class="text-sm font-medium">${isKm ? 'ឈ្មោះ (ភាសាខ្មែរ)' : 'Name (Khmer)'} <span class="text-red-500">*</span></label><input id="org_name_km" class="input" value="${escapeHtml(valKm)}"></div>
       <div><label class="text-sm font-medium">${isKm ? 'ឈ្មោះ (ភាសាអង់គ្លេស)' : 'Name (English)'}</label><input id="org_name_en" class="input" value="${escapeHtml(valEn)}"></div>
+      ${mgrSelectHtml}
     </div>
     <div class="flex justify-end gap-2 mt-6 pt-4 border-t">
       <button onclick="closeModal()" class="btn btn-secondary">${t('cancel')}</button>
@@ -9660,6 +9912,15 @@ function openOrgModal(type) {
     team: 'Team A',
     position: 'HR Manager'
   };
+  const activeEmps = (DB.employees || []).filter(e => e.status !== 'resigned' && e.status !== 'terminated');
+  const mgrSelectHtml = type === 'branch' ? `
+      <div>
+        <label class="text-sm font-medium">${isKm ? 'ប្រធានសាខា (Branch Manager)' : 'Branch Manager'}</label>
+        <select id="org_manager_id" class="input">
+          <option value="">${isKm ? '-- ជ្រើសរើសស្វ័យប្រវត្តិ --' : '-- Auto-detect --'}</option>
+          ${activeEmps.map(emp => `<option value="${emp.id}">${escapeHtml(emp.full_name)} (${escapeHtml(getPosName(emp.position_id))})</option>`).join('')}
+        </select>
+      </div>` : '';
   document.getElementById('modalContainer').classList.add('modal-md');
   document.getElementById('modalContainer').classList.remove('modal-xl', 'modal-lg');
   document.getElementById('modalTitle').textContent = `➕ ${t('add')} ${getOrgTypeLabel(type)}`;
@@ -9677,6 +9938,7 @@ function openOrgModal(type) {
         <label class="text-sm font-medium">${isKm ? 'ឈ្មោះ (ភាសាអង់គ្លេស)' : 'Name (English)'}</label>
         <input id="org_name_en" class="input" placeholder="${placeholders[type] || ''}" maxlength="100">
       </div>
+      ${mgrSelectHtml}
     </div>
     <div class="flex justify-end gap-2 mt-6 pt-4 border-t">
       <button onclick="closeModal()" class="btn btn-secondary">${t('cancel')}</button>
@@ -9706,6 +9968,10 @@ function saveEditOrg(type, id) {
     item.name = nameKm;
     item.name_km = nameKm;
     item.name_en = nameEn;
+  }
+  if (type === 'branch') {
+    const mgrVal = document.getElementById('org_manager_id')?.value;
+    item.manager_id = mgrVal ? Number(mgrVal) : null;
   }
 
   logAudit(currentUser.id, 'UPDATE_' + type.toUpperCase(), 'organization', id, nameKm);
@@ -10176,7 +10442,10 @@ function saveOrg(type) {
   if (!code || !nameKm) return toast('❌ ' + t('fillRequired'), 'error');
 
   if (type === 'company') DB.companies.push({ id: DB.nextId.company++, code, name: nameKm, name_km: nameKm, name_en: nameEn, status: 'active' });
-  else if (type === 'branch') DB.branches.push({ id: DB.nextId.branch++, company_id: 1, code, name: nameKm, name_km: nameKm, name_en: nameEn, status: 'active' });
+  else if (type === 'branch') {
+    const mgrVal = document.getElementById('org_manager_id')?.value;
+    DB.branches.push({ id: DB.nextId.branch++, company_id: 1, code, name: nameKm, name_km: nameKm, name_en: nameEn, manager_id: mgrVal ? Number(mgrVal) : null, status: 'active' });
+  }
   else if (type === 'department') DB.departments.push({ id: DB.nextId.dept++, company_id: 1, branch_id: 1, code, name: nameKm, name_km: nameKm, name_en: nameEn, manager_id: null, status: 'active' });
   else if (type === 'division') DB.divisions.push({ id: DB.nextId.div++, code, name: nameKm, name_km: nameKm, name_en: nameEn });
   else if (type === 'team') DB.teams.push({ id: DB.nextId.team++, code, name: nameKm, name_km: nameKm, name_en: nameEn });
@@ -19772,16 +20041,27 @@ function savePO(editId = null) {
 // ✅ REPORTS PAGE (13 Reports)
 // =====================================================
 let repPeriodType = 'monthly';
-let repDateValue = new Date().toISOString().split('T')[0];
-let repMonthValue = new Date().toISOString().slice(0, 7);
+let repDateValue = getLocalISODate();
+let repMonthValue = getLocalISOMonth();
 let repYearValue = String(new Date().getFullYear());
 let repGroupFilter = 'all';
 let repNssfFilter = '';
 let repTaxFilter = '';
 
+function syncReportDateDefaults() {
+  const today = getLocalISODate();
+  if (!repDateValue) repDateValue = today;
+  if (!repMonthValue) repMonthValue = today.slice(0, 7);
+  if (!repYearValue) repYearValue = today.slice(0, 4);
+}
+
 function getReportPeriodRange() {
+  syncReportDateDefaults();
   const pad = n => String(n).padStart(2, '0');
   const fmt = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+  if (repPeriodType === 'all') {
+    return { type: 'all', start: '1900-01-01', end: '2999-12-31', labelKm: 'ទិន្នន័យទាំងអស់', labelEn: 'All Time', fileTag: 'All_Time' };
+  }
   if (repPeriodType === 'daily') {
     const d = repDateValue || fmt(new Date());
     return { type: 'daily', start: d, end: d, labelKm: `ប្រចាំថ្ងៃទី ${d}`, labelEn: `Daily (${d})`, fileTag: `Daily_${d}` };
@@ -19799,7 +20079,7 @@ function getReportPeriodRange() {
     const y = repYearValue || String(new Date().getFullYear());
     return { type: 'yearly', start: `${y}-01-01`, end: `${y}-12-31`, labelKm: `ប្រចាំឆ្នាំ ${y}`, labelEn: `Yearly (${y})`, fileTag: `Yearly_${y}` };
   }
-  const ym = repMonthValue || new Date().toISOString().slice(0, 7);
+  const ym = repMonthValue || getLocalISOMonth();
   const [yr, mo] = ym.split('-').map(Number);
   const lastDay = new Date(yr, mo, 0).getDate();
   const s = `${yr}-${pad(mo)}-01`, e = `${yr}-${pad(mo)}-${pad(lastDay)}`;
@@ -19807,6 +20087,7 @@ function getReportPeriodRange() {
 }
 
 function inReportPeriod(dateStr, mode = 'period') {
+  if (repPeriodType === 'all') return true;
   const range = getReportPeriodRange();
   if (!dateStr) return mode === 'asof';
   const iso = String(dateStr).slice(0, 10);
@@ -19820,14 +20101,58 @@ function setReportPeriodType(type) {
 }
 
 function getFilteredReportEmployees() {
-  return DB.employees.filter(e => {
-    if (!inReportPeriod(e.hire_date || e.created_at, 'asof')) return false;
+  const list = (DB.employees || []).filter(e => {
+    // Include newly entered employees immediately even if their official hire_date is upcoming
+    const matchPeriod = inReportPeriod(e.hire_date || e.created_at, 'asof') || inReportPeriod(e.created_at, 'asof');
+    if (!matchPeriod) return false;
     if (repNssfFilter === 'has' && !hasEmpNssf(e)) return false;
     if (repNssfFilter === 'none' && hasEmpNssf(e)) return false;
     if (repTaxFilter === 'has' && !hasEmpTax(e)) return false;
     if (repTaxFilter === 'none' && hasEmpTax(e)) return false;
     return true;
   });
+  const idxMap = new Map(list.map((emp, idx) => [emp, idx]));
+  list.sort((a, b) => compareEmployeesByHierarchy(a, b, idxMap));
+  return list;
+}
+
+function getReportLiveCount(reportId) {
+  try {
+    switch (reportId) {
+      case 'empMaster': return getFilteredReportEmployees().length;
+      case 'nssfTax': return getFilteredReportEmployees().length;
+      case 'orgStructure': return (DB.departments || []).length;
+      case 'attendanceRep': return (DB.attendance || []).filter(a => inReportPeriod(a.work_date || a.created_at, 'period')).length;
+      case 'leaveRep': return (DB.leaves || []).filter(l => inReportPeriod(l.start_date || l.created_at, 'period')).length;
+      case 'payrollRep': return (DB.payrolls || []).filter(p => inReportPeriod(`${p.period_year}-${String(p.period_month).padStart(2, '0')}-15`, 'period')).length;
+      case 'deductionsRep': return (DB.employeeDeductions || []).filter(d => inReportPeriod(d.incident_date || d.created_at, 'period')).length;
+      case 'contractsRep': return (DB.contracts || []).filter(c => inReportPeriod(c.start_date || c.created_at, 'asof') || inReportPeriod(c.created_at, 'asof')).length;
+      case 'documentsRep': return (DB.documents || []).filter(d => inReportPeriod(d.uploaded_at || d.created_at, 'period')).length;
+      case 'vehiclesRep':
+      case 'vehicleMaintRep': return (DB.vehicles || []).filter(v => inReportPeriod(v.maintenance_date || v.created_at, 'period')).length;
+      case 'assetRegister': return (DB.assets || []).length;
+      case 'assetByEmployee': return (DB.assets || []).filter(a => a.current_holder_id).length;
+      case 'assetByDepartment': return (DB.departments || []).filter(d => (DB.assets || []).some(a => (DB.employees || []).some(e => e.id === a.current_holder_id && e.department_id === d.id))).length;
+      case 'assetByLocation': return (DB.assets || []).filter(a => a.location_id).length;
+      case 'issueReturn': return (DB.assetIssues || []).length + (DB.assetReturns || []).length;
+      case 'lostDamaged': return (DB.assetLost || []).length + (DB.assetDamages || []).length;
+      case 'repairCost': return (DB.assetMaintenance || []).length;
+      case 'warrantyExpiry': return (DB.assets || []).filter(a => a.warranty_expiry).length;
+      case 'disposal': return (DB.assetDisposals || []).length;
+      case 'stockBalance':
+      case 'monthlyInventory': return (DB.inventory || []).length;
+      case 'stockMovement': return (DB.inventoryMovements || []).length;
+      case 'stockCount': return (DB.assetStockCounts || []).length;
+      case 'suppliersRep': return (DB.suppliers || []).length;
+      case 'purchaseOrdersRep': return (DB.purchaseOrders || []).filter(p => inReportPeriod(p.created_at || p.expected_date, 'period')).length;
+      case 'budgetVsActual': return (DB.budgets || []).length;
+      case 'autoAlertsRep': return typeof generateAutoNotifications === 'function' ? generateAutoNotifications().length : 0;
+      case 'auditLogsRep': return (DB.auditLogs || []).filter(a => inReportPeriod(a.created_at, 'period')).length;
+      default: return null;
+    }
+  } catch (e) {
+    return null;
+  }
 }
 
 function renderReports() {
@@ -19873,20 +20198,23 @@ function renderReports() {
       <div class="flex flex-wrap justify-between items-start gap-3 pb-4 border-b">
         <div>
           <h3 class="font-bold text-lg">${isKm ? '📈 មជ្ឈមណ្ឌលរបាយការណ៍គ្រប់ផ្នែក (Enterprise Reports Center)' : '📈 Enterprise Reports Center'}</h3>
-          <p class="text-xs text-slate-500 mt-1">${isKm ? 'ទាញយកទិន្នន័យគ្រប់ផ្នែកតាម ប្រចាំថ្ងៃ សប្ដាហ៍ ខែ និងឆ្នាំ (Excel / PDF)' : 'Export data across all departments by day, week, month, or year (Excel / PDF)'}</p>
+          <p class="text-xs text-slate-500 mt-1">${isKm ? 'បូកបញ្ចូលទិន្នន័យថ្មីៗដោយស្វ័យប្រវត្តិភ្លាមៗ — ទាញយក Excel / PDF' : 'Live auto-summed as soon as new data is saved — export Excel / PDF'}</p>
         </div>
         <button onclick="exportAllReportsWorkbook()" class="btn btn-primary">${isKm ? '📦 ទាញយក Excel សរុបគ្រប់ផ្នែក (All-in-One)' : '📦 Export All-in-One Excel Workbook'}</button>
       </div>
 
       <div class="p-4 bg-slate-50 border rounded-xl flex flex-wrap items-center justify-between gap-3">
         <div class="flex flex-wrap gap-2">
+          <button onclick="setReportPeriodType('all')" class="btn btn-sm ${repPeriodType==='all'?'btn-primary':'btn-secondary'}">${isKm ? 'ទាំងអស់' : 'All Time'}</button>
           <button onclick="setReportPeriodType('daily')" class="btn btn-sm ${repPeriodType==='daily'?'btn-primary':'btn-secondary'}">${isKm ? 'ប្រចាំថ្ងៃ' : 'Daily'}</button>
           <button onclick="setReportPeriodType('weekly')" class="btn btn-sm ${repPeriodType==='weekly'?'btn-primary':'btn-secondary'}">${isKm ? 'ប្រចាំសប្ដាហ៍' : 'Weekly'}</button>
           <button onclick="setReportPeriodType('monthly')" class="btn btn-sm ${repPeriodType==='monthly'?'btn-primary':'btn-secondary'}">${isKm ? 'ប្រចាំខែ' : 'Monthly'}</button>
           <button onclick="setReportPeriodType('yearly')" class="btn btn-sm ${repPeriodType==='yearly'?'btn-primary':'btn-secondary'}">${isKm ? 'ប្រចាំឆ្នាំ' : 'Yearly'}</button>
         </div>
         <div class="flex flex-wrap items-center gap-2">
-          ${repPeriodType === 'daily' || repPeriodType === 'weekly'
+          ${repPeriodType === 'all'
+            ? ''
+            : repPeriodType === 'daily' || repPeriodType === 'weekly'
             ? `<input type="date" class="input" style="width:165px;" value="${repDateValue}" onchange="repDateValue=this.value;renderReports()">`
             : repPeriodType === 'monthly'
             ? `<input type="month" class="input" style="width:165px;" value="${repMonthValue}" onchange="repMonthValue=this.value;renderReports()">`
@@ -19918,12 +20246,17 @@ function renderReports() {
       </div>
 
       <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-        ${visibleReports.map(r => `
+        ${visibleReports.map(r => {
+          const liveCnt = getReportLiveCount(r.id);
+          return `
           <div class="border rounded-xl p-4 hover:shadow-md transition bg-white" style="border-color: ${r.color}35;">
             <div class="flex items-start gap-3">
               <div class="w-11 h-11 rounded-lg flex items-center justify-center text-xl flex-shrink-0" style="background: ${r.color}18;">${r.icon}</div>
               <div class="flex-1 min-w-0">
-                <h4 class="font-bold text-sm text-slate-800">${escapeHtml(isKm ? r.name : r.nameEn)}</h4>
+                <div class="flex items-start justify-between gap-2">
+                  <h4 class="font-bold text-sm text-slate-800">${escapeHtml(isKm ? r.name : r.nameEn)}</h4>
+                  ${liveCnt !== null ? `<span class="text-[11px] font-bold px-2 py-0.5 rounded-full flex-shrink-0 font-mono-num" style="background:${r.color}18;color:${r.color};">${liveCnt}</span>` : ''}
+                </div>
                 <p class="text-xs text-slate-500 mt-0.5">${escapeHtml(isKm ? r.nameEn : r.name)}</p>
                 <div class="text-[11px] text-slate-400 mt-1">${escapeHtml(rangeLabel)}</div>
               </div>
@@ -19933,8 +20266,8 @@ function renderReports() {
               <button onclick="runReport('${r.id}', 'excel')" class="flex-1 btn btn-secondary btn-sm">📊 Excel</button>
               <button onclick="runReport('${r.id}', 'pdf')" class="flex-1 btn btn-secondary btn-sm">📕 PDF</button>
             </div>
-          </div>
-        `).join('')}
+          </div>`;
+        }).join('')}
       </div>
     </div>
   `;
@@ -20047,7 +20380,7 @@ function runReport(reportId, format = 'pdf') {
       ])
     }),
     attendanceRep: () => {
-      const rows = (DB.attendance || []).filter(a => inReportPeriod(a.work_date, 'period'));
+      const rows = (DB.attendance || []).filter(a => inReportPeriod(a.work_date || a.created_at, 'period'));
       const stTxt = s => s === 'present' ? t('stPresent') : s === 'late' ? t('stLate') : s === 'mission' ? t('stMission') : s === 'early_leave' ? t('stEarlyLeave') : s === 'overtime' ? t('stOvertime') : s === 'absent' ? t('stAbsent') : s;
       return {
         titleKm: `របាយការណ៍វត្តមានបុគ្គលិក (${range.labelKm})`,
@@ -20150,7 +20483,7 @@ function runReport(reportId, format = 'pdf') {
       };
     },
     contractsRep: () => {
-      const rows = (DB.contracts || []).filter(c => inReportPeriod(c.start_date || c.created_at, 'asof'));
+      const rows = (DB.contracts || []).filter(c => inReportPeriod(c.start_date || c.created_at, 'asof') || inReportPeriod(c.created_at, 'asof'));
       return {
         titleKm: `របាយការណ៍កិច្ចសន្យា (${range.labelKm})`,
         titleEn: `Contracts Report - ${range.labelEn}`,
@@ -20175,7 +20508,7 @@ function runReport(reportId, format = 'pdf') {
       };
     },
     vehiclesRep: () => {
-      const rows = (DB.vehicles || []).filter(v => inReportPeriod(v.maintenance_date, 'period'));
+      const rows = (DB.vehicles || []).filter(v => inReportPeriod(v.maintenance_date || v.created_at, 'period'));
       const totalCost = rows.reduce((s, v) => s + (+v.cost || 0), 0);
       return {
         titleKm: `របាយការណ៍រថយន្ត & ជួសជុល (${range.labelKm})`,
@@ -20202,7 +20535,7 @@ function runReport(reportId, format = 'pdf') {
     },
     vehicleMaintRep: () => {
       const allV = DB.vehicles || [];
-      const rows = allV.filter(v => inReportPeriod(v.maintenance_date, 'period'));
+      const rows = allV.filter(v => inReportPeriod(v.maintenance_date || v.created_at, 'period'));
       const goodCnt = rows.filter(v => normalizeVehicleStatus(v.status) === 'good').length;
       const issueCnt = rows.filter(v => ['minor_issue', 'broken', 'in_maintenance'].includes(normalizeVehicleStatus(v.status))).length;
       const totalCost = rows.reduce((s, v) => s + (+v.cost || 0), 0);
@@ -20334,14 +20667,14 @@ function exportAllReportsWorkbook() {
   };
   const filteredEmps = getFilteredReportEmployees();
   addSheet('Employees', filteredEmps.map(e => ({ Code: e.code, Name: e.full_name, DOB: e.date_of_birth || '', Dept: getDeptName(e.department_id), BankName: e.bank_name || '', BankAccount: e.bank_account || '', CarName: e.car_name || '', PlateNo: e.plate_no || '', ServiceDuration: calculateYearsOfService(e.hire_date), NSSF: hasEmpNssf(e) ? (getEmpNssfNo(e) || 'Yes') : 'No', TaxDeclared: hasEmpTax(e) ? (e.tax_name || e.tax_tin || 'Yes') : 'No', Status: e.status })));
-  addSheet('Attendance', (DB.attendance || []).filter(a => inReportPeriod(a.work_date, 'period')).map(a => ({ Date: a.work_date, Employee: getEmpName(a.employee_id), CheckIn: a.check_in || '', CheckOut: a.check_out || '', LateMin: a.late_minutes || 0, OTMin: a.overtime_minutes || 0, Status: a.status, Note: a.note || '' })));
+  addSheet('Attendance', (DB.attendance || []).filter(a => inReportPeriod(a.work_date || a.created_at, 'period')).map(a => ({ Date: a.work_date, Employee: getEmpName(a.employee_id), CheckIn: a.check_in || '', CheckOut: a.check_out || '', LateMin: a.late_minutes || 0, OTMin: a.overtime_minutes || 0, Status: a.status, Note: a.note || '' })));
   addSheet('Leaves', (DB.leaves || []).filter(l => inReportPeriod(l.start_date || l.created_at, 'period')).map(l => ({ Code: l.code, Employee: getEmpName(l.employee_id), Start: l.start_date, End: l.end_date, Days: l.total_days, Status: l.status })));
   addSheet('Payroll', (DB.payrolls || []).filter(p => inReportPeriod(`${p.period_year}-${String(p.period_month).padStart(2,'0')}-15`, 'period')).map(p => { const emp = DB.employees.find(x => x.id === p.employee_id); return { Month: `${p.period_month}/${p.period_year}`, Employee: getEmpName(p.employee_id), BankName: emp?.bank_name || '', BankAccount: emp?.bank_account || '', Base: p.base_salary, NSSF: p.nssf_employee, Tax: p.tax_amount, Net: p.net_salary }; }));
   addSheet('SalaryDeductions', (DB.employeeDeductions || []).filter(d => inReportPeriod(d.incident_date || d.created_at, 'period')).map(d => ({ Code: d.code, EmployeeCode: d.employee_code || '', Employee: d.employee_name, Department: d.department_name || '', PlateNo: d.plate_no || '', AssetCode: d.asset_code || '', Asset: d.asset_name, Type: d.incident_type, UsageMonths: d.usage_months, OriginalPrice: d.original_price, ChargePct: d.charge_percent, DeductionAmount: d.deduction_amount, MonthlyDeduction: d.monthly_deduction, Months: d.installment_months, PayrollAuto: d.apply_to_payroll ? 'Yes' : 'No', Status: d.status, IncidentDate: d.incident_date, Reason: d.reason || '' })));
-  addSheet('Contracts', (DB.contracts || []).filter(c => inReportPeriod(c.start_date || c.created_at, 'asof')).map(c => ({ Code: c.code, Title: c.title, Party: c.party, Start: c.start_date, End: c.end_date, Status: c.status })));
-  addSheet('Assets', (DB.assets || []).filter(a => inReportPeriod(a.purchase_date || a.created_at, 'asof')).map(a => ({ Code: a.asset_id, Item: a.item_name, Category: a.category_name, Holder: a.current_holder_name || '', Price: a.purchase_price, Status: a.status })));
-  addSheet('Vehicles', (DB.vehicles || []).filter(v => inReportPeriod(v.maintenance_date, 'period')).map(v => ({ Plate: v.plate_no, Type: v.vehicle_type ? getCatalogLabel(MASTER_CATALOGS.truckType, v.vehicle_type) : '', Driver: v.driver_name, Date: v.maintenance_date, MaintenanceType: v.maint_type ? getCatalogLabel(MASTER_CATALOGS.vehicleMaintenanceType, v.maint_type) : '', Cost: v.cost, Status: v.status })));
-  addSheet('VehicleMaintenance', (DB.vehicles || []).filter(v => inReportPeriod(v.maintenance_date, 'period')).map(v => ({ Date: v.maintenance_date || '', PlateNo: v.plate_no || '', VehicleType: v.vehicle_type ? getCatalogLabel(MASTER_CATALOGS.truckType, v.vehicle_type) : '', Driver: v.driver_name || '', MaintenanceType: v.maint_type ? getCatalogLabel(MASTER_CATALOGS.vehicleMaintenanceType, v.maint_type) : '', OdometerKm: v.odometer || 0, IssueNote: v.note || '', CostUSD: (+v.cost || 0), Status: normalizeVehicleStatus(v.status) })));
+  addSheet('Contracts', (DB.contracts || []).filter(c => inReportPeriod(c.start_date || c.created_at, 'asof') || inReportPeriod(c.created_at, 'asof')).map(c => ({ Code: c.code, Title: c.title, Party: c.party, Start: c.start_date, End: c.end_date, Status: c.status })));
+  addSheet('Assets', (DB.assets || []).filter(a => inReportPeriod(a.purchase_date || a.created_at, 'asof') || inReportPeriod(a.created_at, 'asof')).map(a => ({ Code: a.asset_id, Item: a.item_name, Category: a.category_name, Holder: a.current_holder_name || '', Price: a.purchase_price, Status: a.status })));
+  addSheet('Vehicles', (DB.vehicles || []).filter(v => inReportPeriod(v.maintenance_date || v.created_at, 'period')).map(v => ({ Plate: v.plate_no, Type: v.vehicle_type ? getCatalogLabel(MASTER_CATALOGS.truckType, v.vehicle_type) : '', Driver: v.driver_name, Date: v.maintenance_date, MaintenanceType: v.maint_type ? getCatalogLabel(MASTER_CATALOGS.vehicleMaintenanceType, v.maint_type) : '', Cost: v.cost, Status: v.status })));
+  addSheet('VehicleMaintenance', (DB.vehicles || []).filter(v => inReportPeriod(v.maintenance_date || v.created_at, 'period')).map(v => ({ Date: v.maintenance_date || '', PlateNo: v.plate_no || '', VehicleType: v.vehicle_type ? getCatalogLabel(MASTER_CATALOGS.truckType, v.vehicle_type) : '', Driver: v.driver_name || '', MaintenanceType: v.maint_type ? getCatalogLabel(MASTER_CATALOGS.vehicleMaintenanceType, v.maint_type) : '', OdometerKm: v.odometer || 0, IssueNote: v.note || '', CostUSD: (+v.cost || 0), Status: normalizeVehicleStatus(v.status) })));
   addSheet('Inventory', (DB.inventory || []).map(i => ({ Code: i.code, Name: locName(i), Qty: i.quantity, UnitPrice: i.unit_price, Total: (i.quantity || 0) * (i.unit_price || 0) })));
   addSheet('PurchaseOrders', (DB.purchaseOrders || []).filter(p => inReportPeriod(p.created_at || p.expected_date, 'period')).map(p => ({ Code: p.code, Total: p.total, Expected: p.expected_date, Status: p.status })));
   addSheet('Budgets', (DB.budgets || []).map(b => { const s = computeBudgetActualBreakdown(b); return { Code: b.code, Title: b.title, Category: b.category, Period: `${b.period_type}:${b.period_value}`, Allocated: b.allocated_amount, Spent: s.spent, Remaining: s.remaining, Pct: s.pct.toFixed(1)+'%' }; }));
@@ -21702,6 +22035,7 @@ function openModal() {
 }
 
 function closeModal() { 
+  window._activePreviewReportId = null;
   const m = document.getElementById('modal'); 
   m.classList.add('hidden'); 
   m.classList.remove('flex'); 
@@ -21717,6 +22051,7 @@ function showPage(page) {
     toast('❌ ' + t('noPermission'), 'error');
     return;
   }
+  window._currentPage = page;
   const content = document.getElementById('pageContent');
   content.style.opacity = '0.5';
 
@@ -21816,10 +22151,16 @@ document.addEventListener('DOMContentLoaded', () => {
       if (settingsMenu && currentUser.role === 'super_admin') {
         settingsMenu.classList.remove('hidden');
       }
+      if (typeof syncReportDateDefaults === 'function') syncReportDateDefaults();
       applyStaticTranslations();
+      if (typeof refreshKioskEmployeeList === 'function') refreshKioskEmployeeList();
+      if (typeof startQRAttendanceQueueListener === 'function') startQRAttendanceQueueListener();
       updateBadges();
       showPage('dashboard');
       startSessionTimer();
+      if (typeof initSearchableSelects === 'function') {
+        setTimeout(() => initSearchableSelects(), 150);
+      }
     } catch(e) { 
       sessionStorage.removeItem(SESSION_KEY);
       sessionStorage.removeItem(ACTIVITY_KEY);
@@ -22730,7 +23071,8 @@ function printAssetTagPDF(assetId) {
 // =====================================================
 // MODULE D: IN-APP REPORT PREVIEW MODAL
 // =====================================================
-function previewReport(reportId) {
+function previewReport(reportId, isLiveRefresh = false) {
+  window._activePreviewReportId = reportId;
   const range = getReportPeriodRange();
   const km = currentLang === 'km';
   const specialData = {
@@ -22822,15 +23164,15 @@ function previewReport(reportId) {
       empMaster: () => ({ titleKm: `បញ្ជីបុគ្គលិក (${range.labelKm})`, titleEn: `Employee Master - ${range.labelEn}`, stats: [{ label: km ? 'សរុប' : 'Total', value: empRows.length, color: '#1e40af' }, { label: km ? 'មានធនាគារ' : 'With Bank', value: empRows.filter(e=>e.bank_name||e.bank_account).length, color: '#059669' }, { label: km ? 'មានឡាន/ស្លាកលេខ' : 'With Vehicle', value: empRows.filter(e=>e.car_name||e.plate_no).length, color: '#d97706' }], headers: km ? ['អត្តលេខ','ឈ្មោះ','ផ្នែក','តំណែង','ធនាគារ','លេខគណនី','ឈ្មោះឡាន','ស្លាកលេខរថយន្ត','ស្ថានភាព'] : ['Emp ID','Name','Department','Position','Bank','Account No.','Vehicle','Plate No.','Status'], rows: empRows.map(e=>[e.employee_id||e.code,e.full_name,getDeptName(e.department_id),getPosName(e.position_id),e.bank_name||'-',e.bank_account||'-',e.car_name||'-',e.plate_no||'-',e.status]) }),
       nssfTax: () => ({ titleKm: `ប.ស.ស & ពន្ធ (${range.labelKm})`, titleEn: `NSSF & Tax - ${range.labelEn}`, stats: [{ label: km ? 'មាន ប.ស.ស' : 'Has NSSF', value: empRows.filter(hasEmpNssf).length, color: '#0891b2' }, { label: km ? 'ប្រកាសពន្ធ' : 'Tax Declared', value: empRows.filter(hasEmpTax).length, color: '#d97706' }], headers: km ? ['កូដ','ឈ្មោះ','ប.ស.ស','លេខ ប.ស.ស','ប្រកាសពន្ធ','TIN'] : ['Code','Name','NSSF','NSSF No.','Tax Filing','TIN'], rows: empRows.map(e=>[e.code,e.full_name,hasEmpNssf(e)?(km?'មាន':'Yes'):(km?'គ្មាន':'No'),getEmpNssfNo(e)||'-',hasEmpTax(e)?(km?'មាន':'Yes'):(km?'គ្មាន':'No'),e.tax_tin||'-']) }),
       orgStructure: () => ({ titleKm: 'រចនាសម្ព័ន្ធ & តំណែង', titleEn: 'Organization Structure', stats: [{ label: km ? 'ផ្នែក' : 'Departments', value: DB.departments.length, color: '#7c3aed' }], headers: km ? ['ផ្នែក','សាខា','បុគ្គលិក','មុខតំណែង'] : ['Department','Branch','Employees','Positions'], rows: DB.departments.map(d=>[locName(d),locName(DB.branches.find(b=>b.id===d.branch_id))||'-',DB.employees.filter(e=>e.department_id===d.id).length,DB.positions.filter(p=>p.department_id===d.id).length]) }),
-      attendanceRep: () => { const r=(DB.attendance||[]).filter(a=>inReportPeriod(a.work_date,'period')); const stLbl=s=>s==='present'?t('stPresent'):s==='late'?t('stLate'):s==='mission'?t('stMission'):s==='early_leave'?t('stEarlyLeave'):s==='overtime'?t('stOvertime'):s==='absent'?t('stAbsent'):s; return { titleKm: `វត្តមាន (${range.labelKm})`, titleEn: `Attendance - ${range.labelEn}`, stats: [{ label: km ? 'សរុប' : 'Total', value: r.length, color: '#059669' }, { label: t('stMission'), value: r.filter(a=>a.status==='mission').length, color: '#0f766e' }, { label: t('stEarlyLeave'), value: r.filter(a=>a.status==='early_leave').length, color: '#ea580c' }], headers: km ? ['ថ្ងៃ','បុគ្គលិក','ចូល','ចេញ','យឺត(ន)','OT(ន)','ស្ថានភាព'] : ['Date','Employee','Check In','Check Out','Late(m)','OT(m)','Status'], rows: r.map(a=>[a.work_date,getEmpName(a.employee_id),a.check_in||'-',a.check_out||'-',a.late_minutes||0,a.overtime_minutes||0,stLbl(a.status)]) }; },
+      attendanceRep: () => { const r=(DB.attendance||[]).filter(a=>inReportPeriod(a.work_date||a.created_at,'period')); const stLbl=s=>s==='present'?t('stPresent'):s==='late'?t('stLate'):s==='mission'?t('stMission'):s==='early_leave'?t('stEarlyLeave'):s==='overtime'?t('stOvertime'):s==='absent'?t('stAbsent'):s; return { titleKm: `វត្តមាន (${range.labelKm})`, titleEn: `Attendance - ${range.labelEn}`, stats: [{ label: km ? 'សរុប' : 'Total', value: r.length, color: '#059669' }, { label: t('stMission'), value: r.filter(a=>a.status==='mission').length, color: '#0f766e' }, { label: t('stEarlyLeave'), value: r.filter(a=>a.status==='early_leave').length, color: '#ea580c' }], headers: km ? ['ថ្ងៃ','បុគ្គលិក','ចូល','ចេញ','យឺត(ន)','OT(ន)','ស្ថានភាព'] : ['Date','Employee','Check In','Check Out','Late(m)','OT(m)','Status'], rows: r.map(a=>[a.work_date,getEmpName(a.employee_id),a.check_in||'-',a.check_out||'-',a.late_minutes||0,a.overtime_minutes||0,stLbl(a.status)]) }; },
       leaveRep: () => { const r=(DB.leaves||[]).filter(l=>inReportPeriod(l.start_date||l.created_at,'period')); return { titleKm: `សុំច្បាប់ (${range.labelKm})`, titleEn: `Leave Requests - ${range.labelEn}`, stats: [{ label: km ? 'សរុប' : 'Total', value: r.length, color: '#d97706' }], headers: km ? ['កូដ','បុគ្គលិក','ចាប់ពី','ដល់','ថ្ងៃ','ស្ថានភាព'] : ['Code','Employee','Start','End','Days','Status'], rows: r.map(l=>[l.code,getEmpName(l.employee_id),l.start_date,l.end_date,l.total_days,l.status]) }; },
       payrollRep: () => { const r=(DB.payrolls||[]).filter(p=>inReportPeriod(`${p.period_year}-${String(p.period_month).padStart(2,'0')}-15`,'period')); return { titleKm: `ប្រាក់បៀវត្សរ៍ (${range.labelKm})`, titleEn: `Payroll - ${range.labelEn}`, stats: [{ label: km ? 'ប្រាក់សុទ្ធសរុប' : 'Total Net', value: '$'+r.reduce((s,p)=>s+(+p.net_salary||0),0).toFixed(2), color: '#16a34a' }], headers: km ? ['ខែ/ឆ្នាំ','បុគ្គលិក','ធនាគារ','លេខគណនី','គោល','ប.ស.ស','ពន្ធ','សុទ្ធ'] : ['Month/Year','Employee','Bank','Account','Base','NSSF','Tax','Net'], rows: r.map(p=>{ const emp=DB.employees.find(x=>x.id===p.employee_id); return [`${p.period_month}/${p.period_year}`,getEmpName(p.employee_id),emp?.bank_name||'-',emp?.bank_account||'-',p.base_salary,p.nssf_employee,p.tax_amount,p.net_salary]; }) }; },
       deductionsRep: () => { const r=(DB.employeeDeductions||[]).filter(d=>inReportPeriod(d.incident_date||d.created_at,'period')); const lost=r.filter(d=>d.incident_type==='lost').length; const dmg=r.filter(d=>d.incident_type==='damaged').length; const tot=r.reduce((s,d)=>s+(+d.deduction_amount||0),0); const actMo=r.filter(d=>d.status==='deducting').reduce((s,d)=>s+(+d.monthly_deduction||0),0); return { titleKm: `របាយការណ៍កាត់លុយបុគ្គលិក (${range.labelKm})`, titleEn: `Salary Deductions - ${range.labelEn}`, stats: [{ label: km ? 'ករណីសរុប' : 'Total Cases', value: r.length, color: '#1e40af' }, { label: km ? 'បាត់ / ខូច' : 'Lost / Damaged', value: `${lost} / ${dmg}`, color: '#ea580c' }, { label: km ? 'កាត់សរុប ($)' : 'Total Ded ($)', value: '$'+tot.toFixed(2), color: '#dc2626' }, { label: km ? 'កាត់/ខែសកម្ម ($)' : 'Active Monthly ($)', value: '$'+actMo.toFixed(2), color: '#7c3aed' }], headers: km ? ['កូដ','បុគ្គលិក','ស្លាកលេខ','សម្ភារៈ','ប្រភេទ','ប្រើប្រាស់','តម្លៃដើម ($)','អត្រា','កាត់សរុប ($)','កាត់/ខែ ($)','ស្ថានភាព','ថ្ងៃកើតហេតុ'] : ['Code','Employee','Plate No.','Asset','Type','Usage','Original ($)','Rate','Total Ded ($)','Monthly ($)','Status','Date'], rows: r.map(d=>[d.code,d.employee_name,d.plate_no||'-',d.asset_name,d.incident_type==='lost'?(km?'ធ្វើបាត់':'Lost'):(km?'ធ្វើខូច':'Damaged'),km?`${d.usage_months||0} ខែ`:`${d.usage_months||0} mo`,(+d.original_price||0).toFixed(2),`${+d.charge_percent||0}%`,(+d.deduction_amount||0).toFixed(2),(+d.monthly_deduction||0).toFixed(2),d.status,d.incident_date||'-']) }; },
-      contractsRep: () => { const r=(DB.contracts||[]).filter(c=>inReportPeriod(c.start_date||c.created_at,'asof')); return { titleKm: 'កិច្ចសន្យា', titleEn: 'Contracts', stats: [{ label: km ? 'សរុប' : 'Total', value: r.length, color: '#4f46e5' }], headers: km ? ['កូដ','ចំណងជើង','ភាគី','ចាប់ផ្ដើម','បញ្ចប់','ស្ថានភាព'] : ['Code','Title','Party','Start','End','Status'], rows: r.map(c=>[c.code,c.title,c.party||'-',c.start_date||'-',c.end_date||'-',c.status]) }; },
+      contractsRep: () => { const r=(DB.contracts||[]).filter(c=>inReportPeriod(c.start_date||c.created_at,'asof')||inReportPeriod(c.created_at,'asof')); return { titleKm: 'កិច្ចសន្យា', titleEn: 'Contracts', stats: [{ label: km ? 'សរុប' : 'Total', value: r.length, color: '#4f46e5' }], headers: km ? ['កូដ','ចំណងជើង','ភាគី','ចាប់ផ្ដើម','បញ្ចប់','ស្ថានភាព'] : ['Code','Title','Party','Start','End','Status'], rows: r.map(c=>[c.code,c.title,c.party||'-',c.start_date||'-',c.end_date||'-',c.status]) }; },
       documentsRep: () => { const r=(DB.documents||[]).filter(d=>inReportPeriod(d.uploaded_at||d.created_at,'period')); return { titleKm: 'ឯកសារ', titleEn: 'Documents', stats: [{ label: km ? 'សរុប' : 'Total', value: r.length, color: '#64748b' }], headers: km ? ['កូដ','ចំណងជើង','ឯកសារ','ប្រភេទ'] : ['Code','Title','File','Category'], rows: r.map(d=>[d.code,d.title,d.file_name||'-',d.category||'-']) }; },
-      vehiclesRep: () => { const r=(DB.vehicles||[]).filter(v=>inReportPeriod(v.maintenance_date,'period')); return { titleKm: 'រថយន្ត & ជួសជុល', titleEn: 'Fleet & Vehicles', stats: [{ label: km ? 'សរុប' : 'Total', value: r.length, color: '#ea580c' }], headers: km ? ['ស្លាកលេខ','អ្នកបើក','ថ្ងៃ','ថ្លៃ ($)'] : ['Plate No.','Driver','Date','Cost ($)'], rows: r.map(v=>[v.plate_no,v.driver_name||'-',v.maintenance_date||'-',(+v.cost||0).toFixed(2)]) }; },
+      vehiclesRep: () => { const r=(DB.vehicles||[]).filter(v=>inReportPeriod(v.maintenance_date||v.created_at,'period')); return { titleKm: 'រថយន្ត & ជួសជុល', titleEn: 'Fleet & Vehicles', stats: [{ label: km ? 'សរុប' : 'Total', value: r.length, color: '#ea580c' }], headers: km ? ['ស្លាកលេខ','អ្នកបើក','ថ្ងៃ','ថ្លៃ ($)'] : ['Plate No.','Driver','Date','Cost ($)'], rows: r.map(v=>[v.plate_no,v.driver_name||'-',v.maintenance_date||'-',(+v.cost||0).toFixed(2)]) }; },
       vehicleMaintRep: () => {
-        const r = (DB.vehicles || []).filter(v => inReportPeriod(v.maintenance_date, 'period'));
+        const r = (DB.vehicles || []).filter(v => inReportPeriod(v.maintenance_date || v.created_at, 'period'));
         const tot = r.reduce((s, v) => s + (+v.cost || 0), 0);
         return {
           titleKm: `ការថែទាំរថយន្ត (${range.labelKm})`,
@@ -22853,6 +23195,10 @@ function previewReport(reportId) {
     rep = fallbacks[reportId]?.();
   }
   if (!rep) return toast('❌ ' + t('empNoData'), 'error');
+
+  const prevTableWrap = isLiveRefresh ? document.querySelector('#modalBody .overflow-x-auto') : null;
+  const prevScrollTop = prevTableWrap ? prevTableWrap.scrollTop : 0;
+  const prevScrollLeft = prevTableWrap ? prevTableWrap.scrollLeft : 0;
 
   document.getElementById('modalContainer').classList.add('modal-xl');
   document.getElementById('modalContainer').classList.remove('modal-lg', 'modal-md');
@@ -22880,7 +23226,15 @@ function previewReport(reportId) {
       </div>
     </div>
   `;
-  openModal();
+  if (!isLiveRefresh) {
+    openModal();
+  } else {
+    const newTableWrap = document.querySelector('#modalBody .overflow-x-auto');
+    if (newTableWrap) {
+      newTableWrap.scrollTop = prevScrollTop;
+      newTableWrap.scrollLeft = prevScrollLeft;
+    }
+  }
 }
 
 // =====================================================
