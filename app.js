@@ -1927,10 +1927,27 @@ function renderCatalogOptions(list, selectedValue = '', includeIcon = false, emp
   return html;
 }
 
+function getAllDocCategories() {
+  const overrides = (typeof DB !== 'undefined' && DB.docCategoryOverrides && typeof DB.docCategoryOverrides === 'object') ? DB.docCategoryOverrides : {};
+  const applyOv = (c) => {
+    const ov = overrides[c.code];
+    return ov ? { ...c, ...ov, code: c.code, isCustom: c.isCustom } : { ...c };
+  };
+  const base = Array.isArray(DOC_CATEGORIES) ? DOC_CATEGORIES.map(applyOv) : [];
+  const custom = (typeof DB !== 'undefined' && Array.isArray(DB.customDocCategories)) ? DB.customDocCategories.map(applyOv) : [];
+  const otherIdx = base.findIndex(c => c.code === 'other');
+  if (otherIdx >= 0) {
+    const otherItem = base.splice(otherIdx, 1)[0];
+    return [...base, ...custom, otherItem];
+  }
+  return [...base, ...custom];
+}
+
 function getDocCategory(cat) {
   const aliases = { id_card: 'id', certificates: 'certificate', contracts: 'contract' };
   const normalized = aliases[cat] || cat || 'other';
-  return getCatalogItem(DOC_CATEGORIES, normalized) || DOC_CATEGORIES[DOC_CATEGORIES.length - 1];
+  const all = getAllDocCategories();
+  return getCatalogItem(all, normalized) || all.find(c => c.code === 'other') || all[all.length - 1];
 }
 
 function getServiceDuration(hireDate) {
@@ -2400,7 +2417,7 @@ const DB = {
   },
   users: [], companies: [], branches: [], departments: [], divisions: [], teams: [],
   positions: [], jobGrades: [], employees: [], attendance: [], leaves: [], leaveTypes: [], payrolls: [],
-  documents: [], contracts: [], suppliers: [], purchaseOrders: [], auditLogs: [],
+  documents: [], customDocCategories: [], contracts: [], suppliers: [], purchaseOrders: [], auditLogs: [],
   insurances: [],
   assets: [],
   assetCategories: [],
@@ -2422,13 +2439,14 @@ const DB = {
   budgets: [],
   expenses: [],
   employeeDeductions: [],
+  accidentInvestigations: [],
   notificationRules: { ...DEFAULT_NOTIFICATION_RULES, readIds: [], dismissedIds: [] },
   nextId: {
     company: 1, branch: 1, dept: 1, div: 1, team: 1, pos: 1, grade: 1, emp: 1, att: 1, leave: 1,
     leaveType: 10, pay: 1, doc: 1, contract: 1, sup: 1, po: 1, audit: 1, ins: 1,
     asset: 1, assetCategory: 1, assetLocation: 1, issue: 1, transfer: 1, return: 1,
     lost: 1, damage: 1, maintenance: 1, disposal: 1, stockCount: 1, inv: 1, invMovement: 1, vehicle: 1,
-    budget: 1, expense: 1, deduction: 1
+    budget: 1, expense: 1, deduction: 1, accident: 1
   }
 };
 let currentUser = null;
@@ -2710,7 +2728,7 @@ function hydrateDBFromSnapshot(data) {
   const defaultNextId = { ...DB.nextId };
   Object.assign(DB, data);
   DB.nextId = { ...defaultNextId, ...(data.nextId || {}) };
-  ['users','companies','branches','departments','divisions','teams','positions','jobGrades','employees','attendance','leaves','leaveTypes','payrolls','documents','contracts','suppliers','purchaseOrders','auditLogs','insurances','assets','assetCategories','assetLocations','assetIssues','assetTransfers','assetReturns','assetLost','assetDamages','assetMaintenance','assetDisposals','assetStockCounts','assetHistory','inventory','inventoryMovements','vehicles','budgets','expenses','employeeDeductions'].forEach(k => { if (!Array.isArray(DB[k])) DB[k] = []; });
+  ['users','companies','branches','departments','divisions','teams','positions','jobGrades','employees','attendance','leaves','leaveTypes','payrolls','documents','customDocCategories','contracts','suppliers','purchaseOrders','auditLogs','insurances','assets','assetCategories','assetLocations','assetIssues','assetTransfers','assetReturns','assetLost','assetDamages','assetMaintenance','assetDisposals','assetStockCounts','assetHistory','inventory','inventoryMovements','vehicles','budgets','expenses','employeeDeductions','accidentInvestigations'].forEach(k => { if (!Array.isArray(DB[k])) DB[k] = []; });
   DB.notificationRules = { ...DEFAULT_NOTIFICATION_RULES, ...(DB.notificationRules || {}), readIds: Array.isArray(DB.notificationRules?.readIds) ? DB.notificationRules.readIds : [], dismissedIds: Array.isArray(DB.notificationRules?.dismissedIds) ? DB.notificationRules.dismissedIds : [] };
   if (typeof syncMasterCatalogs === 'function') syncMasterCatalogs();
   if (typeof applyCompanyLogo === 'function') applyCompanyLogo();
@@ -3369,8 +3387,10 @@ function showOTPModal(userObj) {
 
 function completeLoginSession(loggedUser, auditMsg) {
   currentUser = loggedUser;
+  window.DB = DB;
   window.currentUser = currentUser;
   window.currentLang = currentLang;
+  window._activePreviewReportId = null;
   sessionStorage.setItem(SESSION_KEY, JSON.stringify(currentUser));
   sessionStorage.setItem(ACTIVITY_KEY, Date.now().toString());
 
@@ -3396,6 +3416,7 @@ function completeLoginSession(loggedUser, auditMsg) {
   const settingsMenu = document.getElementById('menu-settings');
   if (settingsMenu) settingsMenu.classList.toggle('hidden', currentUser.role !== 'super_admin');
 
+  if (typeof syncMasterCatalogs === 'function') syncMasterCatalogs();
   if (typeof syncReportDateDefaults === 'function') syncReportDateDefaults();
   if (typeof applyCompanyLogo === 'function') applyCompanyLogo();
   if (typeof applyStaticTranslations === 'function') applyStaticTranslations();
@@ -3407,7 +3428,20 @@ function completeLoginSession(loggedUser, auditMsg) {
   if (typeof showPage === 'function') showPage('dashboard');
   if (typeof initSearchableSelects === 'function') {
     initSearchableSelects();
-    setTimeout(() => { if (typeof initSearchableSelects === 'function') initSearchableSelects(); }, 150);
+    setTimeout(() => { if (typeof initSearchableSelects === 'function') initSearchableSelects(); }, 120);
+  }
+  if (typeof window.handleAppHashRoute === 'function') {
+    setTimeout(() => { try { window.handleAppHashRoute(); } catch (e) {} }, 60);
+  }
+  // Background freshness pull so EVERY module stays up-to-date without ever needing Reload
+  if (typeof fbDB !== 'undefined') {
+    fbDB.ref('hr_data').once('value').then((snap) => {
+      const fresh = snap && snap.val ? snap.val() : null;
+      if (fresh && typeof fresh === 'object' && Array.isArray(fresh.users) && fresh.users.length) {
+        hydrateDBFromSnapshot(fresh);
+        if (typeof scheduleLiveUIRefresh === 'function') scheduleLiveUIRefresh(true);
+      }
+    }).catch(() => {});
   }
   window.dispatchEvent(new CustomEvent('hr-db-updated'));
   if (typeof toast === 'function') toast(currentLang === 'km' ? '✅ ចូលប្រើប្រាស់ជោគជ័យ' : '✅ Signed in successfully');
@@ -3447,12 +3481,16 @@ async function doLogin(event) {
   try {
     if (typeof showLoading === 'function') showLoading(true, 'កំពុងផ្ទៀងផ្ទាត់...');
 
-    // Hydrate the FULL database from Firebase before entering the app so no reload is needed
+    // Always try a fast full sync from Firebase (with timeout so offline login never stalls)
     let candidateUsers = Array.isArray(DB.users) && DB.users.length ? DB.users : [];
-    if (typeof fbDB !== 'undefined' && (!candidateUsers.length || (!DB.employees.length && !DB.departments.length))) {
+    if (typeof fbDB !== 'undefined') {
       try {
-        const fullSnap = await fbDB.ref('hr_data').once('value');
-        const fullData = fullSnap.val();
+        const timeoutMs = (!candidateUsers.length || (!DB.employees.length && !DB.departments.length)) ? 5500 : 2200;
+        const fullSnap = await Promise.race([
+          fbDB.ref('hr_data').once('value'),
+          new Promise((_, rej) => setTimeout(() => rej(new Error('sync_timeout')), timeoutMs))
+        ]);
+        const fullData = fullSnap && fullSnap.val ? fullSnap.val() : null;
         if (fullData && typeof fullData === 'object') {
           hydrateDBFromSnapshot(fullData);
           if (Array.isArray(DB.users) && DB.users.length) candidateUsers = DB.users;
@@ -3960,7 +3998,7 @@ function renderEmployees() {
             <option value="20">20 ${t('empPerPage')}</option>
             <option value="50">50 ${t('empPerPage')}</option>
           </select>
-          <button onclick="resetEmpFilters()" class="btn btn-secondary">🔄 ${isKm ? 'សម្អាត Filter' : 'Reset Filters'}</button>
+          <button id="empClearFilterBtn" onclick="resetEmpFilters()" class="btn btn-secondary">🔄 ${isKm ? 'សម្អាត Filter' : 'Reset Filters'}</button>
         </div>
         <div class="flex gap-2 flex-wrap">
           <button onclick="openQRProfileScannerModal()" class="btn btn-secondary">📷 ${isKm ? 'ស្កេន QR ប្រវត្តិរូប' : 'Scan QR Profile'}</button>
@@ -3969,6 +4007,7 @@ function renderEmployees() {
             📤 ${t('import')}
             <input type="file" accept=".xlsx,.xls,.csv" class="hidden" onchange="importEmployeesExcel(this)">
           </label>` : ''}
+          <button type="button" id="empListColBtn" onclick="openReportColumnPickerModal('empMaster')" class="btn btn-secondary" title="${isKm ? 'ជ្រើសរើសព័ត៌មាន/ក្រឡោនសម្រាប់របាយការណ៍បុគ្គលិក' : 'Choose columns for employee report'}">🧩 ${isKm ? 'ក្រឡោន' : 'Columns'}${(() => { const h = typeof getReportCardColCounts === 'function' ? getReportCardColCounts('empMaster') : null; return h ? ` <span class="text-xs font-mono ${h.selected < h.total ? 'text-blue-700 font-bold' : 'text-slate-500'}">${h.selected}/${h.total}</span>` : ''; })()}</button>
           <button onclick="exportEmployeesReportExcel()" class="btn btn-secondary">${t('excelBtn')}</button>
           <button onclick="exportEmployeesReportPDF2()" class="btn btn-secondary">${t('pdfBtn')}</button>
           ${canCreate() ? `<button onclick="openEmpForm()" class="btn btn-primary">${t('empAdd')}</button>` : ''}
@@ -4001,16 +4040,104 @@ function renderEmployees() {
       <div class="flex justify-between items-center mt-4" id="empPagination"></div>
     </div>
   `;
+  applySavedEmpFilters();
   filterEmployees();
 }
 
-function resetEmpFilters() {
-  ['empSearch', 'empStatusF', 'empDeptF', 'empBranchF', 'empNssfF', 'empTaxF', 'empRouteF', 'empTruckF', 'empYearF'].forEach(id => {
+const EMP_FILTER_STORAGE_KEY = 'hr_emp_filters_v1';
+const EMP_FILTER_IDS = ['empSearch', 'empStatusF', 'empDeptF', 'empBranchF', 'empNssfF', 'empTaxF', 'empRouteF', 'empTruckF', 'empYearF'];
+
+function saveEmpFilters() {
+  try {
+    const state = { empLimit: Number(empLimit) || 10, empPage: Number(empPage) || 1 };
+    EMP_FILTER_IDS.forEach(id => {
+      const el = document.getElementById(id);
+      if (el) state[id] = el.value;
+    });
+    localStorage.setItem(EMP_FILTER_STORAGE_KEY, JSON.stringify(state));
+  } catch (e) {}
+  updateClearFilterButtonBadge();
+}
+
+function loadEmpFilters() {
+  try {
+    const raw = localStorage.getItem(EMP_FILTER_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? parsed : null;
+  } catch (e) {
+    return null;
+  }
+}
+
+function applySavedEmpFilters() {
+  const saved = loadEmpFilters();
+  if (!saved) {
+    updateClearFilterButtonBadge();
+    return;
+  }
+  EMP_FILTER_IDS.forEach(id => {
     const el = document.getElementById(id);
-    if (el) el.value = '';
+    if (!el || saved[id] === undefined || saved[id] === null) return;
+    el.value = String(saved[id]);
+    if (el.tagName === 'SELECT' && typeof window.syncSearchableSelect === 'function') {
+      window.syncSearchableSelect(el);
+    }
   });
+  const limitEl = document.getElementById('empLimit');
+  if (saved.empLimit) {
+    empLimit = Number(saved.empLimit) || 10;
+    if (limitEl) {
+      limitEl.value = String(empLimit);
+      if (typeof window.syncSearchableSelect === 'function') window.syncSearchableSelect(limitEl);
+    }
+  }
+  if (saved.empPage) empPage = Math.max(1, Number(saved.empPage) || 1);
+  updateClearFilterButtonBadge();
+}
+
+function countActiveEmpFilters() {
+  let count = 0;
+  EMP_FILTER_IDS.forEach(id => {
+    const el = document.getElementById(id);
+    if (el && String(el.value || '').trim() !== '') count++;
+  });
+  return count;
+}
+
+function updateClearFilterButtonBadge() {
+  const btn = document.getElementById('empClearFilterBtn');
+  if (!btn) return;
+  const isKm = currentLang === 'km';
+  const count = countActiveEmpFilters();
+  if (count > 0) {
+    btn.classList.add('btn-filter-active');
+    btn.textContent = isKm ? `🔄 សម្អាត Filter (${count})` : `🔄 Reset Filters (${count})`;
+  } else {
+    btn.classList.remove('btn-filter-active');
+    btn.textContent = isKm ? '🔄 សម្អាត Filter' : 'Reset Filters';
+  }
+}
+
+function resetEmpFilters() {
+  EMP_FILTER_IDS.forEach(id => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.value = '';
+    if (el.tagName === 'SELECT' && typeof window.syncSearchableSelect === 'function') {
+      window.syncSearchableSelect(el);
+    }
+  });
+  empLimit = 10;
+  const limitEl = document.getElementById('empLimit');
+  if (limitEl) {
+    limitEl.value = '10';
+    if (typeof window.syncSearchableSelect === 'function') window.syncSearchableSelect(limitEl);
+  }
+  try { localStorage.removeItem(EMP_FILTER_STORAGE_KEY); } catch (e) {}
   empPage = 1;
   filterEmployees();
+  updateClearFilterButtonBadge();
 }
 
 function calculateYearsOfService(hireDate) {
@@ -4190,6 +4317,7 @@ function getFilteredEmployeesList() {
 }
 
 function filterEmployees() {
+  saveEmpFilters();
   const list = getFilteredEmployeesList();
   const _idxMap = new Map(list.map((emp, idx) => [emp, idx]));
   list.sort((a, b) => compareEmployeesByHierarchy(a, b, _idxMap));
@@ -4332,6 +4460,33 @@ function exportEmployeesReportExcel() {
   list.sort((a, b) => compareEmployeesByHierarchy(a, b, _xlsIdxMap));
 
   const isKm = currentLang === 'km';
+  const empMasterPreview = typeof buildReportPreviewData === 'function' ? buildReportPreviewData('empMaster') : null;
+  if (empMasterPreview && typeof hasCustomReportCols === 'function' && hasCustomReportCols('empMaster', empMasterPreview.headers.length)) {
+    const selectedCols = getSelectedReportCols('empMaster', empMasterPreview.headers);
+    const chosenHeaders = selectedCols.map(i => empMasterPreview.headers[i]);
+    const customRows = list.map(e => {
+      const br = (DB.branches || []).find(b => b.id === e.branch_id);
+      const fullRow = [
+        e.employee_id || e.code, e.code || '-', e.full_name,
+        getCatalogLabel(MASTER_CATALOGS.gender, e.gender, '-'),
+        e.date_of_birth || '-', getDeptName(e.department_id), getPosName(e.position_id),
+        br ? locName(br) : '-', e.phone || '-', e.email || '-',
+        getEmployeeFullAddress(e) || '-', e.national_id || '-',
+        e.driving_license_no || e.driving_license || '-',
+        e.bank_name || '-', e.bank_account || '-', e.car_name || '-', e.plate_no || '-',
+        e.hire_date || '-', calculateYearsOfService(e.hire_date),
+        _hasNssf(e) ? (_getNssfNo(e) || (isKm ? 'មាន' : 'Yes')) : (isKm ? 'គ្មាន' : 'No'),
+        _hasTax(e) ? (e.tax_name || e.tax_tin || (isKm ? 'ប្រកាសពន្ធ' : 'Declared')) : (isKm ? 'មិនទាន់' : 'Pending'),
+        Number(e.base_salary || 0).toFixed(2),
+        getCatalogLabel(MASTER_CATALOGS.empStatus, e.status, e.status || '-')
+      ];
+      const obj = {};
+      chosenHeaders.forEach((h, k) => { obj[h] = fullRow[selectedCols[k]]; });
+      return obj;
+    });
+    exportXLSX(customRows, 'Employee_Custom_Report');
+    return;
+  }
   const headerRow = isKm ? [
     'ល.រ', 'អត្តលេខ', 'ឈ្មោះខ្មែរ', 'ឈ្មោះឡាតាំង', 'ភេទ', 'ថ្ងៃខែឆ្នាំកំណើត', 'សញ្ជាតិ', 'ស្ថានភាពគ្រួសារ',
     'អត្តសញ្ញាណប័ណ្ណ', 'ថ្ងៃផុតកំណត់អ.ប័ណ្ណ', 'ស្ថានភាពអ.ប័ណ្ណ', 'ប័ណ្ណបើកបរ', 'ថ្ងៃផុតកំណត់ប័ណ្ណបើកបរ', 'ស្ថានភាពប័ណ្ណបើកបរ',
@@ -4784,7 +4939,7 @@ function openEmpForm(id) {
           <h4 class="font-bold text-slate-700">📎 ${t('empTabDocs')}</h4>
           <div class="flex gap-2">
             <select id="docCategory" class="input" style="width:220px;">
-              ${renderCatalogOptions(DOC_CATEGORIES, 'cv', true)}
+              ${renderCatalogOptions(getAllDocCategories(), 'cv', true)}
             </select>
             <label class="btn btn-primary btn-sm cursor-pointer">
               📤 ${t('upload')}
@@ -5336,12 +5491,41 @@ function renderDocList() {
           <div class="text-xs text-slate-500 mt-1">${escapeHtml(d.size || '')}</div>
         </div>
         <div class="flex gap-1">
+          <button type="button" onclick="renameTempDoc(${i})" class="text-amber-600 hover:bg-amber-50 px-2 py-1 rounded text-xs" title="${escapeHtml(t('edit'))}">✏️</button>
           <button type="button" onclick="previewDoc(${i})" class="text-blue-600 hover:bg-blue-50 px-2 py-1 rounded text-xs" title="${t('preview')}">👁️</button>
           <button type="button" onclick="downloadDoc('${escapeHtml(fileUrl)}', '${escapeHtml(d.name)}')" class="text-green-600 hover:bg-green-50 px-2 py-1 rounded text-xs" title="${t('download')}">⬇️</button>
           <button type="button" onclick="removeDoc(${i})" class="text-red-600 hover:bg-red-50 px-2 py-1 rounded text-xs" title="${t('delete')}">🗑️</button>
         </div>
       </div>`;
   }).join('');
+}
+
+function renameTempDoc(i) {
+  const d = (window._tempDocs || [])[i];
+  if (!d) return;
+  const isKm = currentLang === 'km';
+  const nextName = prompt(isKm ? 'កែសម្រួលឈ្មោះឯកសារ:' : 'Rename document:', d.name || '');
+  if (nextName === null) return;
+  const trimmed = nextName.trim();
+  if (!trimmed) return toast(isKm ? '❌ សូមបញ្ចូលឈ្មោះឯកសារ' : '❌ Document name required', 'error');
+  d.name = trimmed;
+  renderDocList();
+  toast(isKm ? '✅ បានកែឈ្មោះឯកសារ' : '✅ Document renamed');
+}
+
+function renameEmpAttachedDoc(empId, docIdx) {
+  const emp = (DB.employees || []).find(x => x.id === empId);
+  if (!emp || !Array.isArray(emp.documents) || !emp.documents[docIdx]) return;
+  const isKm = currentLang === 'km';
+  const d = emp.documents[docIdx];
+  const nextName = prompt(isKm ? 'កែសម្រួលឈ្មោះឯកសារ:' : 'Rename document:', d.name || '');
+  if (nextName === null) return;
+  const trimmed = nextName.trim();
+  if (!trimmed) return toast(isKm ? '❌ សូមបញ្ចូលឈ្មោះឯកសារ' : '❌ Document name required', 'error');
+  d.name = trimmed;
+  saveDB();
+  viewEmpProfile(empId);
+  toast(isKm ? '✅ បានកែឈ្មោះឯកសារ' : '✅ Document renamed');
 }
 
 function previewDoc(i) {
@@ -5594,7 +5778,8 @@ function viewEmpProfile(id) {
   const ageVal = calculateEmpAge(e.date_of_birth);
   const fullAddress = getEmployeeFullAddress(e);
   const qrPayload = buildEmployeeQRPayload(e);
-  const qrHtml = generateQRCodeSVG(qrPayload, 118);
+  const qrDetailText = buildEmployeeQRDetailText(e);
+  const qrHtml = generateQRCodeSVG(qrPayload, 128);
   const hasNssf = hasEmpNssf(e);
   const nssfNo = getEmpNssfNo(e);
   const hasTax = hasEmpTax(e);
@@ -5626,19 +5811,22 @@ function viewEmpProfile(id) {
         </div>
       </div>
       <div class="flex flex-col items-center bg-white p-2.5 rounded-xl border border-slate-200 shadow-sm shrink-0">
-        <div class="w-[124px] h-[124px] flex items-center justify-center bg-white rounded-lg p-1 border border-slate-100">${qrHtml}</div>
-        <div class="text-[10px] font-semibold text-slate-600 mt-1">📱 ${isKm ? 'ស្កេន QR មើលប្រវត្តិរូប' : 'Scan QR for Profile'}</div>
+        <div class="qr-profile-clean w-[144px] h-[144px]">${qrHtml}</div>
+        <div class="text-[10px] font-semibold text-slate-600 mt-1">📱 ${isKm ? 'ស្កេន QR បង្ហាញព័ត៌មានបុគ្គលិក' : 'Scan QR for Employee Info'}</div>
         <div class="flex gap-1 mt-1.5">
           <button type="button" onclick="openQRProfileScannerModal(${e.id})" class="px-2 py-0.5 text-[10px] font-semibold rounded bg-blue-600 hover:bg-blue-700 text-white cursor-pointer">📷 ${isKm ? 'ស្កេនមើល' : 'Scan'}</button>
           <button type="button" onclick="printEmployeeQRCardPDF(${e.id})" class="px-2 py-0.5 text-[10px] font-semibold rounded bg-slate-700 hover:bg-slate-800 text-white cursor-pointer">🪪 ${isKm ? 'កាត' : 'Card'}</button>
-          <button type="button" onclick="copyTextToClipboard(buildEmployeeQRPayload(DB.employees.find(x=>x.id===${e.id})))" class="px-2 py-0.5 text-[10px] font-semibold rounded bg-slate-200 hover:bg-slate-300 text-slate-700 cursor-pointer">📋</button>
+          <button type="button" onclick="copyTextToClipboard(buildEmployeeQRDetailText(DB.employees.find(x=>x.id===${e.id})))" class="px-2 py-0.5 text-[10px] font-semibold rounded bg-slate-200 hover:bg-slate-300 text-slate-700 cursor-pointer" title="${isKm ? 'ចម្លងព័ត៌មានពេញ' : 'Copy full profile'}">📋</button>
         </div>
       </div>
     </div>
 
     <details class="mb-4 bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 text-xs">
-      <summary class="cursor-pointer font-semibold text-slate-700">📋 ${isKm ? 'មើលព័ត៌មានជាក់ស្ដែងដែលបង្កប់ក្នុង QR Code' : 'View Real Embedded QR Code Data'}</summary>
-      <pre class="mt-2 p-2.5 bg-white border border-slate-200 rounded text-[11px] font-mono whitespace-pre-wrap break-all text-slate-700">${escapeHtml(qrPayload)}</pre>
+      <summary class="cursor-pointer font-semibold text-slate-700">📋 ${isKm ? 'មើលទិន្នន័យពិតដែលបង្កប់ក្នុង QR Code' : 'View Real Employee Data Inside QR Code'}</summary>
+      <div class="mt-2 text-[11px] text-slate-600 font-semibold">${isKm ? 'ទិន្នន័យក្នុង QR (ស្កេនបានលើ iOS & Android គ្រប់ម៉ូដែល):' : 'Embedded QR Text (Readable directly on iOS & Android cameras):'}</div>
+      <pre class="mt-1 p-2.5 bg-white border border-slate-200 rounded text-[11px] font-mono whitespace-pre-wrap break-all text-slate-800">${escapeHtml(qrPayload)}</pre>
+      <div class="mt-2 text-[11px] text-slate-500 font-semibold">${isKm ? 'ព័ត៌មានលម្អិតពេញលេញ:' : 'Full Profile Copy Text:'}</div>
+      <pre class="mt-1 p-2.5 bg-white border border-slate-200 rounded text-[11px] font-mono whitespace-pre-wrap break-all text-slate-700">${escapeHtml(qrDetailText)}</pre>
     </details>
 
     <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -5742,13 +5930,16 @@ function viewEmpProfile(id) {
       <div class="card mt-4">
         <h3 class="font-bold mb-3 pb-2 border-b">📎 ${t('empTabDocs')} (${e.documents.length})</h3>
         <div class="grid grid-cols-2 md:grid-cols-4 gap-2">
-          ${e.documents.map(d => {
+          ${e.documents.map((d, docIdx) => {
             const cat = getDocCategory(d.category);
             return `
-            <div class="border rounded-lg p-2 text-center hover:bg-slate-50 cursor-pointer" onclick="window.open('${escapeHtml(d.url || d.data)}', '_blank')">
-              <div class="text-3xl mb-1">${d.isPDF ? '📕' : d.isImage ? '🖼️' : d.isWord ? '📘' : '📄'}</div>
-              <div class="text-xs truncate font-medium">${escapeHtml(d.name)}</div>
-              <div class="text-[10px] text-slate-500">${cat.icon} ${escapeHtml(locName(cat))} · ${escapeHtml(d.size || '')}</div>
+            <div class="border rounded-lg p-2 text-center hover:bg-slate-50 relative group">
+              <div class="cursor-pointer" onclick="window.open('${escapeHtml(d.url || d.data)}', '_blank')">
+                <div class="text-3xl mb-1">${d.isPDF ? '📕' : d.isImage ? '🖼️' : d.isWord ? '📘' : '📄'}</div>
+                <div class="text-xs truncate font-medium" title="${escapeHtml(d.name)}">${escapeHtml(d.name)}</div>
+                <div class="text-[10px] text-slate-500">${cat.icon} ${escapeHtml(locName(cat))} · ${escapeHtml(d.size || '')}</div>
+              </div>
+              <button type="button" onclick="event.stopPropagation();renameEmpAttachedDoc(${e.id}, ${docIdx})" class="mt-1 px-2 py-0.5 text-[10px] rounded bg-amber-50 hover:bg-amber-100 text-amber-700 border border-amber-200 cursor-pointer">✏️ ${isKm ? 'កែឈ្មោះ' : 'Rename'}</button>
             </div>
           `;
           }).join('')}
@@ -6517,7 +6708,191 @@ function getEmployeeFullAddress(e) {
   return [e.street_house, e.village, e.commune, e.district, e.province].map(x => (x || '').trim()).filter(Boolean).join(', ');
 }
 
+function _pickCleanLabel(obj, fallback = '-') {
+  if (!obj) return fallback;
+  return String(obj.name_en || obj.name || obj.name_km || fallback).trim() || fallback;
+}
+
+function _utf8ByteLen(str) {
+  try {
+    if (typeof TextEncoder !== 'undefined') return new TextEncoder().encode(str).length;
+  } catch (e) {}
+  try {
+    return unescape(encodeURIComponent(str)).length;
+  } catch (e) {
+    return String(str || '').length * 2;
+  }
+}
+
 function buildEmployeeQRPayload(e) {
+  if (!e) return '';
+  // Human-readable plain text so EVERY native iOS Camera & Android Google Lens
+  // displays real employee information immediately (never "No usable data found")
+  // even offline or from file://.
+  const co = String(DB.settings?.companyNameEn || 'SOKAN TRANSPORT').trim();
+  const branchObj = (DB.branches || []).find(b => b.id === e.branch_id);
+  const deptObj = (DB.departments || []).find(d => d.id === e.department_id);
+  const posObj = (DB.positions || []).find(p => p.id === e.position_id);
+  const genderTxt = e.gender === 'M' ? 'Male' : e.gender === 'F' ? 'Female' : (e.gender || '-');
+  const lines = [
+    `${co} - EMPLOYEE`,
+    `ID: ${e.employee_id || e.code || '-'}`,
+    `Name: ${e.full_name || '-'}`,
+    `Gender: ${genderTxt}`,
+    `Pos: ${posObj ? (posObj.title_en || posObj.title || posObj.title_km || '-') : '-'}`,
+    `Dept: ${_pickCleanLabel(deptObj)}`
+  ];
+  if (branchObj) lines.push(`Branch: ${_pickCleanLabel(branchObj)}`);
+  if (e.phone) lines.push(`Tel: ${e.phone}${e.phone2 ? ' / ' + e.phone2 : ''}`);
+  if (e.email) lines.push(`Email: ${e.email}`);
+  if (e.hire_date) lines.push(`Hire: ${e.hire_date}`);
+  lines.push(`Status: ${String(e.status || 'active').toUpperCase()}`);
+  const veh = [e.car_name, e.plate_no].filter(Boolean).join(' | ');
+  if (veh) lines.push(`Vehicle: ${veh}`);
+  if (e.date_of_birth) lines.push(`DOB: ${e.date_of_birth}`);
+  if (e.national_id) lines.push(`NID: ${e.national_id}`);
+  const nssfNo = typeof getEmpNssfNo === 'function' ? getEmpNssfNo(e) : '';
+  if (nssfNo) lines.push(`NSSF: ${nssfNo}`);
+  const bankInfo = [e.bank_name, e.bank_account].filter(Boolean).join(' / ');
+  if (bankInfo) lines.push(`Bank: ${bankInfo}`);
+
+  // Keep payload compact (<= 460 UTF-8 bytes) so QR prints remain crisp & fast to scan
+  const kept = [];
+  for (const line of lines) {
+    const candidate = kept.length ? kept.join('\n') + '\n' + line : line;
+    if (_utf8ByteLen(candidate) <= 460 || kept.length < 4) {
+      kept.push(line);
+    }
+  }
+  return kept.join('\n');
+}
+
+function buildEmployeeIDCardQRPayload(e) {
+  if (!e) return '';
+  // Structured FRONT + BACK ID Card info readable directly on phone cameras AND parsed in-app
+  const co = String(DB.settings?.companyNameEn || 'SOKAN TRANSPORT Pte. Ltd.').trim();
+  const deptObj = (DB.departments || []).find(d => d.id === e.department_id);
+  const posObj = (DB.positions || []).find(p => p.id === e.position_id);
+  const branchObj = (DB.branches || []).find(b => b.id === e.branch_id);
+  const veh = [e.car_name, e.plate_no].filter(Boolean).join(' | ');
+  const companyAddr = String(DB.settings?.companyAddress || DB.settings?.address || 'Phnom Penh, Cambodia').trim();
+  const companyPhone = String(DB.settings?.companyPhone || DB.settings?.phone || '').trim();
+  const lines = [
+    `ID CARD - ${co}`,
+    `[FRONT]`,
+    `Company: ${co}`,
+    `Name: ${String(e.full_name || '-').trim()}`,
+    `ID: ${e.employee_id || e.code || '-'}`,
+    `Pos: ${posObj ? (posObj.title_en || posObj.title || posObj.title_km || '-') : '-'}`,
+    `[BACK]`,
+    `Dept: ${_pickCleanLabel(deptObj)}`,
+    branchObj ? `Branch: ${_pickCleanLabel(branchObj)}` : '',
+    `Tel: ${e.phone || '-'}`,
+    `Hire: ${e.hire_date || '-'}`,
+    veh ? `Vehicle: ${veh}` : '',
+    e.blood_group ? `Blood: ${e.blood_group}` : '',
+    `Status: ${String(e.status || 'active').toUpperCase()}`,
+    `Return: ${companyAddr}${companyPhone ? ' | Tel: ' + companyPhone : ''}`
+  ].filter(Boolean);
+
+  const kept = [];
+  for (const line of lines) {
+    const candidate = kept.length ? kept.join('\n') + '\n' + line : line;
+    if (_utf8ByteLen(candidate) <= 560 || kept.length < 7) {
+      kept.push(line);
+    }
+  }
+  return kept.join('\n');
+}
+
+function isIDCardQRPayload(rawText) {
+  const s = String(rawText || '');
+  return /\[FRONT\]/i.test(s) || /\[BACK\]/i.test(s) || /^\s*ID CARD\s*[-:]/im.test(s) || /#emp-card=/i.test(s) || /^SOKAN-CARD:/i.test(s);
+}
+
+function buildIDCardFrontBackHtml(emp) {
+  if (!emp) return '';
+  const km = currentLang === 'km';
+  const companyNameDisplay = String(DB.settings?.companyNameEn || 'SOKAN TRANSPORT Pte. Ltd.').trim();
+  const companyAddr = String(DB.settings?.companyAddress || DB.settings?.address || 'Phnom Penh, Cambodia').trim();
+  const companyPhone = String(DB.settings?.companyPhone || DB.settings?.phone || '').trim();
+  const branchObj = (DB.branches || []).find(b => b.id === emp.branch_id);
+  const empIdCode = String(emp.employee_id || emp.code || '-').trim();
+  const empVehicle = [emp.car_name, emp.plate_no].filter(Boolean).join(' • ');
+  const ice = [emp.emergency_name, emp.emergency_phone].filter(Boolean).join(' - ');
+  return `
+    <div class="idcard-fb-grid">
+      <div class="idcard-fb-panel">
+        <div class="idcard-fb-head">
+          <span>🪪 ${km ? 'ផ្នែកខាងមុខកាត (FRONT)' : 'CARD FRONT'}</span>
+          <span>${escapeHtml(empIdCode)}</span>
+        </div>
+        <div class="idcard-fb-body">
+          <div class="flex items-center gap-3 pb-2 border-b border-slate-200">
+            ${emp.photo
+              ? `<img src="${emp.photo}" class="w-16 h-20 rounded-lg object-cover border-2 border-amber-400 shrink-0">`
+              : `<div class="w-16 h-20 rounded-lg bg-slate-200 text-slate-600 flex items-center justify-center font-bold text-2xl shrink-0">${escapeHtml((emp.full_name || 'E').charAt(0))}</div>`}
+            <div class="min-w-0">
+              <div class="text-[10px] font-bold text-amber-700 uppercase">${escapeHtml(companyNameDisplay)}</div>
+              <div class="text-base font-bold text-slate-900 break-words">${escapeHtml(emp.full_name || '-')}</div>
+              <div class="text-xs font-semibold text-blue-800">${escapeHtml(getPosName(emp.position_id) || '-')}</div>
+            </div>
+          </div>
+          <div class="idcard-fb-row"><span>${km ? 'ក្រុមហ៊ុន' : 'Company'}</span><b>${escapeHtml(companyNameDisplay)}</b></div>
+          <div class="idcard-fb-row"><span>${km ? 'ឈ្មោះពេញ' : 'Full Name'}</span><b>${escapeHtml(emp.full_name || '-')}</b></div>
+          <div class="idcard-fb-row"><span>${km ? 'អត្តលេខ' : 'Employee ID'}</span><b class="font-mono">${escapeHtml(empIdCode)}</b></div>
+          <div class="idcard-fb-row"><span>${km ? 'មុខតំណែង' : 'Position'}</span><b>${escapeHtml(getPosName(emp.position_id) || '-')}</b></div>
+        </div>
+      </div>
+
+      <div class="idcard-fb-panel">
+        <div class="idcard-fb-head">
+          <span>🔄 ${km ? 'ផ្នែកខាងក្រោយកាត (BACK)' : 'CARD BACK'}</span>
+          <span>${statusBadge(emp.status)}</span>
+        </div>
+        <div class="idcard-fb-body">
+          <div class="idcard-fb-row"><span>${km ? 'អត្តលេខ' : 'Employee ID'}</span><b class="font-mono">${escapeHtml(empIdCode)}</b></div>
+          <div class="idcard-fb-row"><span>${km ? 'ផ្នែក' : 'Department'}</span><b>${escapeHtml(getDeptName(emp.department_id) || '-')}</b></div>
+          ${branchObj ? `<div class="idcard-fb-row"><span>${km ? 'សាខា' : 'Branch'}</span><b>${escapeHtml(locName(branchObj))}</b></div>` : ''}
+          <div class="idcard-fb-row"><span>${km ? 'ទូរស័ព្ទ' : 'Phone'}</span><b>${escapeHtml([emp.phone, emp.phone2].filter(Boolean).join(' / ') || '-')}</b></div>
+          <div class="idcard-fb-row"><span>${km ? 'ថ្ងៃចូលធ្វើការ' : 'Hire Date'}</span><b>${escapeHtml(emp.hire_date || '-')}</b></div>
+          ${empVehicle ? `<div class="idcard-fb-row"><span>${km ? 'រថយន្ត / ស្លាកលេខ' : 'Vehicle'}</span><b>${escapeHtml(empVehicle)}</b></div>` : ''}
+          ${emp.blood_group ? `<div class="idcard-fb-row"><span>${km ? 'ក្រុមឈាម' : 'Blood Group'}</span><b>${escapeHtml(emp.blood_group)}</b></div>` : ''}
+          ${ice ? `<div class="idcard-fb-row"><span>${km ? 'ទំនាក់ទំនងបន្ទាន់' : 'Emergency'}</span><b>${escapeHtml(ice)}</b></div>` : ''}
+          <div class="mt-1 p-2 rounded-lg bg-amber-50 border border-amber-200 text-[11px] text-slate-700 text-center">
+            <div class="font-bold text-slate-900">${km ? 'ប្រសិនបើរកឃើញ សូមប្រគល់ត្រឡប់ទៅ៖' : 'IF FOUND, PLEASE RETURN TO:'}</div>
+            <div class="font-semibold text-amber-800">${escapeHtml(companyNameDisplay)}</div>
+            <div>${escapeHtml(companyAddr)}${companyPhone ? ' • Tel: ' + escapeHtml(companyPhone) : ''}</div>
+          </div>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+function viewEmployeeIDCardModal(id) {
+  const emp = (DB.employees || []).find(x => x.id === id);
+  if (!emp) return toast('❌ Employee not found', 'error');
+  const km = currentLang === 'km';
+  document.getElementById('modalContainer').classList.add('modal-xl');
+  document.getElementById('modalContainer').classList.remove('modal-lg', 'modal-md');
+  document.getElementById('modalTitle').textContent = km
+    ? `🪪 កាតបុគ្គលិក មុខ-ក្រោយ — ${emp.full_name || ''}`
+    : `🪪 Employee ID Card (Front & Back) — ${emp.full_name || ''}`;
+  document.getElementById('modalBody').innerHTML = `
+    <div class="space-y-4">
+      ${buildIDCardFrontBackHtml(emp)}
+      <div class="flex flex-wrap justify-end gap-2 pt-3 border-t">
+        <button type="button" onclick="viewEmpProfile(${emp.id})" class="btn btn-secondary btn-sm">👤 ${km ? 'ប្រវត្តិរូបពេញ' : 'Full Profile'}</button>
+        <button type="button" onclick="printEmployeeQRCardPDF(${emp.id}, {showBack:true})" class="btn btn-primary btn-sm">🖨️ ${km ? 'ព្រីនកាត មុខ-ក្រោយ / PSD' : 'Print Front & Back / PSD'}</button>
+        <button type="button" onclick="closeModal()" class="btn btn-secondary btn-sm">${t('close')}</button>
+      </div>
+    </div>
+  `;
+  openModal();
+}
+
+function buildEmployeeQRDetailText(e) {
   if (!e) return '';
   const branchObj = (DB.branches || []).find(b => b.id === e.branch_id);
   const ageVal = calculateEmpAge(e.date_of_birth);
@@ -6533,7 +6908,7 @@ function buildEmployeeQRPayload(e) {
   if (e.nationality) lines.push(`Nat: ${e.nationality}`);
   if (e.marital_status) lines.push(`Marital: ${e.marital_status}`);
   if (e.national_id) lines.push(`NID: ${e.national_id}${e.national_id_expiry ? ` (exp ${e.national_id_expiry})` : ''}`);
-  if (e.driving_license) lines.push(`DL: ${e.driving_license}${e.driving_license_expiry ? ` (exp ${e.driving_license_expiry})` : ''}`);
+  if (e.driving_license_no || e.driving_license) lines.push(`DL: ${e.driving_license_no || e.driving_license}${e.driving_license_expiry ? ` (exp ${e.driving_license_expiry})` : ''}`);
   if (e.phone) lines.push(`Tel: ${e.phone}${e.phone2 ? ' / ' + e.phone2 : ''}`);
   if (e.email) lines.push(`Email: ${e.email}`);
   if (fullAddr) lines.push(`Addr: ${fullAddr}`);
@@ -6574,8 +6949,19 @@ function findEmployeeByScanInput(rawInput) {
   const raw = String(rawInput || '').trim();
   if (!raw) return null;
   const emps = DB.employees || [];
-  // 1. Check URL hash param (?emp=... or #emp-profile=...)
-  const urlMatch = /[?#&]emp=([^&#\n]+)/i.exec(raw) || /#emp-profile=([^&#\n]+)/i.exec(raw);
+  // 1. Check compact token (SOKAN-EMP:<code> or SOKAN-CARD:<code>)
+  const tokenMatch = /^SOKAN-(?:EMP|CARD):([^|\n]+)/i.exec(raw);
+  if (tokenMatch) {
+    const key = decodeURIComponent(tokenMatch[1]).trim().toLowerCase();
+    const byToken = emps.find(e =>
+      String(e.employee_id || '').toLowerCase() === key ||
+      String(e.code || '').toLowerCase() === key ||
+      String(e.id) === key
+    );
+    if (byToken) return byToken;
+  }
+  // 2. Check URL hash param (?emp=..., #emp-profile=..., #emp-card=...)
+  const urlMatch = /[?#&]emp=([^&#\n]+)/i.exec(raw) || /#emp-(?:profile|card)=([^&#\n]+)/i.exec(raw);
   if (urlMatch) {
     const decoded = decodeURIComponent(urlMatch[1]).trim().toLowerCase();
     const byUrl = emps.find(e =>
@@ -6585,7 +6971,7 @@ function findEmployeeByScanInput(rawInput) {
     );
     if (byUrl) return byUrl;
   }
-  // 2. Check structured lines (ID: ..., Code: ..., Name: ...)
+  // 3. Check structured lines (ID: ..., Code: ..., Name: ...)
   const idMatch = /^\s*ID:\s*(.+)$/im.exec(raw);
   const codeMatch = /^\s*Code:\s*(.+)$/im.exec(raw);
   const nameMatch = /^\s*Name:\s*(.+)$/im.exec(raw);
@@ -6886,6 +7272,7 @@ function processEmployeeQRScan(rawText) {
   const isKm = currentLang === 'km';
   const emp = findEmployeeByScanInput(rawText);
   if (emp) {
+    const isCardScan = isIDCardQRPayload(rawText);
     const branchObj = (DB.branches || []).find(b => b.id === emp.branch_id);
     const ageVal = calculateEmpAge(emp.date_of_birth);
     const fullAddr = getEmployeeFullAddress(emp);
@@ -6898,16 +7285,18 @@ function processEmployeeQRScan(rawText) {
               ? `<img src="${emp.photo}" class="w-16 h-16 rounded-full object-cover border-2 border-emerald-500">`
               : `<div class="avatar-circle w-16 h-16 text-2xl">${escapeHtml((emp.full_name || 'E').charAt(0))}</div>`}
             <div>
-              <div class="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-md mb-1">✅ ${isKm ? 'ផ្ទៀងផ្ទាត់ព័ត៌មានជាក់ស្ដែងជោគជ័យ' : 'Verified Real Employee Record'}</div>
+              <div class="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-md mb-1">✅ ${isCardScan ? (isKm ? 'ផ្ទៀងផ្ទាត់កាតបុគ្គលិក មុខ-ក្រោយ ជោគជ័យ' : 'Verified ID Card (Front & Back)') : (isKm ? 'ផ្ទៀងផ្ទាត់ព័ត៌មានជាក់ស្ដែងជោគជ័យ' : 'Verified Real Employee Record')}</div>
               <div class="text-lg font-bold text-slate-900">${escapeHtml(emp.full_name || '-')}</div>
               <div class="text-xs text-slate-500 font-mono">${escapeHtml(emp.employee_id || emp.code)} · ${escapeHtml(getPosName(emp.position_id))} · ${escapeHtml(getDeptName(emp.department_id))}</div>
             </div>
           </div>
-          <div class="flex gap-2">
+          <div class="flex flex-wrap gap-2">
+            <button type="button" onclick="viewEmployeeIDCardModal(${emp.id})" class="btn btn-secondary btn-sm">🪪 ${isKm ? 'កាត មុខ-ក្រោយ' : 'Front & Back'}</button>
             <button type="button" onclick="viewEmpProfile(${emp.id})" class="btn btn-primary btn-sm">👤 ${isKm ? 'បើកប្រវត្តិរូបពេញ' : 'Full Profile'}</button>
-            <button type="button" onclick="printProfilePDF(${emp.id})" class="btn btn-secondary btn-sm">🖨️ ${isKm ? 'ព្រីន' : 'Print'}</button>
+            <button type="button" onclick="printEmployeeQRCardPDF(${emp.id}, {showBack:true})" class="btn btn-secondary btn-sm">🖨️ ${isKm ? 'ព្រីនកាត' : 'Print Card'}</button>
           </div>
         </div>
+        ${isCardScan ? buildIDCardFrontBackHtml(emp) : ''}
         <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2 text-xs">
           <div class="p-2 bg-slate-50 rounded"><b>${t('empGender')}:</b> ${escapeHtml(getCatalogLabel(MASTER_CATALOGS.gender, emp.gender, '-'))}</div>
           <div class="p-2 bg-slate-50 rounded"><b>${t('empDOB')}:</b> ${escapeHtml(emp.date_of_birth || '-')}${ageVal !== null ? ` (${ageVal})` : ''}</div>
@@ -6966,7 +7355,7 @@ function printEmployeeQRCardPDF(id, opts) {
   const empVehicle = [e.car_name, e.plate_no].filter(Boolean).join(' • ');
   const companyAddr = String(DB.settings?.companyAddress || DB.settings?.address || 'Phnom Penh, Cambodia').trim();
   const companyPhone = String(DB.settings?.companyPhone || DB.settings?.phone || '').trim();
-  const qrSvg = generateQRCodeSVG(buildEmployeeQRPayload(e), 130);
+  const qrSvg = generateQRCodeSVG(buildEmployeeIDCardQRPayload(e), 140);
 
   // Embedded symmetrically-trimmed transparent SKID gold logo (works offline & in downloaded app.js)
   const skidLogoDataUri = 'data:image/png;base64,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';
@@ -7100,7 +7489,7 @@ function printEmployeeQRCardPDF(id, opts) {
             <span class="qr-c bl"></span><span class="qr-c br"></span>
             <div class="back-qr">${qrSvg}</div>
           </div>
-          <div class="back-qr-cap">${km ? 'ស្កេន QR ដើម្បីមើលប្រវត្តិរូបពិត' : 'SCAN QR TO VERIFY PROFILE'}</div>
+          <div class="back-qr-cap">${km ? 'ស្កេន QR មើលព័ត៌មានកាត មុខ-ក្រោយ' : 'SCAN QR FOR FRONT & BACK CARD'}</div>
         </div>
         <div class="back-meta">
           <div class="back-row"><span>Employee ID</span><b>${escapeHtml(empIdCode)}</b></div>
@@ -7673,7 +8062,7 @@ function printEmployeeQRCardPDF(id, opts) {
     const companyAddr = String(DB.settings?.companyAddress || DB.settings?.address || 'Phnom Penh, Cambodia').trim();
     const companyPhone = String(DB.settings?.companyPhone || DB.settings?.phone || '').trim();
     const logoSrc = useCustomLogo ? DB.settings.companyLogo : (window.__SKID_ID_LOGO_DATA_URI__ || '');
-    const qrSvg = generateQRCodeSVG(buildEmployeeQRPayload(e), 260);
+    const qrSvg = generateQRCodeSVG(buildEmployeeIDCardQRPayload(e), 280);
     const topW = 1276, topH = Math.round(120 * SY);
     const botW = 1276, botH = Math.round(84 * SY);
     const gtDefs = `<linearGradient id="gt" x1="0%" y1="0%" x2="100%" y2="0%"><stop offset="0%" stop-color="#e3970a"/><stop offset="48%" stop-color="#f5ab1b"/><stop offset="78%" stop-color="#ffcf54"/><stop offset="100%" stop-color="#e89e0e"/></linearGradient>`;
@@ -8614,10 +9003,7 @@ function printProfilePDF(id) {
   const relLabel = e.emergency_relationship ? getCatalogLabel(MASTER_CATALOGS.relationship, e.emergency_relationship, e.emergency_relationship) : '';
 
   const qrData = buildEmployeeQRPayload(e);
-  const qrSvg = generateQRCodeSVG(qrData, 110);
-
-  const barcodeData = e.employee_id || e.code || 'EMP0001';
-  const barcodeSvg = generateBarcodeSVG(barcodeData, 180, 38);
+  const qrSvg = generateQRCodeSVG(qrData, 128);
 
   const educationRows = (e.education || []).length ? (e.education || []).map(ed => `
     <div class="list-item">
@@ -8751,19 +9137,13 @@ function printProfilePDF(id) {
           align-items: center; gap: 5px; flex-shrink: 0;
         }
         .qr-box {
-          width: 104px; height: 104px;
-          background: white; padding: 3px;
-          border-radius: 6px; border: 1px solid #cbd5e1;
+          width: 118px; height: 118px;
+          background: #ffffff; padding: 3px;
+          border-radius: 6px; border: 1.5px solid #cbd5e1;
           display: flex; align-items: center; justify-content: center;
         }
-        .qr-box svg, .qr-box img { width: 100%; height: 100%; display: block; }
-        .qr-caption { font-size: 8px; color: #475569; text-align: center; }
-        .barcode-box {
-          background: white; padding: 2px 5px; border-radius: 4px;
-          border: 1px solid #cbd5e1; width: 170px; text-align: center;
-        }
-        .barcode-box svg { width: 100%; height: 30px; display: block; }
-        .barcode-label { font-size: 8px; color: #64748b; font-family: monospace; }
+        .qr-box svg, .qr-box img { width: 100%; height: 100%; display: block; shape-rendering: crispEdges; }
+        .qr-caption { font-size: 8.5px; color: #334155; font-weight: 600; text-align: center; }
         .section-grid {
           display: grid; grid-template-columns: 1fr 1fr;
           gap: 10px; margin-bottom: 10px;
@@ -8856,11 +9236,7 @@ function printProfilePDF(id) {
         </div>
         <div class="profile-codes">
           <div class="qr-box">${qrSvg}</div>
-          <div class="qr-caption">ស្កេន QR មើលព័ត៌មានបុគ្គលិក</div>
-          <div class="barcode-box">
-            ${barcodeSvg}
-            <div class="barcode-label">${escapeHtml(barcodeData)}</div>
-          </div>
+          <div class="qr-caption">ស្កេន QR មើលប្រវត្តិរូប</div>
         </div>
       </div>
 
@@ -9005,19 +9381,21 @@ function utf8SafeTruncate(str, maxBytes = 1000) {
 
 function generateQRCodeSVG(data, size = 120) {
   const payload = String(data || 'N/A').trim() || 'N/A';
+  const byteLen = typeof _utf8ByteLen === 'function' ? _utf8ByteLen(payload) : payload.length;
   if (typeof window !== 'undefined' && typeof window.qrcode === 'function') {
     try {
       if (window.qrcode.stringToBytesFuncs && window.qrcode.stringToBytesFuncs['UTF-8']) {
         window.qrcode.stringToBytes = window.qrcode.stringToBytesFuncs['UTF-8'];
       }
       let qr;
-      const safeFull = utf8SafeTruncate(payload, 1050);
+      const safeFull = utf8SafeTruncate(payload, 950);
+      const ecc = byteLen <= 120 ? 'Q' : byteLen <= 420 ? 'M' : 'L';
       try {
-        qr = window.qrcode(0, 'M');
+        qr = window.qrcode(0, ecc);
         qr.addData(safeFull, 'Byte');
         qr.make();
       } catch (e1) {
-        const safeShort = utf8SafeTruncate(payload, 700);
+        const safeShort = utf8SafeTruncate(payload, 650);
         qr = window.qrcode(0, 'L');
         qr.addData(safeShort, 'Byte');
         qr.make();
@@ -9033,14 +9411,15 @@ function generateQRCodeSVG(data, size = 120) {
           }
         }
       }
-      return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${total} ${total}" width="${size}" height="${size}" shape-rendering="crispEdges"><rect width="${total}" height="${total}" fill="#ffffff"/>${rects}</svg>`;
+      return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${total} ${total}" width="${size}" height="${size}" shape-rendering="crispEdges" style="display:block;width:100%;height:100%;background:#ffffff;"><rect width="${total}" height="${total}" fill="#ffffff"/>${rects}</svg>`;
     } catch (err) {
       console.warn('QR SVG generation fallback:', err);
     }
   }
   const encoded = encodeURIComponent(utf8SafeTruncate(payload, 650));
-  const px = Math.max(140, Math.round(size * 2));
-  return `<img src="https://api.qrserver.com/v1/create-qr-code/?size=${px}x${px}&margin=8&ecc=M&charset-source=UTF-8&data=${encoded}" width="${size}" height="${size}" alt="QR Code" style="display:block;width:${size}px;height:${size}px;object-fit:contain;background:#fff;" />`;
+  const px = Math.max(240, Math.round(size * 3));
+  const eccFallback = byteLen <= 120 ? 'Q' : byteLen <= 420 ? 'M' : 'L';
+  return `<img src="https://api.qrserver.com/v1/create-qr-code/?size=${px}x${px}&margin=10&ecc=${eccFallback}&charset-source=UTF-8&data=${encoded}" width="${size}" height="${size}" alt="QR Code" style="display:block;width:100%;height:100%;object-fit:contain;background:#fff;image-rendering:pixelated;" />`;
 }
 
 function generateQRMatrix(data) {
@@ -9175,6 +9554,43 @@ function exportEmployeesReportPDF2() {
   const originalIndexMap = new Map(list.map((emp, idx) => [emp, idx]));
   list.sort((a, b) => compareEmployeesByHierarchy(a, b, originalIndexMap));
 
+  const isKmPdf = currentLang === 'km';
+  const empMasterPdfPreview = typeof buildReportPreviewData === 'function' ? buildReportPreviewData('empMaster') : null;
+  if (empMasterPdfPreview && typeof hasCustomReportCols === 'function' && hasCustomReportCols('empMaster', empMasterPdfPreview.headers.length)) {
+    const selectedCols = getSelectedReportCols('empMaster', empMasterPdfPreview.headers);
+    const chosenHeaders = selectedCols.map(i => empMasterPdfPreview.headers[i]);
+    const pdfRows = list.map(e => {
+      const br = (DB.branches || []).find(b => b.id === e.branch_id);
+      const fullRow = [
+        e.employee_id || e.code, e.code || '-', e.full_name,
+        getCatalogLabel(MASTER_CATALOGS.gender, e.gender, '-'),
+        e.date_of_birth || '-', getDeptName(e.department_id), getPosName(e.position_id),
+        br ? locName(br) : '-', e.phone || '-', e.email || '-',
+        getEmployeeFullAddress(e) || '-', e.national_id || '-',
+        e.driving_license_no || e.driving_license || '-',
+        e.bank_name || '-', e.bank_account || '-', e.car_name || '-', e.plate_no || '-',
+        e.hire_date || '-', calculateYearsOfService(e.hire_date),
+        _hasNssf(e) ? (_getNssfNo(e) || (isKmPdf ? 'មាន' : 'Yes')) : (isKmPdf ? 'គ្មាន' : 'No'),
+        _hasTax(e) ? (e.tax_name || e.tax_tin || (isKmPdf ? 'ប្រកាសពន្ធ' : 'Declared')) : (isKmPdf ? 'មិនទាន់' : 'Pending'),
+        '$' + Number(e.base_salary || 0).toFixed(2),
+        getCatalogLabel(MASTER_CATALOGS.empStatus, e.status, e.status || '-')
+      ];
+      return selectedCols.map(ci => fullRow[ci]);
+    });
+    openGenericReportPDF(
+      'បញ្ជីឈ្មោះបុគ្គលិក',
+      'Employee Master List',
+      [
+        { label: isKmPdf ? 'បុគ្គលិកសរុប' : 'Total Employees', value: list.length, color: '#1e40af' },
+        { label: isKmPdf ? 'មានធនាគារ' : 'With Bank', value: list.filter(e => e.bank_name || e.bank_account).length, color: '#059669' },
+        { label: isKmPdf ? 'មានឡាន/ស្លាកលេខ' : 'With Vehicle', value: list.filter(e => e.car_name || e.plate_no).length, color: '#d97706' }
+      ],
+      [chosenHeaders],
+      pdfRows
+    );
+    return;
+  }
+
   const printWindow = window.open('', '_blank');
   if (!printWindow) {
     toast('❌ Browser បិទ Popup', 'error');
@@ -9202,34 +9618,14 @@ function exportEmployeesReportPDF2() {
         .header-right { text-align: center; font-family: 'Moul', serif; font-size: 13px; line-height: 1.8; color: #1e40af; padding-top: 8px; }
         .title { font-family: 'Moul', serif; font-size: 16px; margin: 12px 0 5px; text-align: center; color: #1e40af; }
         .subtitle { font-family: 'Moul', serif; font-size: 12px; margin: 0 0 10px; text-align: center; color: #1e40af; }
-        table { width: 100%; border-collapse: collapse; font-family: 'Siemreap', sans-serif; font-size: 8px; table-layout: fixed; }
+        table { width: 100%; border-collapse: collapse; font-family: 'Siemreap', sans-serif; font-size: 7.4px; table-layout: auto; }
         thead { display: table-header-group; }
-        tbody tr { break-inside: avoid; page-break-inside: avoid; }
-        th, td { border: 1px solid #333; padding: 4px 2.5px; text-align: center; vertical-align: middle; overflow-wrap: break-word; word-wrap: break-word; white-space: normal; }
-        th { background: #1e40af; color: white; font-family: 'Moul', serif; font-size: 7.5px; line-height: 1.3; font-weight: 400; }
-        td.name { text-align: left; padding-left: 5px; }
-        td.money { text-align: right; padding-right: 5px; white-space: nowrap; }
-        th:nth-child(1), td:nth-child(1) { width: 2.5%; }
-        th:nth-child(2), td:nth-child(2) { width: 5%; }
-        th:nth-child(3), td:nth-child(3) { width: 8.5%; }
-        th:nth-child(4), td:nth-child(4) { width: 2.5%; }
-        th:nth-child(5), td:nth-child(5) { width: 5%; }
-        th:nth-child(6), td:nth-child(6) { width: 6%; }
-        th:nth-child(7), td:nth-child(7) { width: 5.5%; }
-        th:nth-child(8), td:nth-child(8) { width: 5%; }
-        th:nth-child(9), td:nth-child(9) { width: 3.5%; }
-        th:nth-child(10), td:nth-child(10) { width: 4%; }
-        th:nth-child(11), td:nth-child(11) { width: 5%; }
-        th:nth-child(12), td:nth-child(12) { width: 5.5%; }
-        th:nth-child(13), td:nth-child(13) { width: 7%; }
-        th:nth-child(14), td:nth-child(14) { width: 4.5%; }
-        th:nth-child(15), td:nth-child(15) { width: 5%; }
-        th:nth-child(16), td:nth-child(16) { width: 5%; }
-        th:nth-child(17), td:nth-child(17) { width: 6.5%; }
-        th:nth-child(18), td:nth-child(18) { width: 4%; }
-        th:nth-child(19), td:nth-child(19) { width: 4%; }
-        th:nth-child(20), td:nth-child(20) { width: 4%; }
-        th:nth-child(21), td:nth-child(21) { width: 2%; }
+        thead tr { height: 26px; }
+        tbody tr { height: 22px; break-inside: avoid; page-break-inside: avoid; }
+        th, td { border: 1px solid #333; padding: 3px 4px; text-align: center; vertical-align: middle; white-space: nowrap; height: 22px; line-height: 1.25; }
+        th { background: #1e40af; color: white; font-family: 'Moul', serif; font-size: 6.8px; line-height: 1.25; font-weight: 400; height: 26px; }
+        td.name { text-align: center; padding: 3px 4px; }
+        td.money { text-align: center; padding: 3px 4px; font-variant-numeric: tabular-nums; }
         .footer { margin-top: 15px; text-align: right; font-family: 'Siemreap', sans-serif; font-size: 11px; }
         .no-print { text-align: center; margin-top: 25px; padding-top: 15px; border-top: 1px dashed #cbd5e1; }
         .btn-print { padding: 12px 30px; font-size: 14px; cursor: pointer; background: #1e40af; color: white; border: none; border-radius: 8px; font-family: 'Siemreap', sans-serif; margin: 0 5px; }
@@ -11555,23 +11951,28 @@ function exportAttendanceReportPDF2() {
           font-size: 9px;
           table-layout: auto;
         }
+        thead { display: table-header-group; }
+        thead tr { height: 28px; }
+        tbody tr { height: 24px; break-inside: avoid; page-break-inside: avoid; }
         th, td {
-          border: 1px solid #333; 
-          padding: 5px 4px;
-          text-align: center; 
+          border: 1px solid #333;
+          padding: 4px 6px;
+          text-align: center;
           vertical-align: middle;
-          word-wrap: break-word;
+          white-space: nowrap;
+          height: 24px;
+          line-height: 1.3;
         }
         th {
           background: #1e40af; color: white;
           font-family: 'Moul', 'Segoe UI', serif;
           font-size: 8px;
           line-height: 1.3;
+          height: 28px;
         }
-        td.name { 
-          text-align: left; 
-          padding-left: 5px; 
-          min-width: 120px;
+        td.name {
+          text-align: center;
+          padding: 4px 6px;
         }
         
         /* ✅ Status Badge */
@@ -11783,52 +12184,399 @@ function exportAttendancePDF() {
 // =====================================================
 // LEAVE
 // =====================================================
-function renderLeave() {
-  document.getElementById('pageContent').innerHTML = `
-    <div class="card">
-      <div class="flex flex-wrap justify-between items-center gap-3 mb-4">
-        <h3 class="font-bold">🏖️ ${t('leave')}</h3>
-        <div class="flex gap-2 flex-wrap">
-          <button onclick="exportLeaveReportExcel()" class="btn btn-secondary">${t('excelBtn')}</button>
-          <button onclick="exportLeaveReportPDF2()" class="btn btn-secondary">${t('pdfBtn')}</button>
-          <button onclick="manageLeaveTypes()" class="btn btn-secondary">${t('leaveManageTypes')}</button>
-          <button onclick="openLeaveModal()" class="btn btn-primary">${t('leaveRequest')}</button>
+function computeEmployeeLeaveBalances(year = 'all', deptFilter = '', empSearch = '') {
+  const activeEmps = (DB.employees || [])
+    .filter(e => e.status !== 'resigned' && e.status !== 'terminated')
+    .filter(e => !deptFilter || String(e.department_id) === String(deptFilter))
+    .filter(e => {
+      const q = String(empSearch || '').trim().toLowerCase();
+      if (!q) return true;
+      return `${e.full_name || ''} ${e.employee_id || ''} ${e.code || ''} ${getDeptName(e.department_id)}`.toLowerCase().includes(q);
+    });
+  const _idxMap = new Map(activeEmps.map((emp, idx) => [emp, idx]));
+  if (typeof compareEmployeesByHierarchy === 'function') {
+    activeEmps.sort((a, b) => compareEmployeesByHierarchy(a, b, _idxMap));
+  }
+
+  const leaveTypes = Array.isArray(DB.leaveTypes) ? DB.leaveTypes : [];
+  const allLeaves = (DB.leaves || []).filter(l => {
+    if (!year || year === 'all') return true;
+    const dStr = String(l.start_date || l.created_at || '');
+    return dStr.startsWith(String(year));
+  });
+
+  return activeEmps.map(emp => {
+    const empLeaves = allLeaves.filter(l => l.employee_id === emp.id);
+    const byType = leaveTypes.map(lt => {
+      const matching = empLeaves.filter(l => l.leave_type_id === lt.id);
+      const used = matching.filter(l => l.status === 'approved').reduce((s, l) => s + (Number(l.total_days) || 0), 0);
+      const pending = matching.filter(l => l.status === 'pending').reduce((s, l) => s + (Number(l.total_days) || 0), 0);
+      const quota = Number(lt.max_days) || 0;
+      const remaining = quota - used;
+      return { leaveTypeId: lt.id, code: lt.code, name: locName(lt), quota, used, pending, remaining };
+    });
+    const totalUsed = empLeaves.filter(l => l.status === 'approved').reduce((s, l) => s + (Number(l.total_days) || 0), 0);
+    const totalPending = empLeaves.filter(l => l.status === 'pending').reduce((s, l) => s + (Number(l.total_days) || 0), 0);
+    const totalQuota = byType.reduce((s, x) => s + x.quota, 0);
+    const totalRemaining = totalQuota - totalUsed;
+    return {
+      employee: emp,
+      byType,
+      totalUsed,
+      totalPending,
+      totalQuota,
+      totalRemaining
+    };
+  });
+}
+
+function getSingleEmployeeLeaveBalance(empId, typeId, year) {
+  const lt = (DB.leaveTypes || []).find(x => x.id === Number(typeId));
+  const quota = lt ? (Number(lt.max_days) || 0) : 0;
+  const targetYear = String(year || new Date().getFullYear());
+  const matching = (DB.leaves || []).filter(l =>
+    l.employee_id === Number(empId) &&
+    l.leave_type_id === Number(typeId) &&
+    String(l.start_date || l.created_at || '').startsWith(targetYear)
+  );
+  const used = matching.filter(l => l.status === 'approved').reduce((s, l) => s + (Number(l.total_days) || 0), 0);
+  const pending = matching.filter(l => l.status === 'pending').reduce((s, l) => s + (Number(l.total_days) || 0), 0);
+  return { leaveType: lt, year: targetYear, quota, used, pending, remaining: quota - used };
+}
+
+function getLeaveBalanceColHeaders() {
+  const isKm = currentLang === 'km';
+  const leaveTypes = Array.isArray(DB.leaveTypes) ? DB.leaveTypes : [];
+  return [
+    t('employee'),
+    t('department'),
+    isKm ? 'ឈប់រួច (ថ្ងៃ)' : 'Taken (Days)',
+    isKm ? 'នៅសល់សរុប' : 'Total Left',
+    ...leaveTypes.map(lt => locName(lt))
+  ];
+}
+
+function getLeaveBalanceColBtnLabel() {
+  const isKm = currentLang === 'km';
+  const headers = getLeaveBalanceColHeaders();
+  const sel = getSelectedReportCols('leaveBalance', headers);
+  return `🧩 ${isKm ? 'ជ្រើសក្រឡោន' : 'Columns'} (${sel.length}/${headers.length})`;
+}
+
+function refreshLeaveBalanceColBtn() {
+  const btn = document.getElementById('leaveBalColBtn');
+  if (btn) btn.textContent = getLeaveBalanceColBtnLabel();
+}
+
+function toggleLeaveBalanceColIndex(idx, totalCols) {
+  const dummy = Array.from({ length: totalCols }, (_, i) => i);
+  const current = new Set(getSelectedReportCols('leaveBalance', dummy));
+  if (current.has(idx)) {
+    if (current.size <= 1) {
+      toast(currentLang === 'km' ? '⚠️ ត្រូវជ្រើសយ៉ាងហោចណាស់ ១ ក្រឡោន' : '⚠️ Select at least 1 column', 'warning');
+      return;
+    }
+    current.delete(idx);
+  } else {
+    current.add(idx);
+  }
+  setSelectedReportCols('leaveBalance', [...current]);
+  updateLeaveBalanceTableOnly();
+  refreshLeaveBalanceColBtn();
+  openLeaveBalanceColPickerModal();
+}
+
+function selectAllLeaveBalanceCols(totalCols) {
+  setSelectedReportCols('leaveBalance', Array.from({ length: totalCols }, (_, i) => i));
+  updateLeaveBalanceTableOnly();
+  refreshLeaveBalanceColBtn();
+  openLeaveBalanceColPickerModal();
+}
+
+function selectCoreLeaveBalanceCols(totalCols) {
+  const core = [0, 1, 2, 3].filter(i => i < totalCols);
+  setSelectedReportCols('leaveBalance', core.length ? core : [0]);
+  updateLeaveBalanceTableOnly();
+  refreshLeaveBalanceColBtn();
+  openLeaveBalanceColPickerModal();
+}
+
+function openLeaveBalanceColPickerModal() {
+  const isKm = currentLang === 'km';
+  const headers = getLeaveBalanceColHeaders();
+  const selected = new Set(getSelectedReportCols('leaveBalance', headers));
+  document.getElementById('modalContainer').classList.remove('modal-xl', 'modal-lg');
+  document.getElementById('modalContainer').classList.add('modal-md');
+  document.getElementById('modalTitle').textContent = `🧩 ${isKm ? 'ជ្រើសរើសក្រឡោនសមតុល្យច្បាប់' : 'Leave Balance Columns'}`;
+  document.getElementById('modalBody').innerHTML = `
+    <div class="space-y-4">
+      <div class="report-col-picker space-y-2">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div class="text-xs font-bold text-slate-700">
+            ${isKm ? 'ជ្រើសរើសព័ត៌មានដែលចង់បង្ហាញ និងទាញយក' : 'Choose columns to display & export'}
+            <span class="ml-1 px-2 py-0.5 rounded bg-blue-100 text-blue-800 font-mono">${selected.size} / ${headers.length}</span>
+          </div>
+          <div class="flex flex-wrap gap-1.5">
+            <button type="button" onclick="selectAllLeaveBalanceCols(${headers.length})" class="btn btn-secondary btn-sm">✅ ${isKm ? 'ជ្រើសទាំងអស់' : 'Select All'}</button>
+            <button type="button" onclick="selectCoreLeaveBalanceCols(${headers.length})" class="btn btn-secondary btn-sm">⭐ ${isKm ? 'ព័ត៌មានសំខាន់' : 'Core Only'}</button>
+          </div>
+        </div>
+        <div class="flex flex-wrap gap-1.5">
+          ${headers.map((h, idx) => `
+            <label class="report-col-chip ${selected.has(idx) ? 'active' : ''}">
+              <input type="checkbox" ${selected.has(idx) ? 'checked' : ''} onchange="toggleLeaveBalanceColIndex(${idx}, ${headers.length})">
+              <span>${escapeHtml(String(h))}</span>
+            </label>
+          `).join('')}
         </div>
       </div>
-      <table class="w-full text-sm">
-        <thead class="bg-slate-50"><tr>
-          <th class="text-left p-3">${t('empCode')}</th>
-          <th class="text-left p-3">${t('employee')}</th>
-          <th class="text-left p-3">${t('leaveType')}</th>
-          <th class="text-left p-3">${t('leaveStart')}</th>
-          <th class="text-left p-3">${t('leaveEnd')}</th>
-          <th class="text-left p-3">${t('leaveDays')}</th>
-          <th class="text-left p-3">${t('status')}</th>
-          <th class="text-right p-3">${t('actions')}</th>
-        </tr></thead>
-        <tbody>
-          ${DB.leaves.map(l => `
-            <tr class="border-b table-row">
-              <td class="p-3 font-mono text-xs">${escapeHtml(l.code)}</td>
-              <td class="p-3">${escapeHtml(getEmpName(l.employee_id))}</td>
-              <td class="p-3">${escapeHtml(getLeaveType(l.leave_type_id))}</td>
-              <td class="p-3">${l.start_date}</td>
-              <td class="p-3">${l.end_date}</td>
-              <td class="p-3">${l.total_days}</td>
-              <td class="p-3">${statusBadge(l.status)}</td>
-              <td class="p-3 text-right">
-                ${l.status === 'pending' ? `
-                  <button onclick="approveLeave(${l.id})" class="text-green-600 hover:bg-green-50 px-2 py-1 rounded text-xs" title="${t('approve')}">✓</button>
-                  <button onclick="rejectLeave(${l.id})" class="text-red-600 hover:bg-red-50 px-2 py-1 rounded text-xs" title="${t('reject')}">✗</button>
-                ` : ''}
-                <button onclick="deleteLeave(${l.id})" class="text-red-600 hover:bg-red-50 px-2 py-1 rounded text-xs" title="${t('delete')}">🗑️</button>
-              </td>
-            </tr>
-          `).join('') || `<tr><td colspan="8" class="text-center p-8 text-slate-400">${t('empNoData')}</td></tr>`}
-        </tbody>
-      </table>
+      <div class="flex justify-end gap-2 pt-2 border-t">
+        <button type="button" onclick="closeModal();exportLeaveBalanceExcel()" class="btn btn-success btn-sm">📊 Excel</button>
+        <button type="button" onclick="closeModal();exportLeaveBalancePDF()" class="btn btn-primary btn-sm">📕 PDF</button>
+        <button type="button" onclick="closeModal()" class="btn btn-secondary btn-sm">${t('close')}</button>
+      </div>
     </div>
   `;
+  openModal();
+}
+
+function updateLeaveBalanceTableOnly() {
+  const wrap = document.getElementById('leaveBalanceTableWrap');
+  if (!wrap) return;
+  const isKm = currentLang === 'km';
+  const year = document.getElementById('leaveBalYearF')?.value || String(new Date().getFullYear());
+  const dept = document.getElementById('leaveBalDeptF')?.value || '';
+  const search = document.getElementById('leaveBalSearchF')?.value || '';
+  window._leaveBalYear = year;
+  window._leaveBalDept = dept;
+  window._leaveBalSearch = search;
+
+  const leaveTypes = Array.isArray(DB.leaveTypes) ? DB.leaveTypes : [];
+  const allHeaders = [
+    { html: escapeHtml(t('employee')) },
+    { html: escapeHtml(t('department')) },
+    { html: escapeHtml(isKm ? 'ឈប់រួច (ថ្ងៃ)' : 'Taken (Days)') },
+    { html: escapeHtml(isKm ? 'នៅសល់សរុប' : 'Total Left') },
+    ...leaveTypes.map(lt => ({ html: `${escapeHtml(locName(lt))} <span style="font-weight:400;font-size:10px;opacity:0.85;">(${Number(lt.max_days) || 0}d)</span>` }))
+  ];
+  const selectedCols = getSelectedReportCols('leaveBalance', allHeaders.map((_, i) => i));
+  const rows = computeEmployeeLeaveBalances(year, dept, search);
+  refreshLeaveBalanceColBtn();
+
+  wrap.innerHTML = `
+    <table class="report-table-equal text-xs">
+      <thead>
+        <tr>
+          ${selectedCols.map(ci => `<th>${allHeaders[ci].html}</th>`).join('')}
+        </tr>
+      </thead>
+      <tbody>
+        ${rows.length ? rows.map(r => {
+          const totalCls = r.totalRemaining <= 0 ? 'leave-bal-zero' : r.totalRemaining <= 5 ? 'leave-bal-low' : 'leave-bal-ok';
+          const code = r.employee.employee_id || r.employee.code || '';
+          const cells = [
+            `<td style="text-align:left;"><span class="leave-bal-inline"><span class="font-semibold">${escapeHtml(r.employee.full_name || '-')}</span>${code ? `<span class="text-[10px] text-slate-500 font-mono">(${escapeHtml(code)})</span>` : ''}</span></td>`,
+            `<td style="text-align:center;">${escapeHtml(getDeptName(r.employee.department_id))}</td>`,
+            `<td style="text-align:center;"><span class="leave-bal-inline"><b>${r.totalUsed} ${isKm ? 'ថ្ងៃ' : 'd'}</b>${r.totalPending > 0 ? `<span class="leave-bal-pill leave-bal-pending">+${r.totalPending}d</span>` : ''}</span></td>`,
+            `<td style="text-align:center;"><span class="leave-bal-pill ${totalCls}">${isKm ? 'សល់' : 'Left'}: ${r.totalRemaining}/${r.totalQuota}d</span></td>`,
+            ...r.byType.map(bt => {
+              const cls = bt.remaining <= 0 ? 'leave-bal-zero' : bt.remaining <= 2 ? 'leave-bal-low' : 'leave-bal-ok';
+              return `<td class="leave-bal-cell"><span class="leave-bal-inline"><span><b>${bt.used}</b>/${bt.quota}</span><span class="leave-bal-pill ${cls}">${isKm ? 'សល់' : 'Left'} ${bt.remaining}d</span>${bt.pending > 0 ? `<span class="leave-bal-pill leave-bal-pending">+${bt.pending}p</span>` : ''}</span></td>`;
+            })
+          ];
+          return `<tr class="hover:bg-slate-50">${selectedCols.map(ci => cells[ci]).join('')}</tr>`;
+        }).join('') : `<tr><td colspan="${Math.max(1, selectedCols.length)}" class="text-center p-6 text-slate-400">${t('empNoData')}</td></tr>`}
+      </tbody>
+    </table>
+  `;
+}
+
+function exportLeaveBalanceExcel() {
+  const isKm = currentLang === 'km';
+  const year = window._leaveBalYear || String(new Date().getFullYear());
+  const rows = computeEmployeeLeaveBalances(year, window._leaveBalDept || '', window._leaveBalSearch || '');
+  if (!rows.length) return toast('❌ ' + t('empNoData'), 'error');
+  const headers = getLeaveBalanceColHeaders();
+  const selectedCols = getSelectedReportCols('leaveBalance', headers);
+  const selectedSet = new Set(selectedCols);
+  const data = rows.map((r, i) => {
+    const obj = { [isKm ? 'ល.រ' : '#']: i + 1 };
+    if (selectedSet.has(0)) {
+      obj[t('empID')] = r.employee.employee_id || r.employee.code || '';
+      obj[t('employee')] = r.employee.full_name || '';
+    }
+    if (selectedSet.has(1)) obj[t('department')] = getDeptName(r.employee.department_id);
+    if (selectedSet.has(2)) {
+      obj[isKm ? 'ឈប់រួចសរុប (ថ្ងៃ)' : 'Total Taken (Days)'] = r.totalUsed;
+      obj[isKm ? 'រង់ចាំ (ថ្ងៃ)' : 'Pending (Days)'] = r.totalPending;
+    }
+    if (selectedSet.has(3)) obj[isKm ? 'នៅសល់សរុប (ថ្ងៃ)' : 'Total Remaining'] = r.totalRemaining;
+    r.byType.forEach((bt, idx) => {
+      if (selectedSet.has(4 + idx)) {
+        obj[`${bt.name} (${isKm ? 'ឈប់' : 'Used'})`] = bt.used;
+        obj[`${bt.name} (${isKm ? 'នៅសល់' : 'Left'})`] = bt.remaining;
+      }
+    });
+    return obj;
+  });
+  exportXLSX(data, `Leave_Balance_${year}`);
+}
+
+function exportLeaveBalancePDF() {
+  const isKm = currentLang === 'km';
+  const year = window._leaveBalYear || String(new Date().getFullYear());
+  const rows = computeEmployeeLeaveBalances(year, window._leaveBalDept || '', window._leaveBalSearch || '');
+  if (!rows.length) return toast('❌ ' + t('empNoData'), 'error');
+  const allHeaders = getLeaveBalanceColHeaders();
+  const selectedCols = getSelectedReportCols('leaveBalance', allHeaders);
+  const headers = selectedCols.map(i => allHeaders[i]);
+  const pdfRows = rows.map(r => {
+    const allCells = [
+      `${r.employee.full_name || '-'} (${r.employee.employee_id || r.employee.code || ''})`,
+      getDeptName(r.employee.department_id),
+      `${r.totalUsed}d${r.totalPending ? ` (+${r.totalPending}p)` : ''}`,
+      `${r.totalRemaining} / ${r.totalQuota}d`,
+      ...r.byType.map(bt => isKm ? `ឈប់ ${bt.used} | សល់ ${bt.remaining}d` : `${bt.used} used | ${bt.remaining} left`)
+    ];
+    return selectedCols.map(i => allCells[i]);
+  });
+  openGenericReportPDF(
+    `សង្ខេបថ្ងៃឈប់ និងច្បាប់នៅសល់ (${year === 'all' ? 'ទាំងអស់' : 'ឆ្នាំ ' + year})`,
+    `Employee Leave Balance Summary (${year === 'all' ? 'All Years' : year})`,
+    [
+      { label: isKm ? 'បុគ្គលិកសកម្ម' : 'Active Staff', value: rows.length, color: '#1e40af' },
+      { label: isKm ? 'ឈប់រួចសរុប (ថ្ងៃ)' : 'Total Taken (Days)', value: rows.reduce((s, r) => s + r.totalUsed, 0), color: '#d97706' },
+      { label: isKm ? 'រង់ចាំអនុម័ត (ថ្ងៃ)' : 'Pending Days', value: rows.reduce((s, r) => s + r.totalPending, 0), color: '#0284c7' }
+    ],
+    [headers],
+    pdfRows
+  );
+}
+
+function switchLeaveTab(tab) {
+  window._leaveActiveTab = tab === 'balance' ? 'balance' : 'requests';
+  const reqBtn = document.getElementById('leaveTabBtn-requests');
+  const balBtn = document.getElementById('leaveTabBtn-balance');
+  const reqPanel = document.getElementById('leaveTabPanel-requests');
+  const balPanel = document.getElementById('leaveTabPanel-balance');
+  if (reqBtn && balBtn && reqPanel && balPanel) {
+    reqBtn.classList.toggle('active', window._leaveActiveTab === 'requests');
+    balBtn.classList.toggle('active', window._leaveActiveTab === 'balance');
+    reqPanel.classList.toggle('hidden', window._leaveActiveTab !== 'requests');
+    balPanel.classList.toggle('hidden', window._leaveActiveTab !== 'balance');
+    if (window._leaveActiveTab === 'balance') updateLeaveBalanceTableOnly();
+  } else {
+    renderLeave();
+  }
+}
+
+function renderLeave() {
+  const isKm = currentLang === 'km';
+  const curYear = new Date().getFullYear();
+  const selYear = window._leaveBalYear || String(curYear);
+  const activeTab = window._leaveActiveTab === 'balance' ? 'balance' : 'requests';
+  const yearOptions = ['all', curYear + 1, curYear, curYear - 1, curYear - 2];
+  const totalApprovedDays = (DB.leaves || []).filter(l => l.status === 'approved').reduce((s, l) => s + (Number(l.total_days) || 0), 0);
+  const totalPendingCnt = (DB.leaves || []).filter(l => l.status === 'pending').length;
+  const activeCount = (DB.employees || []).filter(e => e.status !== 'resigned' && e.status !== 'terminated').length;
+
+  document.getElementById('pageContent').innerHTML = `
+    <div class="space-y-4">
+      <div class="grid grid-cols-2 md:grid-cols-4 gap-3">
+        <div class="card text-center py-3"><div class="text-2xl font-bold text-blue-600">${(DB.leaves || []).length}</div><div class="text-xs text-slate-500">${isKm ? 'សំណើសុំច្បាប់សរុប' : 'Total Requests'}</div></div>
+        <div class="card text-center py-3"><div class="text-2xl font-bold text-emerald-600">${totalApprovedDays}</div><div class="text-xs text-slate-500">${isKm ? 'ថ្ងៃឈប់ដែលបានអនុម័ត' : 'Approved Leave Days'}</div></div>
+        <div class="card text-center py-3"><div class="text-2xl font-bold text-amber-600">${totalPendingCnt}</div><div class="text-xs text-slate-500">${isKm ? 'សំណើកំពុងរង់ចាំ' : 'Pending Requests'}</div></div>
+        <div class="card text-center py-3"><div class="text-2xl font-bold text-purple-600">${activeCount}</div><div class="text-xs text-slate-500">${isKm ? 'បុគ្គលិកសកម្ម' : 'Active Employees'}</div></div>
+      </div>
+
+      <div class="card">
+        <div class="flex flex-wrap items-center justify-between gap-2 border-b pb-3 mb-4">
+          <div class="flex flex-wrap gap-2">
+            <button type="button" id="leaveTabBtn-requests" onclick="switchLeaveTab('requests')" class="tab-btn ${activeTab === 'requests' ? 'active' : ''}">🏖️ ${isKm ? 'សំណើសុំច្បាប់' : 'Leave Requests'} (${(DB.leaves || []).length})</button>
+            <button type="button" id="leaveTabBtn-balance" onclick="switchLeaveTab('balance')" class="tab-btn ${activeTab === 'balance' ? 'active' : ''}">📊 ${isKm ? 'សង្ខេបថ្ងៃឈប់ និងច្បាប់នៅសល់តាមប្រភេទ' : 'Leave Balance Summary'}</button>
+          </div>
+          <div class="flex gap-2 flex-wrap">
+            <button onclick="manageLeaveTypes()" class="btn btn-secondary btn-sm">${t('leaveManageTypes')}</button>
+            <button onclick="openLeaveModal()" class="btn btn-primary btn-sm">${t('leaveRequest')}</button>
+          </div>
+        </div>
+
+        <div id="leaveTabPanel-requests" class="${activeTab === 'requests' ? '' : 'hidden'}">
+          <div class="flex flex-wrap justify-between items-center gap-3 mb-4">
+            <h3 class="font-bold">🏖️ ${isKm ? 'បញ្ជីសំណើសុំច្បាប់' : 'Leave Requests'}</h3>
+            <div class="flex gap-2 flex-wrap">
+              <button onclick="exportLeaveReportExcel()" class="btn btn-secondary btn-sm">${t('excelBtn')}</button>
+              <button onclick="exportLeaveReportPDF2()" class="btn btn-secondary btn-sm">${t('pdfBtn')}</button>
+            </div>
+          </div>
+          <div class="overflow-x-auto">
+            <table class="w-full text-sm">
+              <thead class="bg-slate-50"><tr>
+                <th class="text-left p-3">${t('empCode')}</th>
+                <th class="text-left p-3">${t('employee')}</th>
+                <th class="text-left p-3">${t('leaveType')}</th>
+                <th class="text-left p-3">${t('leaveStart')}</th>
+                <th class="text-left p-3">${t('leaveEnd')}</th>
+                <th class="text-left p-3">${t('leaveDays')}</th>
+                <th class="text-left p-3">${isKm ? 'នៅសល់ (ប្រភេទនេះ)' : 'Remaining (Type)'}</th>
+                <th class="text-left p-3">${t('status')}</th>
+                <th class="text-right p-3">${t('actions')}</th>
+              </tr></thead>
+              <tbody>
+                ${DB.leaves.map(l => {
+                  const yr = String(l.start_date || l.created_at || new Date().getFullYear()).slice(0, 4);
+                  const bal = getSingleEmployeeLeaveBalance(l.employee_id, l.leave_type_id, yr);
+                  const cls = bal.remaining <= 0 ? 'leave-bal-zero' : bal.remaining <= 2 ? 'leave-bal-low' : 'leave-bal-ok';
+                  return `
+                  <tr class="border-b table-row">
+                    <td class="p-3 font-mono text-xs">${escapeHtml(l.code)}</td>
+                    <td class="p-3">${escapeHtml(getEmpName(l.employee_id))}</td>
+                    <td class="p-3">${escapeHtml(getLeaveType(l.leave_type_id))}</td>
+                    <td class="p-3">${escapeHtml(l.start_date || '-')}</td>
+                    <td class="p-3">${escapeHtml(l.end_date || '-')}</td>
+                    <td class="p-3 font-bold">${l.total_days}</td>
+                    <td class="p-3"><span class="leave-bal-pill ${cls}">${isKm ? 'សល់' : 'Left'}: ${bal.remaining} / ${bal.quota}d</span></td>
+                    <td class="p-3">${statusBadge(l.status)}</td>
+                    <td class="p-3 text-right whitespace-nowrap">
+                      ${l.status === 'pending' ? `
+                        <button onclick="approveLeave(${l.id})" class="text-green-600 hover:bg-green-50 px-2 py-1 rounded text-xs" title="${t('approve')}">✓</button>
+                        <button onclick="rejectLeave(${l.id})" class="text-red-600 hover:bg-red-50 px-2 py-1 rounded text-xs" title="${t('reject')}">✗</button>
+                      ` : ''}
+                      <button onclick="deleteLeave(${l.id})" class="text-red-600 hover:bg-red-50 px-2 py-1 rounded text-xs" title="${t('delete')}">🗑️</button>
+                    </td>
+                  </tr>`;
+                }).join('') || `<tr><td colspan="9" class="text-center p-8 text-slate-400">${t('empNoData')}</td></tr>`}
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <div id="leaveTabPanel-balance" class="${activeTab === 'balance' ? '' : 'hidden'}">
+          <div class="flex flex-wrap justify-between items-center gap-3 mb-3">
+            <div>
+              <h3 class="font-bold">📊 ${isKm ? 'សង្ខេបថ្ងៃឈប់ និងច្បាប់នៅសល់តាមប្រភេទ' : 'Leave Taken & Remaining by Type'}</h3>
+              <p class="text-xs text-slate-500 mt-0.5">${isKm ? 'បង្ហាញថាបុគ្គលិកណាឈប់បានប៉ុន្មានថ្ងៃ និងច្បាប់ប្រភេទណានៅសល់ប៉ុន្មានថ្ងៃ' : 'Track approved days taken and remaining quota per employee and leave type.'}</p>
+            </div>
+            <div class="flex flex-wrap gap-2 items-center">
+              <input id="leaveBalSearchF" value="${escapeHtml(window._leaveBalSearch || '')}" oninput="updateLeaveBalanceTableOnly()" class="input text-xs" style="width:190px;" placeholder="${isKm ? 'ស្វែងរកបុគ្គលិក...' : 'Search employee...'}">
+              <select id="leaveBalDeptF" onchange="updateLeaveBalanceTableOnly()" class="input text-xs" style="width:155px;">
+                <option value="">-- ${t('department')} (${t('all')}) --</option>
+                ${(DB.departments || []).map(d => `<option value="${d.id}" ${String(window._leaveBalDept || '') === String(d.id) ? 'selected' : ''}>${escapeHtml(locName(d))}</option>`).join('')}
+              </select>
+              <select id="leaveBalYearF" onchange="updateLeaveBalanceTableOnly()" class="input text-xs" style="width:120px;">
+                ${yearOptions.map(y => `<option value="${y}" ${String(selYear) === String(y) ? 'selected' : ''}>${y === 'all' ? (isKm ? 'គ្រប់ឆ្នាំ' : 'All Years') : (isKm ? 'ឆ្នាំ ' + y : y)}</option>`).join('')}
+              </select>
+              <button id="leaveBalColBtn" type="button" onclick="openLeaveBalanceColPickerModal()" class="btn btn-secondary btn-sm">${getLeaveBalanceColBtnLabel()}</button>
+              <button onclick="exportLeaveBalanceExcel()" class="btn btn-secondary btn-sm">📊 Excel</button>
+              <button onclick="exportLeaveBalancePDF()" class="btn btn-secondary btn-sm">📕 PDF</button>
+            </div>
+          </div>
+          <div id="leaveBalanceTableWrap" class="overflow-x-auto"></div>
+        </div>
+      </div>
+    </div>
+  `;
+  if (activeTab === 'balance') updateLeaveBalanceTableOnly();
 }
 
 function exportLeaveReportExcel() {
@@ -12018,20 +12766,25 @@ function exportLeaveReportPDF2() {
         table {
           width: 100%; border-collapse: collapse;
           font-family: 'Siemreap', sans-serif; font-size: 9px;
-          table-layout: fixed; /* ✅ បង្ខំឱ្យតារាងគោរពតាមទំហំ */
+          table-layout: auto;
         }
+        thead { display: table-header-group; }
+        thead tr { height: 28px; }
+        tbody tr { height: 24px; break-inside: avoid; page-break-inside: avoid; }
         th, td {
-          border: 1px solid #333; padding: 5px 6px;
+          border: 1px solid #333; padding: 4px 6px;
           text-align: center; vertical-align: middle;
-          word-wrap: break-word; /* ✅ បង្ខំឱ្យអក្សរវែងៗធ្លាក់បន្ទាត់ */
-          white-space: normal;   /* ✅ ធានាថាវាមិនទប់ទល់នឹងការធ្លាក់បន្ទាត់ */
+          white-space: nowrap;
+          height: 24px;
+          line-height: 1.3;
         }
         th {
           background: #1e40af; color: white;
-          font-family: 'Moul', serif; font-size: 9px; line-height: 1.4;
+          font-family: 'Moul', serif; font-size: 9px; line-height: 1.3;
+          height: 28px;
         }
-        td.name { text-align: left; padding-left: 6px; }
-        td.reason { text-align: left; padding-left: 6px; font-size: 9px; }
+        td.name { text-align: left; padding: 4px 6px; }
+        td.reason { text-align: left; padding: 4px 6px; font-size: 9px; }
         
         /* ✅ Status Badge */
         .badge {
@@ -12132,15 +12885,15 @@ function exportLeaveReportPDF2() {
       <table>
         <thead>
           <tr>
-            <th style="width: 40px;">ល.រ</th>
-            <th style="width: 80px;">កូដ</th>
+            <th>ល.រ</th>
+            <th>កូដ</th>
             <th>ឈ្មោះបុគ្គលិក</th>
             <th>ប្រភេទច្បាប់</th>
-            <th style="width: 90px;">ចាប់ផ្តើម</th>
-            <th style="width: 90px;">បញ្ចប់</th>
-            <th style="width: 60px;">ចំនួនថ្ងៃ</th>
+            <th>ចាប់ផ្តើម</th>
+            <th>បញ្ចប់</th>
+            <th>ចំនួនថ្ងៃ</th>
             <th>មូលហេតុ</th>
-            <th style="width: 90px;">ស្ថានភាព</th>
+            <th>ស្ថានភាព</th>
           </tr>
         </thead>
         <tbody>
@@ -12203,6 +12956,7 @@ function deleteLeave(id) {
 }
 
 function manageLeaveTypes() {
+  const isKm = currentLang === 'km';
   document.getElementById('modalContainer').classList.add('modal-md');
   document.getElementById('modalContainer').classList.remove('modal-xl', 'modal-lg');
   document.getElementById('modalTitle').textContent = t('leaveManageTypes');
@@ -12213,12 +12967,15 @@ function manageLeaveTypes() {
     </div>
     <div class="space-y-2 max-h-96 overflow-y-auto">
       ${DB.leaveTypes.map(lt => `
-        <div class="flex items-center justify-between p-3 border rounded-lg">
-          <div>
-            <div class="font-medium">${escapeHtml(locName(lt))}</div>
+        <div class="flex items-center justify-between gap-2 p-3 border rounded-lg">
+          <div class="min-w-0">
+            <div class="font-medium truncate">${escapeHtml(locName(lt))}</div>
             <div class="text-xs text-slate-500">${escapeHtml(lt.code)} · ${t('leaveMaxDays')}: ${lt.max_days} · ${lt.is_paid ? t('leavePaid') : t('leaveUnpaid')}</div>
           </div>
-          <button onclick="deleteLeaveType(${lt.id})" class="text-red-600 hover:bg-red-50 px-2 py-1 rounded text-xs" title="${t('delete')}">🗑️</button>
+          <div class="flex items-center gap-1 flex-shrink-0">
+            <button onclick="openEditLeaveTypeModal(${lt.id})" class="text-amber-700 hover:bg-amber-50 border border-amber-200 px-2 py-1 rounded text-xs font-medium" title="${isKm ? 'កែប្រភេទច្បាប់' : 'Edit Leave Type'}">✏️ ${isKm ? 'កែ' : 'Edit'}</button>
+            <button onclick="deleteLeaveType(${lt.id})" class="text-red-600 hover:bg-red-50 px-2 py-1 rounded text-xs" title="${t('delete')}">🗑️</button>
+          </div>
         </div>
       `).join('')}
     </div>
@@ -12227,6 +12984,71 @@ function manageLeaveTypes() {
     </div>
   `;
   openModal();
+}
+
+function openEditLeaveTypeModal(id) {
+  const lt = (DB.leaveTypes || []).find(x => x.id === id);
+  if (!lt) return;
+  const isKm = currentLang === 'km';
+  document.getElementById('modalContainer').classList.add('modal-md');
+  document.getElementById('modalContainer').classList.remove('modal-xl', 'modal-lg');
+  document.getElementById('modalTitle').textContent = `✏️ ${isKm ? 'កែសម្រួលប្រភេទច្បាប់' : 'Edit Leave Type'}`;
+  document.getElementById('modalBody').innerHTML = `
+    <form onsubmit="saveEditedLeaveType(event, ${lt.id})" class="space-y-3">
+      <div>
+        <label class="text-sm font-medium">${isKm ? 'ឈ្មោះប្រភេទច្បាប់ (ខ្មែរ)' : 'Leave Type Name (Khmer)'} <span class="text-red-500">*</span></label>
+        <input id="elt_name_km" class="input" required value="${escapeHtml(lt.name_km || lt.name || '')}">
+      </div>
+      <div>
+        <label class="text-sm font-medium">${isKm ? 'ឈ្មោះជាភាសាអង់គ្លេស' : 'Leave Type Name (English)'}</label>
+        <input id="elt_name_en" class="input" value="${escapeHtml(lt.name_en || lt.name || '')}">
+      </div>
+      <div class="grid grid-cols-2 gap-3">
+        <div>
+          <label class="text-sm font-medium">${t('code')} <span class="text-red-500">*</span></label>
+          <input id="elt_code" class="input font-mono uppercase" required value="${escapeHtml(lt.code || '')}">
+        </div>
+        <div>
+          <label class="text-sm font-medium">${t('leaveMaxDays')} <span class="text-red-500">*</span></label>
+          <input id="elt_max_days" type="number" min="0" class="input" required value="${Number(lt.max_days) || 0}">
+        </div>
+      </div>
+      <label class="flex items-center gap-2 text-sm cursor-pointer pt-1">
+        <input id="elt_is_paid" type="checkbox" ${lt.is_paid ? 'checked' : ''} class="w-4 h-4">
+        <span>${t('leavePaid')}</span>
+      </label>
+      <div class="flex justify-end gap-2 pt-3 border-t">
+        <button type="button" onclick="manageLeaveTypes()" class="btn btn-secondary">${t('cancel')}</button>
+        <button type="submit" class="btn btn-primary">💾 ${t('save')}</button>
+      </div>
+    </form>
+  `;
+  openModal();
+}
+
+function saveEditedLeaveType(e, id) {
+  e.preventDefault();
+  const lt = (DB.leaveTypes || []).find(x => x.id === id);
+  if (!lt) return;
+  const nameKm = (document.getElementById('elt_name_km')?.value || '').trim();
+  const nameEn = (document.getElementById('elt_name_en')?.value || '').trim() || nameKm;
+  const code = (document.getElementById('elt_code')?.value || '').trim().toUpperCase();
+  const maxDays = Math.max(0, +document.getElementById('elt_max_days')?.value || 0);
+  const isPaid = !!document.getElementById('elt_is_paid')?.checked;
+  if (!nameKm || !code) return toast('❌ ' + t('fillRequired'), 'error');
+  lt.name_km = nameKm;
+  lt.name_en = nameEn;
+  lt.name = nameEn;
+  lt.code = code;
+  lt.max_days = maxDays;
+  lt.is_paid = isPaid;
+  logAudit(currentUser?.id, 'EDIT_LEAVE_TYPE', 'leave', id, 'Updated leave type ' + nameEn);
+  saveDB();
+  if (document.getElementById('leaveTabPanel-requests') || document.getElementById('leaveTabPanel-balance')) {
+    renderLeave();
+  }
+  manageLeaveTypes();
+  toast('✅ ' + t('updatedMsg'));
 }
 
 function addLeaveType() {
@@ -12250,6 +13072,7 @@ function addLeaveType() {
   });
   logAudit(currentUser.id, 'CREATE_LEAVE_TYPE', 'leave', null, 'Created ' + nameEn);
   saveDB();
+  if (document.getElementById('leaveTabPanel-requests') || document.getElementById('leaveTabPanel-balance')) renderLeave();
   manageLeaveTypes();
   toast('✅ ' + t('addedMsg'));
 }
@@ -12261,8 +13084,39 @@ function deleteLeaveType(id) {
   DB.leaveTypes = DB.leaveTypes.filter(x => x.id !== id);
   logAudit(currentUser.id, 'DELETE_LEAVE_TYPE', 'leave', id, 'Deleted ' + lt.name);
   saveDB();
+  if (document.getElementById('leaveTabPanel-requests') || document.getElementById('leaveTabPanel-balance')) renderLeave();
   manageLeaveTypes();
   toast('🗑️ ' + t('deletedMsg'));
+}
+
+function updateLeaveModalBalancePreview() {
+  const box = document.getElementById('l_balance_preview');
+  if (!box) return;
+  const isKm = currentLang === 'km';
+  const empId = Number(document.getElementById('l_emp')?.value || 0);
+  const typeId = Number(document.getElementById('l_type')?.value || 0);
+  const start = document.getElementById('l_start')?.value || '';
+  const end = document.getElementById('l_end')?.value || '';
+  const year = start ? start.slice(0, 4) : String(new Date().getFullYear());
+  const bal = getSingleEmployeeLeaveBalance(empId, typeId, year);
+  let reqDays = 0;
+  if (start && end && new Date(end) >= new Date(start)) {
+    reqDays = Math.ceil((new Date(end) - new Date(start)) / (1000 * 60 * 60 * 24)) + 1;
+  }
+  const afterLeft = bal.remaining - reqDays;
+  const cls = afterLeft < 0 ? 'leave-bal-zero' : afterLeft <= 2 ? 'leave-bal-low' : 'leave-bal-ok';
+  box.innerHTML = `
+    <div class="p-3 rounded-lg border bg-slate-50 text-xs flex flex-wrap items-center justify-between gap-2">
+      <div>
+        <div class="font-semibold text-slate-700">${escapeHtml(bal.leaveType ? locName(bal.leaveType) : '-')} (${year})</div>
+        <div class="text-slate-600 mt-0.5">${isKm ? 'ឈប់រួច' : 'Used'}: <b>${bal.used}</b> / ${bal.quota} ${isKm ? 'ថ្ងៃ' : 'd'} · ${isKm ? 'កំពុងរង់ចាំ' : 'Pending'}: <b>${bal.pending}</b></div>
+      </div>
+      <div class="text-right">
+        <span class="leave-bal-pill ${cls}">${isKm ? 'នៅសល់បច្ចុប្បន្ន' : 'Current Left'}: ${bal.remaining}d</span>
+        ${reqDays > 0 ? `<div class="mt-1 font-semibold ${afterLeft < 0 ? 'text-red-600' : 'text-slate-700'}">${isKm ? `សុំ ${reqDays} ថ្ងៃ → សល់ ${afterLeft} ថ្ងៃ` : `Request ${reqDays}d → ${afterLeft}d left`}</div>` : ''}
+      </div>
+    </div>
+  `;
 }
 
 function openLeaveModal() {
@@ -12272,14 +13126,15 @@ function openLeaveModal() {
   document.getElementById('modalBody').innerHTML = `
     <div class="space-y-4">
       <div><label class="text-sm font-medium">${t('employee')}</label>
-        <select id="l_emp" class="input">${DB.employees.map(e => `<option value="${e.id}">${escapeHtml(e.full_name)}</option>`).join('')}</select>
+        <select id="l_emp" class="input" onchange="updateLeaveModalBalancePreview()">${DB.employees.map(e => `<option value="${e.id}">${escapeHtml(e.full_name)}</option>`).join('')}</select>
       </div>
       <div><label class="text-sm font-medium">${t('leaveType')}</label>
-        <select id="l_type" class="input">${DB.leaveTypes.map(lt => `<option value="${lt.id}">${escapeHtml(locName(lt))}</option>`).join('')}</select>
+        <select id="l_type" class="input" onchange="updateLeaveModalBalancePreview()">${DB.leaveTypes.map(lt => `<option value="${lt.id}">${escapeHtml(locName(lt))} (${lt.max_days}d)</option>`).join('')}</select>
       </div>
+      <div id="l_balance_preview"></div>
       <div class="grid grid-cols-2 gap-4">
-        <div><label class="text-sm font-medium">${t('leaveStart')}</label><input id="l_start" type="date" class="input"></div>
-        <div><label class="text-sm font-medium">${t('leaveEnd')}</label><input id="l_end" type="date" class="input"></div>
+        <div><label class="text-sm font-medium">${t('leaveStart')}</label><input id="l_start" type="date" class="input" onchange="updateLeaveModalBalancePreview()"></div>
+        <div><label class="text-sm font-medium">${t('leaveEnd')}</label><input id="l_end" type="date" class="input" onchange="updateLeaveModalBalancePreview()"></div>
       </div>
       <div><label class="text-sm font-medium">${t('leaveReason')}</label><textarea id="l_reason" rows="3" class="input"></textarea></div>
       <div class="flex justify-end gap-2 pt-4 border-t">
@@ -12289,6 +13144,7 @@ function openLeaveModal() {
     </div>
   `;
   openModal();
+  updateLeaveModalBalancePreview();
 }
 
 function saveLeave() {
@@ -13463,14 +14319,15 @@ function exportPayrollPDF() {
   toast('📕 PDF downloaded');
 }
 function renderDocuments() {
+  const allCats = getAllDocCategories();
   const docsByCategory = {};
-  DOC_CATEGORIES.forEach(cat => {
+  allCats.forEach(cat => {
     docsByCategory[cat.code] = DB.documents.filter(d => getDocCategory(d.category).code === cat.code);
   });
 
   const stats = {
     total: DB.documents.length,
-    categories: DOC_CATEGORIES.length,
+    categories: allCats.length,
     recent: DB.documents.filter(d => {
       const uploaded = new Date(d.created_at);
       const dayAgo = new Date();
@@ -13479,11 +14336,12 @@ function renderDocuments() {
     }).length
   };
 
-  const docWord = currentLang === 'km' ? 'ឯកសារ' : 'files';
-  const totalDocsLabel = currentLang === 'km' ? 'ឯកសារសរុប' : 'Total Documents';
-  const catCountLabel = currentLang === 'km' ? 'ប្រភេទ' : 'Categories';
-  const recentLabel = currentLang === 'km' ? 'ថ្មីៗ (7 ថ្ងៃ)' : 'Recent (7 days)';
-  const dropHint = currentLang === 'km' ? 'ចុច ឬ អូសឯកសារទម្លាក់ទីនេះ' : 'Click or drag & drop files here';
+  const isKm = currentLang === 'km';
+  const docWord = isKm ? 'ឯកសារ' : 'files';
+  const totalDocsLabel = isKm ? 'ឯកសារសរុប' : 'Total Documents';
+  const catCountLabel = isKm ? 'ប្រភេទ' : 'Categories';
+  const recentLabel = isKm ? 'ថ្មីៗ (7 ថ្ងៃ)' : 'Recent (7 days)';
+  const dropHint = isKm ? 'ចុច ឬ អូសឯកសារទម្លាក់ទីនេះ' : 'Click or drag & drop files here';
 
   document.getElementById('pageContent').innerHTML = `
     <div class="card">
@@ -13493,6 +14351,7 @@ function renderDocuments() {
           <p class="text-xs text-slate-500 mt-1">${t('pageDocumentsSub')}</p>
         </div>
         <div class="flex gap-2 flex-wrap">
+          <button onclick="openAddDocCategoryModal()" class="btn btn-primary">➕ ${isKm ? 'បន្ថែមឈ្មោះ/ប្រភេទឯកសារថ្មី' : 'Add Document Type'}</button>
           <button onclick="exportDocumentsExcel()" class="btn btn-secondary">${t('excelBtn')}</button>
           <button onclick="exportDocumentsPDF2()" class="btn btn-secondary">${t('pdfBtn')}</button>
         </div>
@@ -13514,7 +14373,7 @@ function renderDocuments() {
       </div>
 
       <div class="space-y-6">
-        ${DOC_CATEGORIES.map(cat => {
+        ${allCats.map(cat => {
           const docs = docsByCategory[cat.code] || [];
           const catColor = cat.color || '#64748b';
           const catIcon = cat.icon || '📄';
@@ -13526,27 +14385,34 @@ function renderDocuments() {
                     ${catIcon}
                   </div>
                   <div>
-                    <h4 class="font-bold text-sm">${escapeHtml(locName(cat))}</h4>
+                    <div class="flex items-center gap-2">
+                      <h4 class="font-bold text-sm">${escapeHtml(locName(cat))}</h4>
+                      ${cat.isCustom ? `<span class="badge badge-blue text-[10px]">${isKm ? 'បន្ថែមថ្មី' : 'Custom'}</span>` : ''}
+                    </div>
                     <div class="text-xs text-slate-500">${docs.length} ${docWord}</div>
                   </div>
                 </div>
 
-                <label class="btn btn-primary btn-sm cursor-pointer">
-                  📤 ${t('upload')}
-                  <input type="file" multiple class="hidden"
-                    accept=".pdf,.doc,.docx,.jpg,.jpeg,.png,.xlsx,.xls"
-                    onchange="uploadDocumentByCategory(this, '${cat.code}')">
-                </label>
+                <div class="flex items-center gap-1.5 flex-wrap">
+                  <button type="button" onclick="openEditDocCategoryModal('${escapeHtml(cat.code)}')" class="btn btn-secondary btn-sm text-amber-700" title="${isKm ? 'កែឈ្មោះប្រភេទឯកសារ' : 'Edit Category Label'}">✏️ ${isKm ? 'កែឈ្មោះ' : 'Edit'}</button>
+                  ${cat.isCustom ? `<button type="button" onclick="deleteCustomDocCategory('${escapeHtml(cat.code)}')" class="btn btn-secondary btn-sm text-red-600" title="${escapeHtml(t('delete'))}">🗑️</button>` : ''}
+                  <label class="btn btn-primary btn-sm cursor-pointer">
+                    📤 ${t('upload')}
+                    <input type="file" multiple class="hidden"
+                      accept=".pdf,.doc,.docx,.jpg,.jpeg,.png,.xlsx,.xls"
+                      onchange="uploadDocumentByCategory(this, '${escapeHtml(cat.code)}')">
+                  </label>
+                </div>
               </div>
 
               <div class="file-drop mb-3"
                 ondragover="event.preventDefault(); this.classList.add('dragover')"
                 ondragleave="this.classList.remove('dragover')"
-                ondrop="handleDocDropByCategory(event, '${cat.code}')"
+                ondrop="handleDocDropByCategory(event, '${escapeHtml(cat.code)}')"
                 onclick="this.querySelector('input').click()">
                 <input type="file" multiple class="hidden"
                   accept=".pdf,.doc,.docx,.jpg,.jpeg,.png,.xlsx,.xls"
-                  onchange="uploadDocumentByCategory(this, '${cat.code}')">
+                  onchange="uploadDocumentByCategory(this, '${escapeHtml(cat.code)}')">
                 <div class="text-3xl mb-1">${catIcon}</div>
                 <p class="text-xs text-slate-500">${dropHint}</p>
               </div>
@@ -13565,9 +14431,12 @@ function renderDocuments() {
                           <div class="font-medium text-xs truncate" title="${escapeHtml(d.title || d.file_name)}">
                             ${escapeHtml(d.title || d.file_name || 'Untitled')}
                           </div>
-                          <div class="text-xs text-slate-500 mt-0.5">${escapeHtml(d.size || '')}${empObj ? ' · 👤 ' + escapeHtml(empObj.full_name) : ''}</div>
+                          <div class="text-xs text-slate-500 mt-0.5 truncate">${escapeHtml(d.size || '')}${empObj ? ' · 👤 ' + escapeHtml(empObj.full_name) : ''}${d.notes ? ' · ' + escapeHtml(d.notes) : ''}</div>
                         </div>
-                        <div class="flex gap-1">
+                        <div class="flex gap-1 items-center flex-shrink-0">
+                          <button onclick="openEditDocumentModal(${d.id})"
+                            class="text-amber-700 bg-amber-50 hover:bg-amber-100 border border-amber-200 px-2 py-1 rounded text-xs font-medium whitespace-nowrap"
+                            title="${isKm ? 'កែឈ្មោះឯកសារ' : 'Rename / Edit'}">✏️ ${isKm ? 'កែ' : 'Edit'}</button>
                           <button onclick="previewDocument(${d.id})"
                             class="text-blue-600 hover:bg-blue-50 px-2 py-1 rounded text-xs"
                             title="${escapeHtml(t('preview'))}">👁️</button>
@@ -13593,6 +14462,206 @@ function renderDocuments() {
       </div>
     </div>
   `;
+}
+
+function openAddDocCategoryModal() {
+  const isKm = currentLang === 'km';
+  document.getElementById('modalContainer').classList.add('modal-md');
+  document.getElementById('modalContainer').classList.remove('modal-xl', 'modal-lg');
+  document.getElementById('modalTitle').textContent = isKm ? '➕ បន្ថែមឈ្មោះ/ប្រភេទឯកសារថ្មី' : '➕ Add New Document Category';
+  document.getElementById('modalBody').innerHTML = `
+    <div class="space-y-4">
+      <div>
+        <label class="text-sm font-medium">${isKm ? 'ឈ្មោះឯកសារ/ប្រភេទ (ខ្មែរ)' : 'Category Name (Khmer)'} <span class="text-red-500">*</span></label>
+        <input id="dc_name_km" class="input" placeholder="${isKm ? 'ឧ. លិខិតធានា, ឯកសាររថយន្ត, បង្កាន់ដៃ...' : 'e.g. Warranty Letter, Vehicle Paper...'}">
+      </div>
+      <div>
+        <label class="text-sm font-medium">${isKm ? 'ឈ្មោះជាភាសាអង់គ្លេស' : 'Category Name (English)'}</label>
+        <input id="dc_name_en" class="input" placeholder="e.g. Vehicle Registration">
+      </div>
+      <div class="grid grid-cols-2 gap-3">
+        <div>
+          <label class="text-sm font-medium">${isKm ? 'រូបតំណាង (Icon)' : 'Icon'}</label>
+          <select id="dc_icon" class="input">
+            <option value="📄">📄 Document</option>
+            <option value="📁">📁 Folder</option>
+            <option value="📋">📋 Clipboard</option>
+            <option value="🧾">🧾 Receipt</option>
+            <option value="🪪">🪪 Card / ID</option>
+            <option value="🚚">🚚 Vehicle</option>
+            <option value="🛡️">🛡️ Insurance</option>
+            <option value="⚖️">⚖️ Legal</option>
+          </select>
+        </div>
+        <div>
+          <label class="text-sm font-medium">${isKm ? 'ពណ៌' : 'Color'}</label>
+          <input id="dc_color" type="color" class="input h-10 p-1" value="#2563eb">
+        </div>
+      </div>
+      <div class="flex justify-end gap-2 pt-3 border-t">
+        <button type="button" onclick="closeModal()" class="btn btn-secondary">${t('cancel')}</button>
+        <button type="button" onclick="saveCustomDocCategory()" class="btn btn-primary">💾 ${t('save')}</button>
+      </div>
+    </div>
+  `;
+  openModal();
+}
+
+function saveCustomDocCategory() {
+  const isKm = currentLang === 'km';
+  const nameKm = (document.getElementById('dc_name_km')?.value || '').trim();
+  const nameEn = (document.getElementById('dc_name_en')?.value || '').trim() || nameKm;
+  const icon = document.getElementById('dc_icon')?.value || '📄';
+  const color = document.getElementById('dc_color')?.value || '#2563eb';
+  if (!nameKm) return toast('❌ ' + t('fillRequired'), 'error');
+  if (!Array.isArray(DB.customDocCategories)) DB.customDocCategories = [];
+  const slug = 'custom_' + Date.now();
+  DB.customDocCategories.push({ code: slug, name: nameEn, name_km: nameKm, name_en: nameEn, icon, color, isCustom: true });
+  logAudit(currentUser?.id, 'CREATE_DOC_CATEGORY', 'document', null, 'Added doc category: ' + nameKm);
+  saveDB();
+  closeModal();
+  renderDocuments();
+  toast(isKm ? `✅ បានបន្ថែមប្រភេទ "${nameKm}"` : `✅ Added "${nameEn}"`);
+}
+
+function openEditDocCategoryModal(code) {
+  const cat = getAllDocCategories().find(c => c.code === code);
+  if (!cat) return;
+  const isKm = currentLang === 'km';
+  document.getElementById('modalContainer').classList.add('modal-md');
+  document.getElementById('modalContainer').classList.remove('modal-xl', 'modal-lg');
+  document.getElementById('modalTitle').textContent = isKm ? '✏️ កែសម្រួលឈ្មោះ/ប្រភេទឯកសារ' : '✏️ Edit Document Category Label';
+  const icons = ['📄', '📁', '📋', '🧾', '🪪', '🚚', '🛡️', '⚖️', '📎', '📝'];
+  document.getElementById('modalBody').innerHTML = `
+    <form onsubmit="saveEditedDocCategory(event, '${escapeHtml(cat.code)}')" class="space-y-4">
+      <div>
+        <label class="text-sm font-medium">${isKm ? 'ឈ្មោះឯកសារ/ប្រភេទ (ខ្មែរ)' : 'Label (Khmer)'} <span class="text-red-500">*</span></label>
+        <input id="edc_name_km" class="input" required value="${escapeHtml(cat.name_km || cat.name || '')}">
+      </div>
+      <div>
+        <label class="text-sm font-medium">${isKm ? 'ឈ្មោះជាភាសាអង់គ្លេស' : 'Label (English)'}</label>
+        <input id="edc_name_en" class="input" value="${escapeHtml(cat.name_en || cat.name || '')}">
+      </div>
+      <div class="grid grid-cols-2 gap-3">
+        <div>
+          <label class="text-sm font-medium">${isKm ? 'រូបតំណាង (Icon)' : 'Icon'}</label>
+          <select id="edc_icon" class="input">
+            ${icons.map(ic => `<option value="${ic}" ${cat.icon === ic ? 'selected' : ''}>${ic}</option>`).join('')}
+          </select>
+        </div>
+        <div>
+          <label class="text-sm font-medium">${isKm ? 'ពណ៌' : 'Color'}</label>
+          <input id="edc_color" type="color" class="input h-10 p-1" value="${escapeHtml(cat.color || '#2563eb')}">
+        </div>
+      </div>
+      <div class="flex justify-end gap-2 pt-3 border-t">
+        <button type="button" onclick="closeModal()" class="btn btn-secondary">${t('cancel')}</button>
+        <button type="submit" class="btn btn-primary">💾 ${t('save')}</button>
+      </div>
+    </form>
+  `;
+  openModal();
+}
+
+function saveEditedDocCategory(e, code) {
+  e.preventDefault();
+  const isKm = currentLang === 'km';
+  const nameKm = (document.getElementById('edc_name_km')?.value || '').trim();
+  const nameEn = (document.getElementById('edc_name_en')?.value || '').trim() || nameKm;
+  const icon = document.getElementById('edc_icon')?.value || '📄';
+  const color = document.getElementById('edc_color')?.value || '#2563eb';
+  if (!nameKm) return toast('❌ ' + t('fillRequired'), 'error');
+  const customCat = (DB.customDocCategories || []).find(c => c.code === code);
+  if (customCat) {
+    customCat.name_km = nameKm;
+    customCat.name_en = nameEn;
+    customCat.name = nameEn;
+    customCat.icon = icon;
+    customCat.color = color;
+  } else {
+    if (!DB.docCategoryOverrides || typeof DB.docCategoryOverrides !== 'object') DB.docCategoryOverrides = {};
+    DB.docCategoryOverrides[code] = { name_km: nameKm, name_en: nameEn, name: nameEn, icon, color };
+  }
+  logAudit(currentUser?.id, 'EDIT_DOC_CATEGORY', 'document', null, 'Edited doc category: ' + nameKm);
+  saveDB();
+  closeModal();
+  renderDocuments();
+  toast(isKm ? `✅ បានកែឈ្មោះប្រភេទ "${nameKm}"` : `✅ Updated "${nameEn}"`);
+}
+
+function deleteCustomDocCategory(code) {
+  const isKm = currentLang === 'km';
+  const cat = (DB.customDocCategories || []).find(c => c.code === code);
+  if (!cat) return;
+  if (!confirm(isKm ? `លុបប្រភេទ "${locName(cat)}"? (ឯកសារខាងក្នុងនឹងផ្លាស់ទៅ "ផ្សេងៗ")` : `Delete "${locName(cat)}"? (Files will move to Other)`)) return;
+  (DB.documents || []).forEach(d => { if (d.category === code) d.category = 'other'; });
+  DB.customDocCategories = DB.customDocCategories.filter(c => c.code !== code);
+  saveDB();
+  renderDocuments();
+  toast('🗑️ ' + t('deletedMsg'));
+}
+
+function openEditDocumentModal(id) {
+  const d = (DB.documents || []).find(x => x.id === id);
+  if (!d) return;
+  const isKm = currentLang === 'km';
+  document.getElementById('modalContainer').classList.add('modal-md');
+  document.getElementById('modalContainer').classList.remove('modal-xl', 'modal-lg');
+  document.getElementById('modalTitle').textContent = isKm ? '✏️ កែសម្រួលឈ្មោះឯកសារ' : '✏️ Rename / Edit Document';
+  document.getElementById('modalBody').innerHTML = `
+    <div class="space-y-4">
+      <div>
+        <label class="text-sm font-medium">${isKm ? 'ឈ្មោះឯកសារ' : 'Document Title'} <span class="text-red-500">*</span></label>
+        <input id="ed_title" class="input" value="${escapeHtml(d.title || '')}">
+      </div>
+      <div>
+        <label class="text-sm font-medium">${isKm ? 'ឈ្មោះ File (ពេលទាញយក)' : 'File Name (Download)'}</label>
+        <input id="ed_filename" class="input font-mono text-xs" value="${escapeHtml(d.file_name || '')}">
+      </div>
+      <div>
+        <label class="text-sm font-medium">${isKm ? 'ប្រភេទឯកសារ' : 'Category'}</label>
+        <select id="ed_category" class="input">${renderCatalogOptions(getAllDocCategories(), getDocCategory(d.category).code, true)}</select>
+      </div>
+      <div>
+        <label class="text-sm font-medium">${isKm ? 'ភ្ជាប់ជាមួយបុគ្គលិក (ស្រេចចិត្ត)' : 'Linked Employee (Optional)'}</label>
+        <select id="ed_emp" class="input">
+          <option value="">-- ${isKm ? 'គ្មាន' : 'None'} --</option>
+          ${(DB.employees || []).map(e => `<option value="${e.id}" ${d.employee_id === e.id ? 'selected' : ''}>${escapeHtml(e.employee_id || e.code)} - ${escapeHtml(e.full_name)}</option>`).join('')}
+        </select>
+      </div>
+      <div>
+        <label class="text-sm font-medium">${isKm ? 'កំណត់ចំណាំ' : 'Notes'}</label>
+        <textarea id="ed_notes" rows="2" class="input">${escapeHtml(d.notes || '')}</textarea>
+      </div>
+      <div class="flex justify-end gap-2 pt-3 border-t">
+        <button type="button" onclick="closeModal()" class="btn btn-secondary">${t('cancel')}</button>
+        <button type="button" onclick="saveEditedDocument(${d.id})" class="btn btn-primary">💾 ${t('save')}</button>
+      </div>
+    </div>
+  `;
+  openModal();
+}
+
+function saveEditedDocument(id) {
+  const d = (DB.documents || []).find(x => x.id === id);
+  if (!d) return;
+  const isKm = currentLang === 'km';
+  const title = (document.getElementById('ed_title')?.value || '').trim();
+  if (!title) return toast('❌ ' + t('fillRequired'), 'error');
+  const fileName = (document.getElementById('ed_filename')?.value || '').trim() || d.file_name || title;
+  const category = document.getElementById('ed_category')?.value || d.category;
+  const empVal = document.getElementById('ed_emp')?.value || '';
+  const notes = (document.getElementById('ed_notes')?.value || '').trim();
+  d.title = title;
+  d.file_name = fileName;
+  d.category = category;
+  d.employee_id = empVal ? Number(empVal) : null;
+  d.notes = notes;
+  logAudit(currentUser?.id, 'EDIT_DOCUMENT', 'document', id, `Renamed document to ${title}`);
+  saveDB();
+  closeModal();
+  renderDocuments();
+  toast(isKm ? '✅ បានកែសម្រួលឈ្មោះឯកសារ' : '✅ Document updated');
 }
 
 function uploadDocumentByCategory(input, category) {
@@ -13805,7 +14874,7 @@ function exportDocumentsPDF2() {
   }
 
   const docsByCategory = {};
-  DOC_CATEGORIES.forEach(cat => {
+  getAllDocCategories().forEach(cat => {
     docsByCategory[cat.code] = DB.documents.filter(d => getDocCategory(d.category).code === cat.code);
   });
   
@@ -13881,17 +14950,25 @@ function exportDocumentsPDF2() {
         
         table {
           width: 100%; border-collapse: collapse;
-          font-family: 'Siemreap', sans-serif; font-size: 10px;
+          font-family: 'Siemreap', sans-serif; font-size: 9.5px;
+          table-layout: auto;
         }
+        thead { display: table-header-group; }
+        thead tr { height: 28px; }
+        tbody tr { height: 24px; break-inside: avoid; page-break-inside: avoid; }
         th, td {
-          border: 1px solid #333; padding: 5px 8px;
-          text-align: center;
+          border: 1px solid #333; padding: 4px 6px;
+          text-align: center; vertical-align: middle;
+          white-space: nowrap;
+          height: 24px;
+          line-height: 1.3;
         }
         th {
           background: #f1f5f9; color: #1e293b;
-          font-family: 'Moul', serif; font-size: 10px;
+          font-family: 'Moul', serif; font-size: 9px;
+          height: 28px;
         }
-        td.name { text-align: left; }
+        td.name { text-align: center; }
         
         .footer {
           margin-top: 25px;
@@ -13957,7 +15034,7 @@ function exportDocumentsPDF2() {
       <div class="title">របាយការណ៍ឯកសារ</div>
       <div class="subtitle">Documents Report - សរុប ${DB.documents.length} ឯកសារ</div>
       
-      ${DOC_CATEGORIES.map(cat => {
+      ${getAllDocCategories().map(cat => {
         const docs = docsByCategory[cat.code] || [];
         if (!docs.length) return '';
 
@@ -13967,11 +15044,11 @@ function exportDocumentsPDF2() {
             <table>
               <thead>
                 <tr>
-                  <th style="width: 40px;">ល.រ</th>
-                  <th style="width: 80px;">កូដ</th>
+                  <th>ល.រ</th>
+                  <th>កូដ</th>
                   <th>ឈ្មោះឯកសារ</th>
-                  <th style="width: 80px;">ទំហំ</th>
-                  <th style="width: 90px;">កាលបរិច្ឆេទ</th>
+                  <th>ទំហំ</th>
+                  <th>កាលបរិច្ឆេទ</th>
                 </tr>
               </thead>
               <tbody>
@@ -14735,6 +15812,7 @@ function renderAssetIssues() {
   const damaged = DB.assetDamages || [];
   const disposals = DB.assetDisposals || [];
   const counts = DB.assetStockCounts || [];
+  const accidents = DB.accidentInvestigations || [];
   const activeIssues = issues.filter(i => i.status === 'active');
   const km = currentLang === 'km';
 
@@ -14763,12 +15841,13 @@ function renderAssetIssues() {
           <button onclick="openAssetRepairModal()" class="btn btn-secondary btn-sm">🔧 ${km ? 'ជួសជុល' : 'Repair'}</button>
           <button onclick="openAssetIncidentModal()" class="btn btn-danger btn-sm">⚠️ ${km ? 'បាត់/ខូច' : 'Lost/Damaged'}</button>
           <button onclick="openEmployeeDeductionModal()" class="btn btn-danger btn-sm">💸 ${km ? '+ កាត់លុយបាត់/ខូច' : '+ Salary Deduction'}</button>
+          <button onclick="openAccidentInvestigationModal()" class="btn btn-danger btn-sm">🚨 ${km ? '+ ស្រាវជ្រាវឧបទ្ទវហេតុ' : '+ Accident Investigation'}</button>
           <button onclick="openAssetDisposalModal()" class="btn btn-secondary btn-sm">🗑️ ${km ? 'បោះបង់' : 'Dispose'}</button>
           <button onclick="openStockCountModal()" class="btn btn-secondary btn-sm">🔢 ${km ? 'រាប់ស្តុក' : 'Stock Count'}</button>
         </div>
       </div>
 
-      <div class="grid grid-cols-2 md:grid-cols-6 gap-3 mb-4">
+      <div class="grid grid-cols-2 md:grid-cols-7 gap-3 mb-4">
         <div class="text-center p-3 bg-blue-50 rounded-lg">
           <div class="text-xl font-bold text-blue-600">${issues.length}</div>
           <div class="text-xs text-slate-500">${lblTotalIssued}</div>
@@ -14793,6 +15872,10 @@ function renderAssetIssues() {
           <div class="text-xl font-bold text-red-600">${lost.length + damaged.length}</div>
           <div class="text-xs text-slate-500">${km ? 'បាត់ / ខូច' : 'Lost/Dmg'}</div>
         </div>
+        <div class="text-center p-3 bg-rose-50 rounded-lg cursor-pointer hover:bg-rose-100 transition" onclick="switchIssueTab('accidents')">
+          <div class="text-xl font-bold text-rose-700">${accidents.length}</div>
+          <div class="text-xs text-slate-500">${km ? 'ឧបទ្ទវហេតុ' : 'Accidents'}</div>
+        </div>
       </div>
 
       <div class="flex gap-1.5 border-b mb-4 overflow-x-auto">
@@ -14802,6 +15885,7 @@ function renderAssetIssues() {
         <button onclick="switchIssueTab('repairs')" id="tab-repairs" class="tab-btn">🔧 ${km ? 'ជួសជុល' : 'Repairs'} (${repairs.length})</button>
         <button onclick="switchIssueTab('incidents')" id="tab-incidents" class="tab-btn">⚠️ ${km ? 'បាត់/ខូច' : 'Lost/Dmg'} (${lost.length + damaged.length})</button>
         <button onclick="switchIssueTab('deductions')" id="tab-deductions" class="tab-btn">💸 ${km ? 'កាត់លុយបាត់/ខូច' : 'Deductions'} (${(DB.employeeDeductions || []).length})</button>
+        <button onclick="switchIssueTab('accidents')" id="tab-accidents" class="tab-btn">🚨 ${km ? 'ស្រាវជ្រាវឧបទ្ទវហេតុ' : 'Accidents'} (${accidents.length})</button>
         <button onclick="switchIssueTab('disposals')" id="tab-disposals" class="tab-btn">🗑️ ${km ? 'បោះបង់' : 'Disposal'} (${disposals.length})</button>
         <button onclick="switchIssueTab('counts')" id="tab-counts" class="tab-btn">🔢 ${km ? 'រាប់ស្តុក' : 'Counts'} (${counts.length})</button>
       </div>
@@ -14831,6 +15915,8 @@ function renderAssetIssues() {
                   <td class="p-2 text-center">${i.status === 'active' ? `<span class="badge badge-green">${lblHolding}</span>` : `<span class="badge badge-gray">${lblReturned}</span>`}</td>
                   <td class="p-2 text-right whitespace-nowrap">
                     <button onclick="printAssetIssuePDF(${i.id})" class="btn btn-primary btn-sm mr-1" title="${km ? 'ព្រីនលិខិតប្រគល់' : 'Print Issue Slip'}">🖨️ ${km ? 'ព្រីន' : 'Print'}</button>
+                    <button onclick="openEditAssetIssueModal(${i.id})" class="btn btn-secondary btn-sm mr-1" title="${km ? 'កែប្រែ' : 'Edit'}">✏️ ${km ? 'កែ' : 'Edit'}</button>
+                    <button onclick="deleteAssetIssue(${i.id})" class="btn btn-secondary btn-sm text-red-600 mr-1" title="${km ? 'លុប' : 'Delete'}">🗑️ ${km ? 'លុប' : 'Delete'}</button>
                     ${i.status === 'active' ? `<button onclick="openReturnModal(${i.asset_id})" class="text-amber-600 hover:bg-amber-50 px-2 py-1 rounded text-xs">📥 ${t('assetReturn')}</button>` : ''}
                   </td>
                 </tr>
@@ -14856,7 +15942,9 @@ function renderAssetIssues() {
                   <td class="p-2 text-xs">${tr.transfer_date}</td>
                   <td class="p-2 text-xs">${escapeHtml(tr.reason || '-')}</td>
                   <td class="p-2 text-right whitespace-nowrap">
-                    <button onclick="printAssetTransferPDF(${tr.id})" class="btn btn-primary btn-sm" title="${km ? 'ព្រីនលិខិតផ្ទេរ' : 'Print Transfer Slip'}">🖨️ ${km ? 'ព្រីន' : 'Print'}</button>
+                    <button onclick="printAssetTransferPDF(${tr.id})" class="btn btn-primary btn-sm mr-1" title="${km ? 'ព្រីនលិខិតផ្ទេរ' : 'Print Transfer Slip'}">🖨️ ${km ? 'ព្រីន' : 'Print'}</button>
+                    <button onclick="openEditAssetTransferModal(${tr.id})" class="btn btn-secondary btn-sm mr-1" title="${km ? 'កែប្រែ' : 'Edit'}">✏️ ${km ? 'កែ' : 'Edit'}</button>
+                    <button onclick="deleteAssetTransfer(${tr.id})" class="btn btn-secondary btn-sm text-red-600" title="${km ? 'លុប' : 'Delete'}">🗑️ ${km ? 'លុប' : 'Delete'}</button>
                   </td>
                 </tr>
               `).join('') : `<tr><td colspan="7" class="text-center p-8 text-slate-400">${t('empNoData')}</td></tr>`}
@@ -14882,7 +15970,9 @@ function renderAssetIssues() {
                   <td class="p-2 text-xs text-red-600">${escapeHtml(r.missing_parts || '-')}</td>
                   <td class="p-2 text-xs text-red-600">${escapeHtml(r.damage || '-')}</td>
                   <td class="p-2 text-right whitespace-nowrap">
-                    <button onclick="printAssetReturnPDF(${r.id})" class="btn btn-primary btn-sm" title="${km ? 'ព្រីនលិខិតប្រគល់ត្រឡប់' : 'Print Return Slip'}">🖨️ ${km ? 'ព្រីន' : 'Print'}</button>
+                    <button onclick="printAssetReturnPDF(${r.id})" class="btn btn-primary btn-sm mr-1" title="${km ? 'ព្រីនលិខិតប្រគល់ត្រឡប់' : 'Print Return Slip'}">🖨️ ${km ? 'ព្រីន' : 'Print'}</button>
+                    <button onclick="openEditAssetReturnModal(${r.id})" class="btn btn-secondary btn-sm mr-1" title="${km ? 'កែប្រែ' : 'Edit'}">✏️ ${km ? 'កែ' : 'Edit'}</button>
+                    <button onclick="deleteAssetReturn(${r.id})" class="btn btn-secondary btn-sm text-red-600" title="${km ? 'លុប' : 'Delete'}">🗑️ ${km ? 'លុប' : 'Delete'}</button>
                   </td>
                 </tr>
               `).join('') : `<tr><td colspan="8" class="text-center p-8 text-slate-400">${t('empNoData')}</td></tr>`}
@@ -14907,7 +15997,12 @@ function renderAssetIssues() {
                   <td class="p-2 text-right font-mono-num">$${Number(m.cost || 0).toFixed(2)}</td>
                   <td class="p-2 text-xs">${m.repair_date || '-'}</td>
                   <td class="p-2 text-center"><span class="badge ${m.status === 'completed' ? 'badge-green' : 'badge-yellow'}">${m.status === 'completed' ? (km ? 'រួចរាល់' : 'Completed') : (km ? 'កំពុងជួសជុល' : 'In Repair')}</span></td>
-                  <td class="p-2 text-right">${m.status !== 'completed' ? `<button onclick="completeAssetRepair(${m.id})" class="btn btn-success btn-sm">✓ ${km ? 'បញ្ចប់' : 'Finish'}</button>` : ''}</td>
+                  <td class="p-2 text-right whitespace-nowrap">
+                    <button onclick="printAssetRepairPDF(${m.id})" class="btn btn-primary btn-sm mr-1" title="${km ? 'ព្រីន' : 'Print'}">🖨️ ${km ? 'ព្រីន' : 'Print'}</button>
+                    <button onclick="openEditAssetRepairModal(${m.id})" class="btn btn-secondary btn-sm mr-1" title="${km ? 'កែប្រែ' : 'Edit'}">✏️ ${km ? 'កែ' : 'Edit'}</button>
+                    <button onclick="deleteAssetRepair(${m.id})" class="btn btn-secondary btn-sm text-red-600 mr-1" title="${km ? 'លុប' : 'Delete'}">🗑️ ${km ? 'លុប' : 'Delete'}</button>
+                    ${m.status !== 'completed' ? `<button onclick="completeAssetRepair(${m.id})" class="btn btn-success btn-sm">✓ ${km ? 'បញ្ចប់' : 'Finish'}</button>` : ''}
+                  </td>
                 </tr>
               `).join('') : `<tr><td colspan="8" class="text-center p-8 text-slate-400">${t('empNoData')}</td></tr>`}
             </tbody>
@@ -14923,8 +16018,8 @@ function renderAssetIssues() {
             </thead>
             <tbody>
               ${(lost.length || damaged.length) ? [
-                ...lost.map(l => `<tr class="border-b hover:bg-slate-50"><td class="p-2"><span class="badge badge-red">${t('stLost')}</span></td><td class="p-2 font-mono text-xs">${escapeHtml(l.asset_code || '-')}</td><td class="p-2 font-medium">${escapeHtml(l.asset_name)}</td><td class="p-2 text-xs">${escapeHtml(l.employee_name || '-')}</td><td class="p-2 text-xs">${l.date_lost || '-'}</td><td class="p-2 text-right font-mono-num text-red-600">$${Number(l.cost || 0).toFixed(2)}</td><td class="p-2 text-xs">${escapeHtml(l.description || '-')}</td><td class="p-2 text-right"><button onclick="openEmployeeDeductionModal({employee_id:${l.employee_id||'null'},asset_id:${l.asset_id||'null'},type:'lost',cost:${Number(l.cost||0)},date:'${escapeHtml(l.date_lost||'')}'})" class="btn btn-danger btn-sm">💸 ${km ? 'កាត់លុយ' : 'Deduct'}</button></td></tr>`),
-                ...damaged.map(d => `<tr class="border-b hover:bg-slate-50"><td class="p-2"><span class="badge badge-yellow">${t('stDamaged')}</span></td><td class="p-2 font-mono text-xs">${escapeHtml(d.asset_code || '-')}</td><td class="p-2 font-medium">${escapeHtml(d.asset_name)}</td><td class="p-2 text-xs">${escapeHtml(d.user_name || '-')}</td><td class="p-2 text-xs">${d.damage_date || '-'}</td><td class="p-2 text-right font-mono-num text-orange-600">$${Number(d.repair_cost || 0).toFixed(2)}</td><td class="p-2 text-xs">${escapeHtml(d.description || '-')}</td><td class="p-2 text-right"><button onclick="openEmployeeDeductionModal({employee_id:${d.user_id||'null'},asset_id:${d.asset_id||'null'},type:'damaged',cost:${Number(d.repair_cost||0)},date:'${escapeHtml(d.damage_date||'')}'})" class="btn btn-danger btn-sm">💸 ${km ? 'កាត់លុយ' : 'Deduct'}</button></td></tr>`)
+                ...lost.map(l => `<tr class="border-b hover:bg-slate-50"><td class="p-2"><span class="badge badge-red">${t('stLost')}</span></td><td class="p-2 font-mono text-xs">${escapeHtml(l.asset_code || '-')}</td><td class="p-2 font-medium">${escapeHtml(l.asset_name)}</td><td class="p-2 text-xs">${escapeHtml(l.employee_name || '-')}</td><td class="p-2 text-xs">${l.date_lost || '-'}</td><td class="p-2 text-right font-mono-num text-red-600">$${Number(l.cost || 0).toFixed(2)}</td><td class="p-2 text-xs">${escapeHtml(l.description || '-')}</td><td class="p-2 text-right whitespace-nowrap"><button onclick="printAssetIncidentPDF('lost',${l.id})" class="btn btn-primary btn-sm mr-1" title="${km ? 'ព្រីន' : 'Print'}">🖨️ ${km ? 'ព្រីន' : 'Print'}</button><button onclick="openEditAssetIncidentModal('lost',${l.id})" class="btn btn-secondary btn-sm mr-1" title="${km ? 'កែប្រែ' : 'Edit'}">✏️ ${km ? 'កែ' : 'Edit'}</button><button onclick="deleteAssetIncident('lost',${l.id})" class="btn btn-secondary btn-sm text-red-600 mr-1" title="${km ? 'លុប' : 'Delete'}">🗑️ ${km ? 'លុប' : 'Delete'}</button><button onclick="openEmployeeDeductionModal({employee_id:${l.employee_id||'null'},asset_id:${l.asset_id||'null'},type:'lost',cost:${Number(l.cost||0)},date:'${escapeHtml(l.date_lost||'')}'})" class="btn btn-danger btn-sm">💸 ${km ? 'កាត់លុយ' : 'Deduct'}</button></td></tr>`),
+                ...damaged.map(d => `<tr class="border-b hover:bg-slate-50"><td class="p-2"><span class="badge badge-yellow">${t('stDamaged')}</span></td><td class="p-2 font-mono text-xs">${escapeHtml(d.asset_code || '-')}</td><td class="p-2 font-medium">${escapeHtml(d.asset_name)}</td><td class="p-2 text-xs">${escapeHtml(d.user_name || '-')}</td><td class="p-2 text-xs">${d.damage_date || '-'}</td><td class="p-2 text-right font-mono-num text-orange-600">$${Number(d.repair_cost || 0).toFixed(2)}</td><td class="p-2 text-xs">${escapeHtml(d.description || '-')}</td><td class="p-2 text-right whitespace-nowrap"><button onclick="printAssetIncidentPDF('damaged',${d.id})" class="btn btn-primary btn-sm mr-1" title="${km ? 'ព្រីន' : 'Print'}">🖨️ ${km ? 'ព្រីន' : 'Print'}</button><button onclick="openEditAssetIncidentModal('damaged',${d.id})" class="btn btn-secondary btn-sm mr-1" title="${km ? 'កែប្រែ' : 'Edit'}">✏️ ${km ? 'កែ' : 'Edit'}</button><button onclick="deleteAssetIncident('damaged',${d.id})" class="btn btn-secondary btn-sm text-red-600 mr-1" title="${km ? 'លុប' : 'Delete'}">🗑️ ${km ? 'លុប' : 'Delete'}</button><button onclick="openEmployeeDeductionModal({employee_id:${d.user_id||'null'},asset_id:${d.asset_id||'null'},type:'damaged',cost:${Number(d.repair_cost||0)},date:'${escapeHtml(d.damage_date||'')}'})" class="btn btn-danger btn-sm">💸 ${km ? 'កាត់លុយ' : 'Deduct'}</button></td></tr>`)
               ].join('') : `<tr><td colspan="8" class="text-center p-8 text-slate-400">${t('empNoData')}</td></tr>`}
             </tbody>
           </table>
@@ -14959,18 +16054,19 @@ function renderAssetIssues() {
                     <div class="font-medium">${escapeHtml(ded.asset_name)}</div>
                     <div class="text-xs ${ded.incident_type === 'lost' ? 'text-red-600' : 'text-orange-600'} font-semibold">${ded.incident_type === 'lost' ? (km ? 'បាត់បង់' : 'Lost') : (km ? 'ខូចខាត' : 'Damaged')} · ${ded.incident_date}</div>
                   </td>
-                  <td class="p-2 text-center font-mono-num text-xs">${ded.usage_months} ${km ? 'ខែ' : 'mo'}</td>
+                  <td class="p-2 text-center font-mono-num text-xs">${ded.calc_mode === 'flat_percent' ? `<span class="badge badge-gray">${km ? 'មិនគិតរយៈពេល' : 'Direct %'}</span>` : `${ded.usage_months} ${km ? 'ខែ' : 'mo'}`}</td>
                   <td class="p-2 text-right font-mono-num">$${Number(ded.original_price || 0).toFixed(2)}</td>
                   <td class="p-2 text-center font-mono-num font-bold text-red-600">${Number(ded.charge_percent || 0)}%</td>
                   <td class="p-2 text-right font-mono-num">
                     <div class="font-bold text-red-600">$${Number(ded.deduction_amount || 0).toFixed(2)}</div>
-                    <div class="text-[11px] text-slate-500">$${Number(ded.monthly_deduction || 0).toFixed(2)}/${km ? 'ខែ' : 'mo'} (${ded.installment_months}x)</div>
+                    <div class="text-[11px] text-slate-500">$${Number(ded.monthly_deduction || 0).toFixed(2)}/${km ? 'ខែ' : 'mo'}${ded.monthly_deduction_manual ? ` · ${km ? 'ដៃ' : 'Manual'}` : ` (${ded.installment_months}x)`}</div>
                   </td>
                   <td class="p-2 text-center"><span class="badge ${ded.status === 'settled' ? 'badge-green' : 'badge-yellow'}">${ded.status === 'settled' ? (km ? 'កាត់រួចរាល់' : 'Settled') : (km ? 'កំពុងកាត់' : 'Deducting')}</span></td>
                   <td class="p-2 text-right whitespace-nowrap">
-                    <button onclick="printEmployeeDeductionPDF(${ded.id})" class="btn btn-primary btn-sm" title="Print">🖨️ ${km ? 'ព្រីន' : 'Print'}</button>
-                    ${ded.status !== 'settled' ? `<button onclick="markEmployeeDeductionSettled(${ded.id})" class="btn btn-success btn-sm">✓</button>` : ''}
-                    <button onclick="deleteEmployeeDeduction(${ded.id})" class="btn btn-secondary btn-sm text-red-600">🗑️</button>
+                    <button onclick="printEmployeeDeductionPDF(${ded.id})" class="btn btn-primary btn-sm mr-1" title="${km ? 'ព្រីន' : 'Print'}">🖨️ ${km ? 'ព្រីន' : 'Print'}</button>
+                    <button onclick="openEditEmployeeDeductionModal(${ded.id})" class="btn btn-secondary btn-sm mr-1" title="${km ? 'កែប្រែ' : 'Edit'}">✏️ ${km ? 'កែ' : 'Edit'}</button>
+                    ${ded.status !== 'settled' ? `<button onclick="markEmployeeDeductionSettled(${ded.id})" class="btn btn-success btn-sm mr-1" title="${km ? 'កាត់រួចរាល់' : 'Mark Settled'}">✓</button>` : ''}
+                    <button onclick="deleteEmployeeDeduction(${ded.id})" class="btn btn-secondary btn-sm text-red-600" title="${km ? 'លុប' : 'Delete'}">🗑️ ${km ? 'លុប' : 'Delete'}</button>
                   </td>
                 </tr>
               `).join('') : `<tr><td colspan="9" class="text-center p-8 text-slate-400">${t('empNoData')}</td></tr>`}
@@ -14983,7 +16079,7 @@ function renderAssetIssues() {
         <div class="overflow-x-auto">
           <table class="w-full text-sm">
             <thead class="bg-slate-50 border-b-2">
-              <tr><th class="text-left p-2">${t('assetCode')}</th><th class="text-left p-2">${t('assetName')}</th><th class="text-right p-2">${t('assetPurchasePrice')}</th><th class="text-right p-2">${km ? 'តម្លៃបោះបង់ ($)' : 'Disposal ($)'}</th><th class="text-left p-2">${km ? 'វិធីសាស្ត្រ' : 'Method'}</th><th class="text-left p-2">${t('date')}</th><th class="text-left p-2">${t('leaveReason')}</th></tr>
+              <tr><th class="text-left p-2">${t('assetCode')}</th><th class="text-left p-2">${t('assetName')}</th><th class="text-right p-2">${t('assetPurchasePrice')}</th><th class="text-right p-2">${km ? 'តម្លៃបោះបង់ ($)' : 'Disposal ($)'}</th><th class="text-left p-2">${km ? 'វិធីសាស្ត្រ' : 'Method'}</th><th class="text-left p-2">${t('date')}</th><th class="text-left p-2">${t('leaveReason')}</th><th class="text-right p-2">${t('actions')}</th></tr>
             </thead>
             <tbody>
               ${disposals.length ? disposals.slice().reverse().map(d => `
@@ -14995,8 +16091,13 @@ function renderAssetIssues() {
                   <td class="p-2 text-xs">${escapeHtml(d.disposal_method || '-')}</td>
                   <td class="p-2 text-xs">${d.disposal_date || '-'}</td>
                   <td class="p-2 text-xs">${escapeHtml(d.reason || '-')}</td>
+                  <td class="p-2 text-right whitespace-nowrap">
+                    <button onclick="printAssetDisposalPDF(${d.id})" class="btn btn-primary btn-sm mr-1" title="${km ? 'ព្រីន' : 'Print'}">🖨️ ${km ? 'ព្រីន' : 'Print'}</button>
+                    <button onclick="openEditAssetDisposalModal(${d.id})" class="btn btn-secondary btn-sm mr-1" title="${km ? 'កែប្រែ' : 'Edit'}">✏️ ${km ? 'កែ' : 'Edit'}</button>
+                    <button onclick="deleteAssetDisposal(${d.id})" class="btn btn-secondary btn-sm text-red-600" title="${km ? 'លុប' : 'Delete'}">🗑️ ${km ? 'លុប' : 'Delete'}</button>
+                  </td>
                 </tr>
-              `).join('') : `<tr><td colspan="7" class="text-center p-8 text-slate-400">${t('empNoData')}</td></tr>`}
+              `).join('') : `<tr><td colspan="8" class="text-center p-8 text-slate-400">${t('empNoData')}</td></tr>`}
             </tbody>
           </table>
         </div>
@@ -15006,7 +16107,7 @@ function renderAssetIssues() {
         <div class="overflow-x-auto">
           <table class="w-full text-sm">
             <thead class="bg-slate-50 border-b-2">
-              <tr><th class="text-left p-2">${t('code')}</th><th class="text-left p-2">${t('name')}</th><th class="text-right p-2">System</th><th class="text-right p-2">Physical</th><th class="text-right p-2">Variance</th><th class="text-left p-2">${t('date')}</th><th class="text-left p-2">${t('leaveReason')}</th></tr>
+              <tr><th class="text-left p-2">${t('code')}</th><th class="text-left p-2">${t('name')}</th><th class="text-right p-2">System</th><th class="text-right p-2">Physical</th><th class="text-right p-2">Variance</th><th class="text-left p-2">${t('date')}</th><th class="text-left p-2">${t('leaveReason')}</th><th class="text-right p-2">${t('actions')}</th></tr>
             </thead>
             <tbody>
               ${counts.length ? counts.slice().reverse().map(c => {
@@ -15020,22 +16121,88 @@ function renderAssetIssues() {
                     <td class="p-2 text-right font-bold font-mono-num ${v === 0 ? 'text-green-600' : 'text-red-600'}">${v > 0 ? '+' + v : v}</td>
                     <td class="p-2 text-xs">${c.count_date || '-'}</td>
                     <td class="p-2 text-xs">${escapeHtml(c.reason || '-')}</td>
+                    <td class="p-2 text-right whitespace-nowrap">
+                      <button onclick="printStockCountPDF(${c.id})" class="btn btn-primary btn-sm mr-1" title="${km ? 'ព្រីន' : 'Print'}">🖨️ ${km ? 'ព្រីន' : 'Print'}</button>
+                      <button onclick="openEditStockCountModal(${c.id})" class="btn btn-secondary btn-sm mr-1" title="${km ? 'កែប្រែ' : 'Edit'}">✏️ ${km ? 'កែ' : 'Edit'}</button>
+                      <button onclick="deleteStockCount(${c.id})" class="btn btn-secondary btn-sm text-red-600" title="${km ? 'លុប' : 'Delete'}">🗑️ ${km ? 'លុប' : 'Delete'}</button>
+                    </td>
                   </tr>
                 `;
-              }).join('') : `<tr><td colspan="7" class="text-center p-8 text-slate-400">${t('empNoData')}</td></tr>`}
+              }).join('') : `<tr><td colspan="8" class="text-center p-8 text-slate-400">${t('empNoData')}</td></tr>`}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div id="content-accidents" class="tab-content hidden">
+        <div class="flex flex-wrap justify-between items-center gap-2 mb-3">
+          <div class="text-xs text-slate-600">${km ? 'កត់ត្រាការសួរនាំភាគីពាក់ព័ន្ធទាំង ៧ (អ្នកបើកបរ, សាក្សីទី១-៣, សាមីខ្លួន, មេការឡាន និងផ្នែកពាក់ព័ន្ធ) ដើម្បីសន្និដ្ឋាន និងបោះពុម្ពរបាយការណ៍សង្ខេប' : 'Record interviews across all 7 parties for accurate root-cause conclusions & printable summary reports.'}</div>
+          <button onclick="openAccidentInvestigationModal()" class="btn btn-danger btn-sm">🚨 ${km ? '+ កត់ត្រាការស្រាវជ្រាវឧបទ្ទវហេតុ' : '+ New Investigation'}</button>
+        </div>
+        <div class="overflow-x-auto">
+          <table class="w-full text-sm">
+            <thead class="bg-slate-50 border-b-2">
+              <tr>
+                <th class="text-center p-2">${km ? 'ល.រ' : 'No.'}</th>
+                <th class="text-left p-2">${t('code')}</th>
+                <th class="text-left p-2">${km ? 'ថ្ងៃ/ទីតាំង' : 'Date / Location'}</th>
+                <th class="text-left p-2">${km ? 'រថយន្ត / សម្ភារៈ' : 'Vehicle / Asset'}</th>
+                <th class="text-left p-2">${km ? 'សាមីខ្លួន / អ្នកបើក' : 'Involved / Driver'}</th>
+                <th class="text-center p-2">${km ? 'ភាគីសួរនាំ' : 'Interviewed'}</th>
+                <th class="text-right p-2">${km ? 'ខូចខាត ($)' : 'Est. Loss ($)'}</th>
+                <th class="text-center p-2">${km ? 'ផែនការសង (ខែ)' : 'Repayment Plan'}</th>
+                <th class="text-center p-2">${t('status')}</th>
+                <th class="text-right p-2">${t('actions')}</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${accidents.length ? accidents.slice().reverse().map((acc, idx) => {
+                const ivCount = (acc.interviews || []).filter(iv => (iv.name || '').trim() || (iv.statement || '').trim()).length;
+                const sevBadge = acc.severity === 'severe' ? 'badge-red' : acc.severity === 'moderate' ? 'badge-yellow' : 'badge-blue';
+                const sevLbl = acc.severity === 'severe' ? (km ? 'ធ្ងន់ធ្ងរ' : 'Severe') : acc.severity === 'moderate' ? (km ? 'មធ្យម' : 'Moderate') : (km ? 'ស្រាល' : 'Minor');
+                const stBadge = acc.status === 'closed' ? 'badge-green' : acc.status === 'concluded' ? 'badge-blue' : 'badge-yellow';
+                const stLbl = acc.status === 'closed' ? (km ? 'បានបិទ' : 'Closed') : acc.status === 'concluded' ? (km ? 'បានសន្និដ្ឋាន' : 'Concluded') : (km ? 'កំពុងស្រាវជ្រាវ' : 'Investigating');
+                const driverName = (acc.interviews || []).find(iv => iv.role_key === 'driver_coworker')?.name || '';
+                const involvedName = (acc.interviews || []).find(iv => iv.role_key === 'involved_party')?.name || '';
+                const hasRepay = (+acc.repay_monthly > 0) || acc.repay_start_month || acc.repay_end_month;
+                const repayRange = (acc.repay_start_month || acc.repay_end_month)
+                  ? `${formatAccidentMonth(acc.repay_start_month)} → ${formatAccidentMonth(acc.repay_end_month)}`
+                  : '';
+                return `
+                  <tr class="border-b hover:bg-slate-50">
+                    <td class="p-2 text-center font-mono text-sm">${idx + 1}</td>
+                    <td class="p-2 font-mono text-sm font-bold text-rose-700">${escapeHtml(acc.code)}</td>
+                    <td class="p-2 text-sm"><div class="font-medium">${escapeHtml(acc.incident_date || '-')} ${escapeHtml(acc.incident_time || '')}</div><div class="text-slate-500 text-xs">${escapeHtml(acc.location || '-')}</div></td>
+                    <td class="p-2 text-sm"><div class="font-medium">${escapeHtml(acc.asset_name || acc.plate_no || '-')}</div><div class="text-slate-500 font-mono text-xs">${escapeHtml(acc.plate_no || acc.asset_code || '')}</div></td>
+                    <td class="p-2 text-sm"><div>${escapeHtml(involvedName || driverName || '-')}</div>${driverName && involvedName && driverName !== involvedName ? `<div class="text-slate-500 text-xs">${escapeHtml(driverName)}</div>` : ''}</td>
+                    <td class="p-2 text-center"><span class="badge badge-gray font-mono">${ivCount}/7</span></td>
+                    <td class="p-2 text-right font-mono-num"><div class="font-bold text-red-600 text-sm">$${Number(acc.estimated_cost || 0).toFixed(2)}</div><span class="badge ${sevBadge} text-[10px]">${sevLbl}</span></td>
+                    <td class="p-2 text-center text-sm">${hasRepay ? `<div class="font-bold text-emerald-700 font-mono-num">$${Number(acc.repay_monthly || 0).toFixed(2)}/${km ? 'ខែ' : 'mo'}</div>${repayRange ? `<div class="text-xs text-slate-600 font-mono mt-0.5">${escapeHtml(repayRange)}</div>` : ''}` : '<span class="text-slate-400">-</span>'}</td>
+                    <td class="p-2 text-center"><span class="badge ${stBadge}">${stLbl}</span></td>
+                    <td class="p-2 text-right whitespace-nowrap">
+                      <button onclick="printAccidentInvestigationPDF(${acc.id})" class="btn btn-primary btn-sm mr-1" title="${km ? 'ព្រីនរបាយការណ៍សង្ខេប' : 'Print Summary PDF'}">🖨️ ${km ? 'ព្រីន' : 'Print'}</button>
+                      <button onclick="viewAccidentInvestigation(${acc.id})" class="btn btn-secondary btn-sm mr-1" title="${km ? 'មើលលម្អិត' : 'View'}">👁️</button>
+                      <button onclick="openAccidentInvestigationModal(${acc.id})" class="btn btn-secondary btn-sm mr-1" title="${km ? 'កែប្រែ' : 'Edit'}">✏️ ${km ? 'កែ' : 'Edit'}</button>
+                      <button onclick="deleteAccidentInvestigation(${acc.id})" class="btn btn-secondary btn-sm text-red-600" title="${km ? 'លុប' : 'Delete'}">🗑️ ${km ? 'លុប' : 'Delete'}</button>
+                    </td>
+                  </tr>
+                `;
+              }).join('') : `<tr><td colspan="10" class="text-center p-8 text-slate-400">${t('empNoData')}</td></tr>`}
             </tbody>
           </table>
         </div>
       </div>
     </div>
   `;
+  switchIssueTab(window._activeIssueTab || 'issues');
 }
 
 function switchIssueTab(tab) {
+  window._activeIssueTab = tab || 'issues';
   document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
-  document.getElementById('tab-' + tab).classList.add('active');
+  document.getElementById('tab-' + window._activeIssueTab)?.classList.add('active');
   document.querySelectorAll('.tab-content').forEach(c => c.classList.add('hidden'));
-  document.getElementById('content-' + tab).classList.remove('hidden');
+  document.getElementById('content-' + window._activeIssueTab)?.classList.remove('hidden');
 }
 
 function exportIssueReportExcel() {
@@ -15160,18 +16327,19 @@ function exportIssueReportPDF2() {
           <table>
             <thead>
               <tr>
-                <th>កូដ</th><th>សម្ភារៈ</th><th>Asset ID</th><th>បុគ្គលិក</th>
-                <th>ផ្នែក</th><th>ថ្ងៃប្រគល់</th><th>ស្ថានភាព</th>
+                <th>ល.រ</th><th>កូដ</th><th style="text-align:left;">សម្ភារៈ</th><th>Asset ID</th><th style="text-align:left;">បុគ្គលិក</th>
+                <th style="text-align:left;">ផ្នែក</th><th>ថ្ងៃប្រគល់</th><th>ស្ថានភាព</th>
               </tr>
             </thead>
             <tbody>
-              ${issues.map(i => `
+              ${issues.map((i, idx) => `
                 <tr>
+                  <td style="text-align:center;">${idx + 1}</td>
                   <td>${escapeHtml(i.code)}</td>
-                  <td class="name">${escapeHtml(i.asset_name)}</td>
+                  <td class="name" style="text-align:left;">${escapeHtml(i.asset_name)}</td>
                   <td>${escapeHtml(i.asset_code)}</td>
-                  <td class="name">${escapeHtml(i.employee_name)}</td>
-                  <td>${escapeHtml(i.department_name || '')}</td>
+                  <td class="name" style="text-align:left;">${escapeHtml(i.employee_name)}</td>
+                  <td style="text-align:left;">${escapeHtml(i.department_name || '')}</td>
                   <td>${i.issue_date}</td>
                   <td>${i.status === 'active' ? 'កំពុងកាន់' : 'ប្រគល់ត្រឡប់'}</td>
                 </tr>
@@ -15187,18 +16355,19 @@ function exportIssueReportPDF2() {
           <table>
             <thead>
               <tr>
-                <th>កូដ</th><th>សម្ភារៈ</th><th>ពី</th><th>ទៅ</th><th>ថ្ងៃផ្ទេរ</th><th>មូលហេតុ</th>
+                <th>ល.រ</th><th>កូដ</th><th style="text-align:left;">សម្ភារៈ</th><th style="text-align:left;">ពី</th><th style="text-align:left;">ទៅ</th><th>ថ្ងៃផ្ទេរ</th><th style="text-align:left;">មូលហេតុ</th>
               </tr>
             </thead>
             <tbody>
-              ${transfers.map(t => `
+              ${transfers.map((t, idx) => `
                 <tr>
+                  <td style="text-align:center;">${idx + 1}</td>
                   <td>${escapeHtml(t.code)}</td>
-                  <td class="name">${escapeHtml(t.asset_name)}</td>
-                  <td class="name">${escapeHtml(t.from_employee_name || 'Warehouse')}</td>
-                  <td class="name">${escapeHtml(t.to_employee_name)}</td>
+                  <td class="name" style="text-align:left;">${escapeHtml(t.asset_name)}</td>
+                  <td class="name" style="text-align:left;">${escapeHtml(t.from_employee_name || 'Warehouse')}</td>
+                  <td class="name" style="text-align:left;">${escapeHtml(t.to_employee_name)}</td>
                   <td>${t.transfer_date}</td>
-                  <td>${escapeHtml(t.reason || '')}</td>
+                  <td style="text-align:left;">${escapeHtml(t.reason || '')}</td>
                 </tr>
               `).join('')}
             </tbody>
@@ -15212,18 +16381,19 @@ function exportIssueReportPDF2() {
           <table>
             <thead>
               <tr>
-                <th>កូដ</th><th>សម្ភារៈ</th><th>ពីបុគ្គលិក</th><th>ថ្ងៃប្រគល់ត្រឡប់</th><th>គ្រឿងខ្វះ</th><th>ការខូចខាត</th>
+                <th>ល.រ</th><th>កូដ</th><th style="text-align:left;">សម្ភារៈ</th><th style="text-align:left;">ពីបុគ្គលិក</th><th>ថ្ងៃប្រគល់ត្រឡប់</th><th style="text-align:left;">គ្រឿងខ្វះ</th><th style="text-align:left;">ការខូចខាត</th>
               </tr>
             </thead>
             <tbody>
-              ${returns.map(r => `
+              ${returns.map((r, idx) => `
                 <tr>
+                  <td style="text-align:center;">${idx + 1}</td>
                   <td>${escapeHtml(r.code)}</td>
-                  <td class="name">${escapeHtml(r.asset_name)}</td>
-                  <td class="name">${escapeHtml(r.employee_name || '')}</td>
+                  <td class="name" style="text-align:left;">${escapeHtml(r.asset_name)}</td>
+                  <td class="name" style="text-align:left;">${escapeHtml(r.employee_name || '')}</td>
                   <td>${r.return_date}</td>
-                  <td>${escapeHtml(r.missing_parts || '-')}</td>
-                  <td>${escapeHtml(r.damage || '-')}</td>
+                  <td style="text-align:left;">${escapeHtml(r.missing_parts || '-')}</td>
+                  <td style="text-align:left;">${escapeHtml(r.damage || '-')}</td>
                 </tr>
               `).join('')}
             </tbody>
@@ -15457,7 +16627,12 @@ function openAssetForm(id) {
     plate_no: a.specs?.plate_no ?? a.plate_no ?? '',
     chassis_no: a.specs?.chassis_no ?? a.chassis_no ?? '',
     engine_no: a.specs?.engine_no ?? a.engine_no ?? '',
-    vehicle_capacity: a.specs?.vehicle_capacity ?? a.vehicle_capacity ?? ''
+    vehicle_capacity: a.specs?.vehicle_capacity ?? a.vehicle_capacity ?? '',
+    color: a.specs?.color ?? a.color ?? '',
+    axle_count: a.specs?.axle_count ?? a.axle_count ?? '',
+    cylinder_count: a.specs?.cylinder_count ?? a.cylinder_count ?? '',
+    cylinder_size: a.specs?.cylinder_size ?? a.cylinder_size ?? '',
+    owner: a.specs?.owner ?? a.owner ?? ''
   };
 
   document.getElementById('modalBody').innerHTML = `
@@ -15691,11 +16866,11 @@ const ASSET_GROUP_SPECS_GUIDE = {
   'IT Equipment': { warrantyMonths: 24, recLocCode: 'WH-B', avgEstimate: 650, specsKm: 'Brand / Model / Serial No. / CPU-RAM-SSD / MAC Address', specsEn: 'Brand, Model, Serial No., CPU/RAM/SSD, MAC Address', inspectionKm: 'ពិនិត្យអេក្រង់ រន្ធសាក ថ្ម និងបញ្ជូលលេខ Serial ត្រឹមត្រូវ', inspectionEn: 'Inspect screen, ports, battery health & verify Serial No.' },
   'Office Equipment': { warrantyMonths: 12, recLocCode: 'HQ', avgEstimate: 180, specsKm: 'Brand / Model / សម្ភារៈ-ពណ៌ / ទំហំ និងគ្រឿងបន្លាស់', specsEn: 'Brand, Model, Material, Dimensions & Accessories', inspectionKm: 'ត្រួតពិនិត្យសោរ កង់ និងស្ថានភាពគ្រឿងផ្គុំ', inspectionEn: 'Check locks, joints, stability and accessories' },
   'Communication': { warrantyMonths: 12, recLocCode: 'HQ-OPS', avgEstimate: 220, specsKm: 'Brand / Model / IMEI-Serial / លេខស៊ីម និងបណ្តាញ', specsEn: 'Brand, Model, IMEI/Serial, SIM Number & Carrier', inspectionKm: 'សាកល្បងសំឡេង ការហៅចេញ-ចូល និងប្រព័ន្ធ GPS', inspectionEn: 'Test audio, call signal and battery life' },
-  'Truck & Tractor Head': { warrantyMonths: 24, recLocCode: 'HQ-LOG', avgEstimate: 45000, specsKm: 'ម៉ាក / ម៉ូដែល / ស្លាកលេខ / លេខតួ (VIN) / លេខម៉ាស៊ីន / ប្រេង', specsEn: 'Brand, Model, Plate No., VIN/Chassis, Engine No., Fuel', inspectionKm: 'ត្រួតពិនិត្យសំបកកង់ ហ្វ្រាំង ប្រព័ន្ធភ្លើង និងឯកសារច្បាប់', inspectionEn: 'Verify tires, brakes, lights and vehicle registration' },
-  'Truck Head': { warrantyMonths: 24, recLocCode: 'HQ-LOG', avgEstimate: 45000, specsKm: 'ម៉ាក / ម៉ូដែល / ស្លាកលេខ / លេខតួ (VIN) / លេខម៉ាស៊ីន / ប្រេង', specsEn: 'Brand, Model, Plate No., VIN/Chassis, Engine No., Fuel', inspectionKm: 'ត្រួតពិនិត្យសំបកកង់ ហ្វ្រាំង ប្រព័ន្ធភ្លើង និងឯកសារច្បាប់', inspectionEn: 'Verify tires, brakes, lights and vehicle registration' },
-  'Trailer & Chassis': { warrantyMonths: 24, recLocCode: 'HQ-LOG', avgEstimate: 12000, specsKm: 'ស្លាកលេខ / លេខតួ / ប្រវែង (20FT/40FT) / អ័ក្សកង់ / Twist Lock', specsEn: 'Plate No., Chassis No., Length (20FT/40FT), Axles, Twist Lock', inspectionKm: 'ពិនិត្យជើងទម្រ Landing Gear ខ្សែភ្លើង និងហ្វ្រាំងខ្យល់', inspectionEn: 'Check landing gear, twist locks and air brake lines' },
-  'Container Chassis': { warrantyMonths: 24, recLocCode: 'HQ-LOG', avgEstimate: 12000, specsKm: 'ស្លាកលេខ / លេខតួ / ប្រវែង (20FT/40FT) / អ័ក្សកង់ / Twist Lock', specsEn: 'Plate No., Chassis No., Length (20FT/40FT), Axles, Twist Lock', inspectionKm: 'ពិនិត្យជើងទម្រ Landing Gear ខ្សែភ្លើង និងហ្វ្រាំងខ្យល់', inspectionEn: 'Check landing gear, twist locks and air brake lines' },
-  'Heavy Equipment': { warrantyMonths: 24, recLocCode: 'HQ-LOG', avgEstimate: 35000, specsKm: 'Brand / Model / Serial / លេខតួ / សមត្ថភាពលើក (Ton) / ម៉ោងម៉ាស៊ីន', specsEn: 'Brand, Model, Serial, Chassis, Lifting Capacity, Engine Hours', inspectionKm: 'ពិនិត្យកម្រិតប្រេងធារាសាស្ត្រ និងសុវត្ថិភាពប្រតិបត្តិការ', inspectionEn: 'Inspect hydraulic pressure lines & safety alarms' },
+  'Truck & Tractor Head': { warrantyMonths: 24, recLocCode: 'HQ-LOG', avgEstimate: 45000, specsKm: 'ម៉ាក / ម៉ូដែល / ស្លាកលេខ / សាក់ស៊ី / លេខម៉ាស៊ីន / ពណ៌ / ចំនួនភ្លៅ / ចំនួនស៊ីឡាំង / ទំហំស៊ីឡាំង / ម្ចាស់កម្មសិទ្ធិ', specsEn: 'Brand, Model, Plate No., Chassis, Engine No., Color, Axles, Cylinders, Engine Size, Owner', inspectionKm: 'ត្រួតពិនិត្យសំបកកង់ ហ្វ្រាំង ប្រព័ន្ធភ្លើង និងឯកសារច្បាប់', inspectionEn: 'Verify tires, brakes, lights and vehicle registration' },
+  'Truck Head': { warrantyMonths: 24, recLocCode: 'HQ-LOG', avgEstimate: 45000, specsKm: 'ម៉ាក / ម៉ូដែល / ស្លាកលេខ / សាក់ស៊ី / លេខម៉ាស៊ីន / ពណ៌ / ចំនួនភ្លៅ / ចំនួនស៊ីឡាំង / ទំហំស៊ីឡាំង / ម្ចាស់កម្មសិទ្ធិ', specsEn: 'Brand, Model, Plate No., Chassis, Engine No., Color, Axles, Cylinders, Engine Size, Owner', inspectionKm: 'ត្រួតពិនិត្យសំបកកង់ ហ្វ្រាំង ប្រព័ន្ធភ្លើង និងឯកសារច្បាប់', inspectionEn: 'Verify tires, brakes, lights and vehicle registration' },
+  'Trailer & Chassis': { warrantyMonths: 24, recLocCode: 'HQ-LOG', avgEstimate: 12000, specsKm: 'ស្លាកលេខ / សាក់ស៊ី / ពណ៌ / ចំនួនភ្លៅ / ប្រវែង / ម្ចាស់កម្មសិទ្ធិ / Twist Lock', specsEn: 'Plate No., Chassis No., Color, Axles, Length, Owner, Twist Lock', inspectionKm: 'ពិនិត្យជើងទម្រ Landing Gear ខ្សែភ្លើង និងហ្វ្រាំងខ្យល់', inspectionEn: 'Check landing gear, twist locks and air brake lines' },
+  'Container Chassis': { warrantyMonths: 24, recLocCode: 'HQ-LOG', avgEstimate: 12000, specsKm: 'ស្លាកលេខ / សាក់ស៊ី / ពណ៌ / ចំនួនភ្លៅ / ប្រវែង / ម្ចាស់កម្មសិទ្ធិ / Twist Lock', specsEn: 'Plate No., Chassis No., Color, Axles, Length, Owner, Twist Lock', inspectionKm: 'ពិនិត្យជើងទម្រ Landing Gear ខ្សែភ្លើង និងហ្វ្រាំងខ្យល់', inspectionEn: 'Check landing gear, twist locks and air brake lines' },
+  'Heavy Equipment': { warrantyMonths: 24, recLocCode: 'HQ-LOG', avgEstimate: 35000, specsKm: 'Brand / Model / Serial / សាក់ស៊ី / ពណ៌ / ចំនួនភ្លៅ / ចំនួនស៊ីឡាំង / ទំហំស៊ីឡាំង / ម្ចាស់កម្មសិទ្ធិ', specsEn: 'Brand, Model, Serial, Chassis, Color, Axles, Cylinders, Engine Size, Owner', inspectionKm: 'ពិនិត្យកម្រិតប្រេងធារាសាស្ត្រ និងសុវត្ថិភាពប្រតិបត្តិការ', inspectionEn: 'Inspect hydraulic pressure lines & safety alarms' },
   'Vehicle/Operation': { warrantyMonths: 12, recLocCode: 'WH-F', avgEstimate: 150, specsKm: 'Brand / ទំហំ-វ៉ុល / ប្រភេទរថយន្តដែលត្រូវគ្នា', specsEn: 'Brand, Size/Voltage, Compatible Vehicle', inspectionKm: 'ផ្ទៀងផ្ទាត់ថ្ងៃផលិត និងការធានាប្តូរថ្មី', inspectionEn: 'Check manufacture date & replacement warranty' },
   'Maintenance & Workshop': { warrantyMonths: 12, recLocCode: 'WH-F', avgEstimate: 280, specsKm: 'Brand / Model / Serial / កម្លាំងម៉ូទ័រ (W/V) / ឈុតគ្រឿង', specsEn: 'Brand, Model, Serial, Power Rating, Kit Items', inspectionKm: 'សាកល្បងដំណើរការម៉ាស៊ីន និងប្រព័ន្ធការពារភ្លើងឆក់', inspectionEn: 'Test tool power and safety insulation' },
   'Spare Parts & Consumables': { warrantyMonths: 6, recLocCode: 'WH-F', avgEstimate: 45, specsKm: 'Brand / Part Number (OEM) / ម៉ូដែលឡានត្រូវគ្នា / ថ្ងៃផុតកំណត់', specsEn: 'Brand, OEM Part Number, Compatible Vehicle, Expiry', inspectionKm: 'ពិនិត្យលេខកូដគ្រឿងបន្លាស់ និងការវេចខ្ចប់', inspectionEn: 'Verify OEM part code & packaging seal' },
@@ -15734,8 +16909,13 @@ const ASSET_DYNAMIC_FIELDS = {
     { key: 'brand', labelKm: 'ម៉ាករថយន្ត (Brand)', labelEn: 'Truck Brand', placeholder: 'Hino, Isuzu, Volvo, Hyundai...' },
     { key: 'model', labelKm: 'ម៉ូដែល / ឆ្នាំផលិត', labelEn: 'Model / Year', placeholder: 'FM8J / 2022' },
     { key: 'plate_no', labelKm: 'ស្លាកលេខរថយន្ត (Plate No.)', labelEn: 'Plate No.', mono: true, highlight: true, placeholder: 'ភ្នំពេញ 3A-8899' },
-    { key: 'chassis_no', labelKm: 'លេខតួ / VIN (Chassis)', labelEn: 'Chassis / VIN No.', mono: true, placeholder: 'VIN / Chassis...' },
+    { key: 'chassis_no', labelKm: 'សាក់ស៊ី / លេខតួ (Chassis / VIN)', labelEn: 'Chassis / VIN No.', mono: true, placeholder: 'VIN / Chassis...' },
     { key: 'engine_no', labelKm: 'លេខម៉ាស៊ីន (Engine No.)', labelEn: 'Engine No.', mono: true, placeholder: 'Engine No...' },
+    { key: 'color', labelKm: 'ពណ៌ (Color)', labelEn: 'Color', placeholder: 'ស / ខៀវ / ក្រហម / លឿង...' },
+    { key: 'axle_count', labelKm: 'ចំនួនភ្លៅ (Axles)', labelEn: 'Number of Axles', placeholder: '2 / 3 / 4...' },
+    { key: 'cylinder_count', labelKm: 'ចំនួនស៊ីឡាំង (Cylinders)', labelEn: 'Number of Cylinders', placeholder: '4 / 6 / 8...' },
+    { key: 'cylinder_size', labelKm: 'ទំហំស៊ីឡាំង (Engine Size)', labelEn: 'Cylinder / Engine Size', placeholder: '7,684 cc / 12.9L' },
+    { key: 'owner', labelKm: 'ម្ចាស់កម្មសិទ្ធិ (Owner)', labelEn: 'Owner', placeholder: 'SOKAN TRANSPORT PTE., LTD.' },
     { key: 'vehicle_capacity', labelKm: 'កម្លាំង / ទម្ងន់ផ្ទុក', labelEn: 'Capacity / HP', placeholder: '380HP / 25T' },
     { key: 'fuel_type', labelKm: 'ប្រភេទប្រេងឥន្ធនៈ', labelEn: 'Fuel Type', placeholder: 'Diesel / Petrol / EV' },
     { key: 'registration_exp', labelKm: 'ថ្ងៃផុតកំណត់ឈៀក / ពន្ធផ្លូវ', labelEn: 'Inspection / Tax Expiry', type: 'date' }
@@ -15744,8 +16924,13 @@ const ASSET_DYNAMIC_FIELDS = {
     { key: 'brand', labelKm: 'ម៉ាករថយន្ត (Brand)', labelEn: 'Truck Brand', placeholder: 'Hino, Isuzu, Volvo, Hyundai...' },
     { key: 'model', labelKm: 'ម៉ូដែល / ឆ្នាំផលិត', labelEn: 'Model / Year', placeholder: 'FM8J / 2022' },
     { key: 'plate_no', labelKm: 'ស្លាកលេខរថយន្ត (Plate No.)', labelEn: 'Plate No.', mono: true, highlight: true, placeholder: 'ភ្នំពេញ 3A-8899' },
-    { key: 'chassis_no', labelKm: 'លេខតួ / VIN (Chassis)', labelEn: 'Chassis / VIN No.', mono: true, placeholder: 'VIN / Chassis...' },
+    { key: 'chassis_no', labelKm: 'សាក់ស៊ី / លេខតួ (Chassis / VIN)', labelEn: 'Chassis / VIN No.', mono: true, placeholder: 'VIN / Chassis...' },
     { key: 'engine_no', labelKm: 'លេខម៉ាស៊ីន (Engine No.)', labelEn: 'Engine No.', mono: true, placeholder: 'Engine No...' },
+    { key: 'color', labelKm: 'ពណ៌ (Color)', labelEn: 'Color', placeholder: 'ស / ខៀវ / ក្រហម / លឿង...' },
+    { key: 'axle_count', labelKm: 'ចំនួនភ្លៅ (Axles)', labelEn: 'Number of Axles', placeholder: '2 / 3 / 4...' },
+    { key: 'cylinder_count', labelKm: 'ចំនួនស៊ីឡាំង (Cylinders)', labelEn: 'Number of Cylinders', placeholder: '4 / 6 / 8...' },
+    { key: 'cylinder_size', labelKm: 'ទំហំស៊ីឡាំង (Engine Size)', labelEn: 'Cylinder / Engine Size', placeholder: '7,684 cc / 12.9L' },
+    { key: 'owner', labelKm: 'ម្ចាស់កម្មសិទ្ធិ (Owner)', labelEn: 'Owner', placeholder: 'SOKAN TRANSPORT PTE., LTD.' },
     { key: 'vehicle_capacity', labelKm: 'កម្លាំង / ទម្ងន់ផ្ទុក', labelEn: 'Capacity / HP', placeholder: '380HP / 25T' },
     { key: 'fuel_type', labelKm: 'ប្រភេទប្រេងឥន្ធនៈ', labelEn: 'Fuel Type', placeholder: 'Diesel / Petrol' },
     { key: 'registration_exp', labelKm: 'ថ្ងៃផុតកំណត់ឈៀក / ពន្ធផ្លូវ', labelEn: 'Inspection / Tax Expiry', type: 'date' }
@@ -15754,25 +16939,38 @@ const ASSET_DYNAMIC_FIELDS = {
     { key: 'brand', labelKm: 'ម៉ាក (Brand)', labelEn: 'Brand', placeholder: 'CIMC, Fuwa...' },
     { key: 'model', labelKm: 'ម៉ូដែល / ឆ្នាំផលិត', labelEn: 'Model / Year', placeholder: '40FT Skeletal / 2021' },
     { key: 'plate_no', labelKm: 'ស្លាកលេខរ៉ឺម៉ក (Plate No.)', labelEn: 'Trailer Plate No.', mono: true, highlight: true, placeholder: 'ភ្នំពេញ 4A-1234' },
-    { key: 'chassis_no', labelKm: 'លេខតួ / សាក់ស៊ី (Chassis)', labelEn: 'Chassis No.', mono: true, placeholder: 'Chassis No...' },
+    { key: 'chassis_no', labelKm: 'សាក់ស៊ី / លេខតួ (Chassis)', labelEn: 'Chassis No.', mono: true, placeholder: 'Chassis No...' },
+    { key: 'color', labelKm: 'ពណ៌ (Color)', labelEn: 'Color', placeholder: 'ខ្មៅ / ខៀវ / ក្រហម...' },
+    { key: 'axle_count', labelKm: 'ចំនួនភ្លៅ (Axles)', labelEn: 'Number of Axles', placeholder: '2 / 3...' },
+    { key: 'cylinder_count', labelKm: 'ចំនួនស៊ីឡាំង (Cylinders)', labelEn: 'Number of Cylinders', placeholder: '0 / N/A' },
+    { key: 'cylinder_size', labelKm: 'ទំហំស៊ីឡាំង (Engine Size)', labelEn: 'Cylinder / Engine Size', placeholder: 'N/A' },
+    { key: 'owner', labelKm: 'ម្ចាស់កម្មសិទ្ធិ (Owner)', labelEn: 'Owner', placeholder: 'SOKAN TRANSPORT PTE., LTD.' },
     { key: 'vehicle_capacity', labelKm: 'ប្រវែង / ទម្ងន់ផ្ទុក (20FT/40FT)', labelEn: 'Length / Capacity', placeholder: '40FT / 35T' },
-    { key: 'axle_count', labelKm: 'ចំនួនអ័ក្សកង់ (Axles)', labelEn: 'Axle Count', placeholder: '2 Axles / 3 Axles' },
     { key: 'twist_lock', labelKm: 'ស្ថានភាព Twist Lock & ជើងទម្រ', labelEn: 'Twist Lock / Landing Gear', placeholder: '12 Locks Good' }
   ],
   'Container Chassis': [
     { key: 'brand', labelKm: 'ម៉ាក (Brand)', labelEn: 'Brand', placeholder: 'CIMC, Fuwa...' },
     { key: 'model', labelKm: 'ម៉ូដែល / ឆ្នាំផលិត', labelEn: 'Model / Year', placeholder: '40FT Chassis' },
     { key: 'plate_no', labelKm: 'ស្លាកលេខរ៉ឺម៉ក (Plate No.)', labelEn: 'Trailer Plate No.', mono: true, highlight: true, placeholder: 'ភ្នំពេញ 4A-1234' },
-    { key: 'chassis_no', labelKm: 'លេខតួ / សាក់ស៊ី (Chassis)', labelEn: 'Chassis No.', mono: true, placeholder: 'Chassis No...' },
+    { key: 'chassis_no', labelKm: 'សាក់ស៊ី / លេខតួ (Chassis)', labelEn: 'Chassis No.', mono: true, placeholder: 'Chassis No...' },
+    { key: 'color', labelKm: 'ពណ៌ (Color)', labelEn: 'Color', placeholder: 'ខ្មៅ / ខៀវ / ក្រហម...' },
+    { key: 'axle_count', labelKm: 'ចំនួនភ្លៅ (Axles)', labelEn: 'Number of Axles', placeholder: '2 / 3...' },
+    { key: 'cylinder_count', labelKm: 'ចំនួនស៊ីឡាំង (Cylinders)', labelEn: 'Number of Cylinders', placeholder: '0 / N/A' },
+    { key: 'cylinder_size', labelKm: 'ទំហំស៊ីឡាំង (Engine Size)', labelEn: 'Cylinder / Engine Size', placeholder: 'N/A' },
+    { key: 'owner', labelKm: 'ម្ចាស់កម្មសិទ្ធិ (Owner)', labelEn: 'Owner', placeholder: 'SOKAN TRANSPORT PTE., LTD.' },
     { key: 'vehicle_capacity', labelKm: 'ប្រវែង / ទម្ងន់ផ្ទុក', labelEn: 'Length / Capacity', placeholder: '20FT / 40FT' },
-    { key: 'axle_count', labelKm: 'ចំនួនអ័ក្សកង់ (Axles)', labelEn: 'Axle Count', placeholder: '2 Axles / 3 Axles' },
     { key: 'twist_lock', labelKm: 'ស្ថានភាព Twist Lock & ជើងទម្រ', labelEn: 'Twist Lock / Landing Gear', placeholder: 'Good' }
   ],
   'Heavy Equipment': [
     { key: 'brand', labelKm: 'ម៉ាក (Brand)', labelEn: 'Brand', placeholder: 'Toyota, Komatsu, Kalmar...' },
     { key: 'model', labelKm: 'ម៉ូដែល (Model)', labelEn: 'Model', placeholder: 'FD30, DRG450...' },
     { key: 'serial_number', labelKm: 'លេខ Serial / ម៉ាស៊ីន', labelEn: 'Serial / Engine No.', mono: true, placeholder: 'SN / Engine No...' },
-    { key: 'chassis_no', labelKm: 'លេខតួ / VIN', labelEn: 'Chassis / VIN', mono: true, placeholder: 'Chassis No...' },
+    { key: 'chassis_no', labelKm: 'សាក់ស៊ី / លេខតួ (VIN)', labelEn: 'Chassis / VIN', mono: true, placeholder: 'Chassis No...' },
+    { key: 'color', labelKm: 'ពណ៌ (Color)', labelEn: 'Color', placeholder: 'លឿង / ទឹកក្រូច / ស...' },
+    { key: 'axle_count', labelKm: 'ចំនួនភ្លៅ (Axles)', labelEn: 'Number of Axles', placeholder: '2 / 3...' },
+    { key: 'cylinder_count', labelKm: 'ចំនួនស៊ីឡាំង (Cylinders)', labelEn: 'Number of Cylinders', placeholder: '4 / 6...' },
+    { key: 'cylinder_size', labelKm: 'ទំហំស៊ីឡាំង (Engine Size)', labelEn: 'Cylinder / Engine Size', placeholder: '3,000 cc / 6.7L' },
+    { key: 'owner', labelKm: 'ម្ចាស់កម្មសិទ្ធិ (Owner)', labelEn: 'Owner', placeholder: 'SOKAN TRANSPORT PTE., LTD.' },
     { key: 'vehicle_capacity', labelKm: 'សមត្ថភាពលើក (Ton)', labelEn: 'Lifting Capacity', placeholder: '3T / 5T / 45T' },
     { key: 'engine_hours', labelKm: 'ម៉ោងដំណើរការ (Hours)', labelEn: 'Engine Hours', placeholder: '1,250 hrs' },
     { key: 'fuel_type', labelKm: 'ប្រភេទថាមពល / ប្រេង', labelEn: 'Fuel / Power', placeholder: 'Diesel / Electric' }
@@ -16080,6 +17278,11 @@ function saveAssetForm(e, id) {
     plate_no: specs.plate_no || '',
     chassis_no: specs.chassis_no || '',
     engine_no: specs.engine_no || '',
+    color: specs.color || '',
+    axle_count: specs.axle_count || '',
+    cylinder_count: specs.cylinder_count || '',
+    cylinder_size: specs.cylinder_size || '',
+    owner: specs.owner || '',
     vehicle_capacity: specs.vehicle_capacity || '',
     purchase_date: document.getElementById('a_purchase_date').value || '',
     purchase_price: +document.getElementById('a_price').value || 0,
@@ -16302,11 +17505,11 @@ function openIssueModal(assetId) {
       <div class="space-y-4">
         <div>
           <label class="text-sm font-medium">${t('assetName')} <span class="text-red-500">*</span></label>
-          <select id="iss_asset" class="input" required onchange="previewSelectedAssetInline('iss_asset','iss_asset_preview')">
+          <select id="iss_asset" class="input" required onchange="previewSelectedAssetInline('iss_asset','iss_asset_preview',{condId:'iss_condition',locId:'iss_location'})">
             <option value="">${t('selectPrompt')}</option>
             ${availableAssets.map(a => `
               <option value="${a.id}" ${assetId === a.id ? 'selected' : ''}>
-                ${escapeHtml(a.asset_id)} - ${escapeHtml(a.item_name)} (${escapeHtml(a.serial_number || 'No SN')})
+                ${escapeHtml(a.asset_id)} - ${escapeHtml(a.item_name)} (${escapeHtml(a.plate_no || a.serial_number || 'No SN')})
               </option>
             `).join('')}
           </select>
@@ -16365,30 +17568,109 @@ function openIssueModal(assetId) {
     </form>
   `;
   openModal();
-  if (assetId) previewSelectedAssetInline('iss_asset', 'iss_asset_preview');
+  if (assetId) previewSelectedAssetInline('iss_asset', 'iss_asset_preview', { condId: 'iss_condition', locId: 'iss_location' });
 }
 
-function previewSelectedAssetInline(selectId, targetId) {
+function previewSelectedAssetInline(selectId, targetId, opts) {
   const id = +document.getElementById(selectId)?.value;
   const box = document.getElementById(targetId);
-  if (!box) return;
-  if (!id) { box.innerHTML = ''; return; }
-  const a = DB.assets.find(x => x.id === id);
-  if (!a) { box.innerHTML = ''; return; }
+  if (!id) { if (box) box.innerHTML = ''; return null; }
+  const a = (DB.assets || []).find(x => x.id === id);
+  if (!a) { if (box) box.innerHTML = ''; return null; }
+  const km = currentLang === 'km';
+  const cfg = opts && typeof opts === 'object' ? opts : {};
+  if (cfg.condId) {
+    const condEl = document.getElementById(cfg.condId);
+    if (condEl && a.condition) condEl.value = a.condition;
+  }
+  if (cfg.locId) {
+    const locEl = document.getElementById(cfg.locId);
+    if (locEl && a.location_id) locEl.value = a.location_id;
+  }
+  if (cfg.costId) {
+    const costEl = document.getElementById(cfg.costId);
+    if (costEl && (!+costEl.value || cfg.forceCost) && Number(a.purchase_price || 0) > 0) {
+      costEl.value = Number(a.purchase_price).toFixed(2);
+    }
+  }
+  if (cfg.empId) {
+    const empEl = document.getElementById(cfg.empId);
+    if (empEl && !empEl.value && a.current_holder_id) empEl.value = a.current_holder_id;
+  }
+  if (cfg.plateId) {
+    const plateEl = document.getElementById(cfg.plateId);
+    const pVal = a.specs?.plate_no || a.plate_no || '';
+    if (plateEl && pVal) plateEl.value = pVal;
+  }
+  if (box) {
+    const sp = a.specs || {};
+    const catObj = (DB.assetCategories || []).find(c => c.id === a.category_id);
+    const locObj = (DB.assetLocations || []).find(l => l.id === a.location_id);
+    const chips = [
+      a.asset_id ? [km ? 'កូដ' : 'Code', a.asset_id] : null,
+      (catObj ? locName(catObj) : a.category_name) ? [km ? 'ប្រភេទ' : 'Category', catObj ? locName(catObj) : a.category_name] : null,
+      (sp.brand || a.brand || sp.model || a.model) ? [km ? 'ម៉ាក/ម៉ូដែល' : 'Brand/Model', [sp.brand || a.brand, sp.model || a.model].filter(Boolean).join(' ')] : null,
+      (sp.serial_number || a.serial_number) ? ['S/N', sp.serial_number || a.serial_number] : null,
+      (sp.plate_no || a.plate_no) ? [km ? 'ស្លាកលេខ' : 'Plate No.', sp.plate_no || a.plate_no] : null,
+      (sp.chassis_no || a.chassis_no) ? [km ? 'សាក់ស៊ី' : 'Chassis', sp.chassis_no || a.chassis_no] : null,
+      (sp.engine_no || a.engine_no) ? [km ? 'លេខម៉ាស៊ីន' : 'Engine No.', sp.engine_no || a.engine_no] : null,
+      (sp.color || a.color) ? [km ? 'ពណ៌' : 'Color', sp.color || a.color] : null,
+      (sp.axle_count || a.axle_count) ? [km ? 'ចំនួនភ្លៅ' : 'Axles', sp.axle_count || a.axle_count] : null,
+      (sp.cylinder_count || a.cylinder_count) ? [km ? 'ចំនួនស៊ីឡាំង' : 'Cylinders', sp.cylinder_count || a.cylinder_count] : null,
+      (sp.cylinder_size || a.cylinder_size) ? [km ? 'ទំហំស៊ីឡាំង' : 'Engine Size', sp.cylinder_size || a.cylinder_size] : null,
+      (sp.owner || a.owner) ? [km ? 'ម្ចាស់កម្មសិទ្ធិ' : 'Owner', sp.owner || a.owner] : null,
+      [km ? 'ទីតាំង' : 'Location', locObj ? locName(locObj) : (a.location_name || '-')],
+      a.current_holder_name ? [km ? 'អ្នកកំពុងកាន់' : 'Current Holder', a.current_holder_name] : null,
+      a.purchase_date ? [km ? 'ថ្ងៃទិញ' : 'Purchased', a.purchase_date] : null,
+      [km ? 'តម្លៃ' : 'Price', `$${Number(a.purchase_price || 0).toFixed(2)}`],
+      a.warranty_expiry ? [km ? 'ធានាដល់' : 'Warranty', a.warranty_expiry] : null
+    ].filter(Boolean);
+    box.innerHTML = `
+      <div class="p-3 rounded-xl bg-blue-50/90 border border-blue-200 text-xs space-y-2">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <div class="font-bold text-blue-900 text-sm">${escapeHtml(a.item_name)}</div>
+            <div class="text-[11px] text-blue-700">✓ ${km ? 'ព័ត៌មានសម្ភារៈត្រូវបានទាញចូលដោយស្វ័យប្រវត្តិ' : 'Asset details auto-loaded'}</div>
+          </div>
+          <div class="flex items-center gap-1.5 flex-wrap">
+            <span class="badge badge-blue">${escapeHtml(locAssetStatus(a.status))}</span>
+            <span class="badge badge-gray">${escapeHtml(locAssetCondition(a.condition || 'good'))}</span>
+          </div>
+        </div>
+        <div class="grid grid-cols-2 md:grid-cols-3 gap-1.5 text-[11px]">
+          ${chips.map(([lbl, val]) => `<div class="bg-white/90 border border-blue-100 rounded-lg px-2 py-1"><span class="text-slate-500">${escapeHtml(lbl)}:</span> <b class="text-slate-800">${escapeHtml(String(val))}</b></div>`).join('')}
+        </div>
+      </div>
+    `;
+  }
+  return a;
+}
+
+function previewSelectedInventoryInline(selectId, targetId, sysInputId) {
+  const id = +document.getElementById(selectId)?.value;
+  const box = document.getElementById(targetId);
+  const inv = (DB.inventory || []).find(x => x.id === id);
+  if (sysInputId) {
+    const sysEl = document.getElementById(sysInputId);
+    if (sysEl) sysEl.value = inv ? (inv.quantity ?? 0) : '';
+  }
+  if (!box) return inv || null;
+  if (!inv) { box.innerHTML = ''; return null; }
   const km = currentLang === 'km';
   box.innerHTML = `
-    <div class="p-2.5 rounded-lg bg-blue-50 border border-blue-200 text-xs flex flex-wrap items-center justify-between gap-2">
-      <div>
-        <span class="font-bold text-blue-800">${escapeHtml(a.item_name)}</span>
-        <span class="text-slate-600">(${escapeHtml(a.brand || '')} ${escapeHtml(a.model || '')})</span>
-        <div class="text-[11px] text-slate-500 mt-0.5">S/N: <b>${escapeHtml(a.serial_number || '-')}</b> · ${km ? 'ទីតាំង' : 'Loc'}: <b>${escapeHtml(a.location_name || '-')}</b> · ${km ? 'តម្លៃ' : 'Price'}: <b>$${Number(a.purchase_price || 0).toFixed(2)}</b></div>
+    <div class="p-2.5 rounded-xl bg-emerald-50 border border-emerald-200 text-xs space-y-1.5">
+      <div class="flex items-center justify-between gap-2">
+        <span class="font-bold text-emerald-900">${escapeHtml(locName(inv))} <span class="font-mono text-[11px] text-emerald-700">(${escapeHtml(inv.code || '')})</span></span>
+        <span class="badge badge-green">${km ? 'ស្តុក' : 'Stock'}: ${inv.quantity ?? 0} ${escapeHtml(getCatalogLabel(INVENTORY_UNITS, inv.unit) || inv.unit || '')}</span>
       </div>
-      <div class="flex items-center gap-1.5">
-        <span class="badge badge-blue">${escapeHtml(locAssetStatus(a.status))}</span>
-        <span class="badge badge-gray">${escapeHtml(locAssetCondition(a.condition || 'good'))}</span>
+      <div class="grid grid-cols-2 md:grid-cols-3 gap-1.5 text-[11px]">
+        <div class="bg-white rounded px-2 py-1 border border-emerald-100"><span class="text-slate-500">${km ? 'ប្រភេទ' : 'Category'}:</span> <b>${escapeHtml(getCatalogLabel(INVENTORY_CATEGORIES, inv.category) || inv.category || '-')}</b></div>
+        <div class="bg-white rounded px-2 py-1 border border-emerald-100"><span class="text-slate-500">${km ? 'តម្លៃ/ឯកតា' : 'Unit Price'}:</span> <b>$${Number(inv.unit_price || 0).toFixed(2)}</b></div>
+        <div class="bg-white rounded px-2 py-1 border border-emerald-100"><span class="text-slate-500">${km ? 'ទីតាំង' : 'Location'}:</span> <b>${escapeHtml(inv.location_name || '-')}</b></div>
       </div>
     </div>
   `;
+  return inv;
 }
 
 function saveIssue(e) {
@@ -16489,7 +17771,7 @@ function openReturnModal(assetId) {
       <div class="space-y-4">
         <div>
           <label class="text-sm font-medium">${t('assetName')} <span class="text-red-500">*</span></label>
-          <select id="ret_asset" class="input" required onchange="previewSelectedAssetInline('ret_asset','ret_asset_preview')">
+          <select id="ret_asset" class="input" required onchange="previewSelectedAssetInline('ret_asset','ret_asset_preview',{condId:'ret_condition',locId:'ret_location'})">
             <option value="">${t('selectPrompt')}</option>
             ${inUseAssets.map(a => `
               <option value="${a.id}" ${assetId === a.id ? 'selected' : ''}>
@@ -16554,7 +17836,7 @@ function openReturnModal(assetId) {
     </form>
   `;
   openModal();
-  if (assetId) previewSelectedAssetInline('ret_asset', 'ret_asset_preview');
+  if (assetId) previewSelectedAssetInline('ret_asset', 'ret_asset_preview', { condId: 'ret_condition', locId: 'ret_location' });
 }
 
 function saveReturn(e) {
@@ -16655,10 +17937,11 @@ function openTransferModal(assetId) {
         </div>
 
         <div id="trf_current_info" class="p-3 bg-slate-50 rounded-lg hidden">
-          <div class="text-xs space-y-1">
+          <div class="text-xs space-y-1 mb-2">
             <div class="flex justify-between"><span class="text-slate-500">${t('assetHolder')}:</span><span class="font-medium" id="trf_current_holder">-</span></div>
             <div class="flex justify-between"><span class="text-slate-500">${t('location')}:</span><span class="font-medium" id="trf_current_location">-</span></div>
           </div>
+          <div id="trf_asset_preview"></div>
         </div>
 
         <div>
@@ -16724,6 +18007,7 @@ function updateTransferInfo() {
   document.getElementById('trf_current_holder').textContent = asset.current_holder_name || t('none');
   document.getElementById('trf_current_location').textContent = asset.location_name || t('none');
   infoBox.classList.remove('hidden');
+  previewSelectedAssetInline('trf_asset', 'trf_asset_preview', { locId: 'trf_location' });
 }
 
 function saveTransfer(e) {
@@ -16977,29 +18261,31 @@ function exportAssetsReportPDF2() {
       <table>
         <thead>
           <tr>
+            <th>ល.រ</th>
             <th>Asset ID</th>
-            <th>ឈ្មោះ</th>
-            <th>ប្រភេទ</th>
-            <th>Brand/Model</th>
-            <th>Serial</th>
+            <th style="text-align:left;">ឈ្មោះ</th>
+            <th style="text-align:left;">ប្រភេទ</th>
+            <th style="text-align:left;">Brand/Model</th>
+            <th>Serial / Plate</th>
             <th>តម្លៃ ($)</th>
             <th>ស្ថានភាព</th>
-            <th>ទីតាំង</th>
-            <th>អ្នកកាន់</th>
+            <th style="text-align:left;">ទីតាំង</th>
+            <th style="text-align:left;">អ្នកកាន់</th>
           </tr>
         </thead>
         <tbody>
-          ${DB.assets.map(a => `
+          ${DB.assets.map((a, idx) => `
             <tr>
+              <td style="text-align:center;">${idx + 1}</td>
               <td>${escapeHtml(a.asset_id)}</td>
-              <td class="name">${escapeHtml(a.item_name)}</td>
-              <td>${escapeHtml(a.category_name)}</td>
-              <td>${escapeHtml(a.brand || '')} ${escapeHtml(a.model || '')}</td>
+              <td class="name" style="text-align:left;">${escapeHtml(a.item_name)}</td>
+              <td style="text-align:left;">${escapeHtml(a.category_name)}</td>
+              <td style="text-align:left;">${escapeHtml(a.brand || '')} ${escapeHtml(a.model || '')}</td>
               <td>${escapeHtml([a.plate_no ? `Plate: ${a.plate_no}` : '', a.serial_number || ''].filter(Boolean).join(' / ') || '-')}</td>
               <td class="money">$${(a.purchase_price || 0).toFixed(2)}</td>
               <td>${escapeHtml(DB.assetStatuses.find(s => s.code === a.status)?.name || a.status)}</td>
-              <td>${escapeHtml(a.location_name || '-')}</td>
-              <td>${escapeHtml(a.current_holder_name || '-')}</td>
+              <td style="text-align:left;">${escapeHtml(a.location_name || '-')}</td>
+              <td style="text-align:left;">${escapeHtml(a.current_holder_name || '-')}</td>
             </tr>
           `).join('')}
         </tbody>
@@ -19611,7 +20897,9 @@ function renderSuppliers() {
         ${DB.suppliers.map(s => `
           <div class="border rounded-xl p-4 hover:shadow-md transition">
             <div class="flex items-start justify-between gap-2 mb-2">
-              <div class="w-12 h-12 bg-gradient-to-br from-orange-400 to-red-500 rounded-lg flex items-center justify-center text-white font-bold flex-shrink-0">${escapeHtml((s.name || 'S').charAt(0))}</div>
+              ${s.photo
+                ? `<img src="${escapeHtml(s.photo)}" alt="${escapeHtml(locName(s))}" class="sup-avatar-photo" onclick="previewSupplierPhoto(${s.id})">`
+                : `<div class="w-12 h-12 bg-gradient-to-br from-orange-400 to-red-500 rounded-lg flex items-center justify-center text-white font-bold flex-shrink-0">${escapeHtml((s.name || 'S').charAt(0))}</div>`}
               <span class="badge badge-blue text-xs">${escapeHtml(getCatalogLabel(MASTER_CATALOGS.supplierCategory, s.category || 'General'))}</span>
             </div>
             <div class="font-bold">${escapeHtml(locName(s))}</div>
@@ -19710,18 +20998,26 @@ function exportSuppliersPDF2() {
         table {
           width: 100%; border-collapse: collapse;
           font-family: 'Siemreap', sans-serif;
-          font-size: 10px;
+          font-size: 9.5px;
+          table-layout: auto;
         }
+        thead { display: table-header-group; }
+        thead tr { height: 28px; }
+        tbody tr { height: 24px; break-inside: avoid; page-break-inside: avoid; }
         th, td {
-          border: 1px solid #333; padding: 5px 8px;
+          border: 1px solid #333; padding: 4px 6px;
           text-align: center; vertical-align: middle;
+          white-space: nowrap;
+          height: 24px;
+          line-height: 1.3;
         }
         th {
           background: #1e40af; color: white;
           font-family: 'Moul', serif;
-          font-size: 9px; line-height: 1.4;
+          font-size: 9px; line-height: 1.3;
+          height: 28px;
         }
-        td.name { text-align: left; padding-left: 8px; }
+        td.name { text-align: center; }
         .footer {
           margin-top: 25px;
           display: flex; justify-content: space-around;
@@ -19778,13 +21074,13 @@ function exportSuppliersPDF2() {
       <table>
         <thead>
           <tr>
-            <th style="width: 45px;">${currentLang === 'km' ? 'ល.រ' : '#'}</th>
-            <th style="width: 80px;">${escapeHtml(t('code'))}</th>
+            <th>${currentLang === 'km' ? 'ល.រ' : '#'}</th>
+            <th>${escapeHtml(t('code'))}</th>
             <th>${escapeHtml(t('supCompanyName'))}</th>
-            <th style="width: 110px;">${escapeHtml(t('supCategory'))}</th>
-            <th style="width: 100px;">${escapeHtml(t('phone'))}</th>
-            <th style="width: 130px;">${escapeHtml(t('email'))}</th>
-            <th style="width: 80px;">${escapeHtml(t('status'))}</th>
+            <th>${escapeHtml(t('supCategory'))}</th>
+            <th>${escapeHtml(t('phone'))}</th>
+            <th>${escapeHtml(t('email'))}</th>
+            <th>${escapeHtml(t('status'))}</th>
           </tr>
         </thead>
         <tbody>
@@ -19830,20 +21126,101 @@ function exportSuppliersPDF2() {
   toast(currentLang === 'km' ? '🖨️ ចុច Print ដើម្បី Save as PDF' : '🖨️ Click Print to Save as PDF');
 }
 
+function handleSupPhotoUpload(input) {
+  const file = input?.files?.[0];
+  if (!file) return;
+  const isKm = currentLang === 'km';
+  if (!file.type || !file.type.startsWith('image/')) {
+    return toast(isKm ? '❌ សូមជ្រើសរូបភាព (JPG, PNG, WebP)' : '❌ Please select an image file', 'error');
+  }
+  const reader = new FileReader();
+  reader.onload = (ev) => {
+    const img = new Image();
+    img.onload = () => {
+      const maxDim = 360;
+      const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
+      const w = Math.max(1, Math.round(img.width * scale));
+      const h = Math.max(1, Math.round(img.height * scale));
+      const canvas = document.createElement('canvas');
+      canvas.width = w;
+      canvas.height = h;
+      const ctx = canvas.getContext('2d');
+      ctx.drawImage(img, 0, 0, w, h);
+      const dataUrl = canvas.toDataURL('image/jpeg', 0.82);
+      window._tempSupPhoto = dataUrl;
+      const prev = document.getElementById('supPhotoPreview');
+      if (prev) prev.innerHTML = `<img src="${dataUrl}" class="sup-photo-preview" alt="Preview">`;
+      const rmBtn = document.getElementById('supPhotoRemoveBtn');
+      if (rmBtn) rmBtn.classList.remove('hidden');
+    };
+    img.src = ev.target.result;
+  };
+  reader.readAsDataURL(file);
+  input.value = '';
+}
+
+function removeSupPhoto() {
+  window._tempSupPhoto = null;
+  const nameVal = (document.getElementById('s_name')?.value || 'S').trim() || 'S';
+  const prev = document.getElementById('supPhotoPreview');
+  if (prev) {
+    prev.innerHTML = `<div class="sup-photo-preview flex items-center justify-center bg-gradient-to-br from-orange-400 to-red-500 text-white text-2xl font-bold">${escapeHtml(nameVal.charAt(0).toUpperCase())}</div>`;
+  }
+  const rmBtn = document.getElementById('supPhotoRemoveBtn');
+  if (rmBtn) rmBtn.classList.add('hidden');
+}
+
+function previewSupplierPhoto(id) {
+  const s = (DB.suppliers || []).find(x => x.id === id);
+  if (!s || !s.photo) return;
+  document.getElementById('modalContainer').classList.add('modal-md');
+  document.getElementById('modalContainer').classList.remove('modal-xl', 'modal-lg');
+  document.getElementById('modalTitle').textContent = `🏭 ${locName(s)}`;
+  document.getElementById('modalBody').innerHTML = `
+    <div class="flex flex-col items-center gap-3 p-2">
+      <img src="${escapeHtml(s.photo)}" alt="${escapeHtml(locName(s))}" class="max-w-full max-h-[60vh] rounded-xl border shadow-sm object-contain bg-white">
+      <button type="button" onclick="closeModal()" class="btn btn-secondary btn-sm">${t('close')}</button>
+    </div>
+  `;
+  openModal();
+}
+
 function openSupModal(id = null) {
   const s = id ? DB.suppliers.find(x => x.id === id) : null;
+  const isKm = currentLang === 'km';
+  window._tempSupPhoto = s?.photo || null;
   document.getElementById('modalContainer').classList.add('modal-md');
   document.getElementById('modalTitle').textContent = s ? `✏️ ${t('edit')} - ${locName(s)}` : `🏭 ${t('supAdd')}`;
   document.getElementById('modalBody').innerHTML = `
-    <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-      <div class="md:col-span-2"><label class="text-sm font-medium">${t('supCompanyName')} <span class="text-red-500">*</span></label><input id="s_name" class="input" value="${escapeHtml(s?.name || '')}"></div>
-      <div><label class="text-sm font-medium">${t('supCategory')}</label><select id="s_category" class="input">${renderCatalogOptions(MASTER_CATALOGS.supplierCategory, s?.category || 'General')}</select></div>
-      <div><label class="text-sm font-medium">${t('supPaymentTerms')}</label><select id="s_payment_terms" class="input">${renderCatalogOptions(MASTER_CATALOGS.paymentTerms, s?.payment_terms || 'net30')}</select></div>
-      <div><label class="text-sm font-medium">${t('supContactPerson')}</label><input id="s_contact" class="input" value="${escapeHtml(s?.contact_person || '')}"></div>
-      <div><label class="text-sm font-medium">${t('phone')}</label><input id="s_phone" class="input" value="${escapeHtml(s?.phone || '')}"></div>
-      <div><label class="text-sm font-medium">${t('email')}</label><input id="s_email" type="email" class="input" value="${escapeHtml(s?.email || '')}"></div>
-      <div><label class="text-sm font-medium">${t('supTaxId')}</label><input id="s_tax_id" class="input" value="${escapeHtml(s?.tax_id || '')}"></div>
-      <div class="md:col-span-2"><label class="text-sm font-medium">${t('address')}</label><input id="s_address" class="input" value="${escapeHtml(s?.address || '')}"></div>
+    <div class="space-y-4">
+      <div class="flex flex-wrap items-center gap-4 p-3 rounded-xl bg-slate-50 border">
+        <div id="supPhotoPreview">
+          ${s?.photo
+            ? `<img src="${escapeHtml(s.photo)}" class="sup-photo-preview" alt="Preview">`
+            : `<div class="sup-photo-preview flex items-center justify-center bg-gradient-to-br from-orange-400 to-red-500 text-white text-2xl font-bold">${escapeHtml((s?.name || 'S').charAt(0).toUpperCase())}</div>`}
+        </div>
+        <div class="flex-1 min-w-[180px] space-y-1.5">
+          <div class="text-sm font-semibold">${isKm ? 'រូប Profile អ្នកផ្គត់ផ្គង់' : 'Supplier Profile Photo'}</div>
+          <div class="text-xs text-slate-500">${isKm ? 'គាំទ្រ JPG, PNG, WebP (បង្រួមស្វ័យប្រវត្តិ)' : 'Supports JPG, PNG, WebP (auto-compressed)'}</div>
+          <div class="flex flex-wrap gap-2 pt-1">
+            <label class="btn btn-primary btn-sm cursor-pointer mb-0">
+              📷 ${isKm ? 'ដាក់/ប្ដូររូប' : 'Upload Photo'}
+              <input type="file" accept="image/*" class="hidden" onchange="handleSupPhotoUpload(this)">
+            </label>
+            <button id="supPhotoRemoveBtn" type="button" onclick="removeSupPhoto()" class="btn btn-secondary btn-sm text-red-600 ${s?.photo ? '' : 'hidden'}">🗑️ ${isKm ? 'ដករូប' : 'Remove'}</button>
+          </div>
+        </div>
+      </div>
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <div class="md:col-span-2"><label class="text-sm font-medium">${t('supCompanyName')} <span class="text-red-500">*</span></label><input id="s_name" class="input" value="${escapeHtml(s?.name || '')}"></div>
+        <div><label class="text-sm font-medium">${t('supCategory')}</label><select id="s_category" class="input">${renderCatalogOptions(MASTER_CATALOGS.supplierCategory, s?.category || 'General')}</select></div>
+        <div><label class="text-sm font-medium">${t('supPaymentTerms')}</label><select id="s_payment_terms" class="input">${renderCatalogOptions(MASTER_CATALOGS.paymentTerms, s?.payment_terms || 'net30')}</select></div>
+        <div><label class="text-sm font-medium">${t('supContactPerson')}</label><input id="s_contact" class="input" value="${escapeHtml(s?.contact_person || '')}"></div>
+        <div><label class="text-sm font-medium">${t('phone')}</label><input id="s_phone" class="input" value="${escapeHtml(s?.phone || '')}"></div>
+        <div><label class="text-sm font-medium">${t('email')}</label><input id="s_email" type="email" class="input" value="${escapeHtml(s?.email || '')}"></div>
+        <div><label class="text-sm font-medium">${t('supTaxId')}</label><input id="s_tax_id" class="input" value="${escapeHtml(s?.tax_id || '')}"></div>
+        <div class="md:col-span-2"><label class="text-sm font-medium">${t('address')}</label><input id="s_address" class="input" value="${escapeHtml(s?.address || '')}"></div>
+      </div>
     </div>
     <div class="flex justify-end gap-2 mt-6 pt-4 border-t">
       <button onclick="closeModal()" class="btn btn-secondary">${t('cancel')}</button>
@@ -19858,6 +21235,7 @@ function saveSup(editId = null) {
   if (!name) return toast('❌ ' + t('fillRequired'), 'error');
   const payload = {
     name,
+    photo: window._tempSupPhoto || null,
     category: document.getElementById('s_category').value,
     payment_terms: document.getElementById('s_payment_terms').value,
     contact_person: document.getElementById('s_contact').value.trim(),
@@ -20147,6 +21525,7 @@ function getReportLiveCount(reportId) {
       case 'purchaseOrdersRep': return (DB.purchaseOrders || []).filter(p => inReportPeriod(p.created_at || p.expected_date, 'period')).length;
       case 'budgetVsActual': return (DB.budgets || []).length;
       case 'autoAlertsRep': return typeof generateAutoNotifications === 'function' ? generateAutoNotifications().length : 0;
+      case 'accidentRep': return (DB.accidentInvestigations || []).filter(a => inReportPeriod(a.incident_date || a.created_at, 'period')).length;
       case 'auditLogsRep': return (DB.auditLogs || []).filter(a => inReportPeriod(a.created_at, 'period')).length;
       default: return null;
     }
@@ -20188,6 +21567,7 @@ function renderReports() {
     { id: 'purchaseOrdersRep', group: 'inv', icon: '🛒', name: 'ការបញ្ជាទិញ (Purchase Orders)', nameEn: 'Purchase Orders Report', color: '#7c2d12' },
     { id: 'budgetVsActual', group: 'fin', icon: '💳', name: 'ផែនការថវិកា vs ចំណាយជាក់ស្ដែង', nameEn: 'Budget vs Actual Spend Report', color: '#0f766e' },
     { id: 'autoAlertsRep', group: 'sys', icon: '🔔', name: 'ការជូនដំណឹង និងហានិភ័យបច្ចុប្បន្ន', nameEn: 'Active Alerts & Risk Audit', color: '#dc2626' },
+    { id: 'accidentRep', group: 'asset', icon: '🚨', name: 'ការស្រាវជ្រាវឧបទ្ទវហេតុ (Accident)', nameEn: 'Accident Investigation Summary', color: '#be123c' },
     { id: 'auditLogsRep', group: 'sys', icon: '🔍', name: 'ប្រវត្តិសកម្មភាពប្រព័ន្ធ (Audit)', nameEn: 'Audit Trail Report', color: '#334155' }
   ];
 
@@ -20261,8 +21641,9 @@ function renderReports() {
                 <div class="text-[11px] text-slate-400 mt-1">${escapeHtml(rangeLabel)}</div>
               </div>
             </div>
-            <div class="flex gap-2 mt-3 pt-3 border-t">
+            <div class="flex flex-wrap gap-1.5 mt-3 pt-3 border-t">
               <button onclick="previewReport('${r.id}')" class="btn btn-primary btn-sm">👁️ ${isKm ? 'មើល' : 'Preview'}</button>
+              <button onclick="openReportColumnPickerModal('${r.id}')" id="repColBtn_${r.id}" class="btn btn-secondary btn-sm" title="${isKm ? 'ជ្រើសរើសព័ត៌មាន/ក្រឡោន' : 'Choose Columns'}">🧩 ${isKm ? 'ក្រឡោន' : 'Cols'}${(() => { const h = getReportCardColCounts(r.id); return h ? ` <span class="text-[10px] font-mono ${h.selected < h.total ? 'text-blue-700 font-bold' : 'text-slate-500'}">${h.selected}/${h.total}</span>` : ''; })()}</button>
               <button onclick="runReport('${r.id}', 'excel')" class="flex-1 btn btn-secondary btn-sm">📊 Excel</button>
               <button onclick="runReport('${r.id}', 'pdf')" class="flex-1 btn btn-secondary btn-sm">📕 PDF</button>
             </div>
@@ -20273,8 +21654,215 @@ function renderReports() {
   `;
 }
 
+function getReportColStorageKey(reportId) {
+  return 'hr_report_cols_' + String(reportId || 'default');
+}
+
+function getCoreReportColIndices(reportId, totalCols) {
+  const presets = {
+    empMaster: [0, 1, 2, 4, 5, 6, 7, 13, 18],
+    nssfTax: [0, 1, 3, 5, 6, 7, 9],
+    attendanceRep: [0, 1, 2, 3, 4, 6],
+    leaveRep: [0, 1, 2, 3, 4, 6],
+    payrollRep: [0, 1, 4, 5, 6, 7, 8],
+    deductionsRep: [0, 1, 4, 5, 9, 10, 13],
+    vehicleMaintRep: [0, 1, 3, 4, 7, 8]
+  };
+  const preset = presets[reportId];
+  if (Array.isArray(preset)) {
+    const valid = preset.filter(i => i >= 0 && i < totalCols);
+    if (valid.length) return valid;
+  }
+  const n = Math.min(totalCols, Math.max(1, Math.min(6, totalCols)));
+  return Array.from({ length: n }, (_, i) => i);
+}
+
+function getSelectedReportCols(reportId, headers) {
+  const total = Array.isArray(headers) ? headers.length : 0;
+  if (!total) return [];
+  try {
+    const raw = localStorage.getItem(getReportColStorageKey(reportId));
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) {
+        const valid = [...new Set(parsed.map(Number).filter(i => Number.isInteger(i) && i >= 0 && i < total))].sort((a, b) => a - b);
+        if (valid.length) return valid;
+      }
+    }
+  } catch (e) {}
+  return Array.from({ length: total }, (_, i) => i);
+}
+
+function setSelectedReportCols(reportId, indices) {
+  try {
+    const clean = [...new Set((indices || []).map(Number).filter(i => Number.isInteger(i) && i >= 0))].sort((a, b) => a - b);
+    localStorage.setItem(getReportColStorageKey(reportId), JSON.stringify(clean));
+  } catch (e) {}
+}
+
+function hasCustomReportCols(reportId, totalCols) {
+  try {
+    const raw = localStorage.getItem(getReportColStorageKey(reportId));
+    if (!raw) return false;
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) && parsed.length > 0 && parsed.length < totalCols;
+  } catch (e) {
+    return false;
+  }
+}
+
+function toggleReportColIndex(reportId, idx, totalCols) {
+  const dummyHeaders = Array.from({ length: totalCols }, (_, i) => i);
+  const current = new Set(getSelectedReportCols(reportId, dummyHeaders));
+  if (current.has(idx)) {
+    if (current.size <= 1) {
+      toast(currentLang === 'km' ? '⚠️ ត្រូវជ្រើសយ៉ាងហោចណាស់ ១ ក្រឡោន' : '⚠️ Select at least 1 column', 'warning');
+      return;
+    }
+    current.delete(idx);
+  } else {
+    current.add(idx);
+  }
+  setSelectedReportCols(reportId, [...current]);
+  if (typeof previewReport === 'function') previewReport(reportId, true);
+}
+
+function selectAllReportCols(reportId, totalCols) {
+  setSelectedReportCols(reportId, Array.from({ length: totalCols }, (_, i) => i));
+  if (typeof previewReport === 'function') previewReport(reportId, true);
+}
+
+function selectCoreReportCols(reportId, totalCols) {
+  setSelectedReportCols(reportId, getCoreReportColIndices(reportId, totalCols));
+  if (typeof previewReport === 'function') previewReport(reportId, true);
+}
+
+function isReportSeqHeader(headerText) {
+  const s = String(headerText || '').trim().toLowerCase();
+  return s === 'ល.រ' || s === 'ល.រ.' || s === 'លេខរៀង' || s === 'no' || s === 'no.' || s === '#' || s === 'seq' || s === 'sr' || s === 'sr.';
+}
+
+function isReportLeftAlignHeader(headerText) {
+  const s = String(headerText || '').trim().toLowerCase();
+  if (!s || isReportSeqHeader(s)) return false;
+  return /ឈ្មោះ|បុគ្គលិក|តួនាទី|មុខតំណែង|ផ្នែក|សាខា|អាសយដ្ឋាន|សម្ភារៈ|ចំណងជើង|មូលហេតុ|កំណត់ចំណាំ|បញ្ហា|ការពិពណ៌នា|ពិពណ៌នា|អ្នកផ្គត់ផ្គង់|អ្នកបើក|ភាគី|វិធីសាស្ត្រ|ព័ត៌មាន|ឯកសារ|ផែនការ|ទីតាំង|ប្រភេទ|ស្ថាប័ន|ហាង|ជាង|សាមីខ្លួន|ការសន្និដ្ឋាន|អនុសាសន៍|name|employee|position|role|title|dept|department|branch|address|asset|item|reason|note|issue|problem|description|detail|supplier|driver|party|holder|technician|user|method|file|plan|location|remark|conclusion|root\s*cause|action|recommendation|vendor|category|subject|summary|witness|foreman|owner|brand|model|compatible|accessories/.test(s);
+}
+
+function prependReportSeq(headers, rows) {
+  const hdrs = Array.isArray(headers) ? headers.slice() : [];
+  const data = Array.isArray(rows) ? rows : [];
+  if (!hdrs.length) return { headers: hdrs, rows: data };
+  if (isReportSeqHeader(hdrs[0])) return { headers: hdrs, rows: data };
+  const seqLabel = currentLang === 'km' ? 'ល.រ' : 'No.';
+  return {
+    headers: [seqLabel, ...hdrs],
+    rows: data.map((r, i) => [i + 1, ...(Array.isArray(r) ? r : [r])])
+  };
+}
+
+function filterReportBySelectedCols(rep, reportId) {
+  if (!rep || !Array.isArray(rep.headers)) return rep;
+  const allHeaders = rep.headers;
+  const selectedCols = getSelectedReportCols(reportId, allHeaders);
+  return {
+    ...rep,
+    allHeaders,
+    selectedCols,
+    headers: selectedCols.map(i => allHeaders[i]),
+    rows: (rep.rows || []).map(row => selectedCols.map(i => row[i]))
+  };
+}
+
+function getSpecialReportDataMap() {
+  return {
+    stockBalance: () => ({
+      titleKm: 'របាយការណ៍សមតុល្យស្តុក', titleEn: 'Stock Balance', file: 'Stock_Balance',
+      stats: [{ label: t('invTotalItems'), value: DB.inventory.length, color: '#1e40af' }, { label: t('invValue'), value: '$' + DB.inventory.reduce((s,i)=>s+(i.quantity*i.unit_price),0).toFixed(2), color: '#16a34a' }],
+      headers: [t('code'), t('name'), t('category'), t('unit'), t('invQty'), t('invMin'), t('invMax'), t('invPrice'), t('totalValue'), t('location')],
+      rows: DB.inventory.map(i => [i.code, locName(i), getCatalogLabel(INVENTORY_CATEGORIES, i.category), getCatalogLabel(INVENTORY_UNITS, i.unit), i.quantity, i.min_stock, i.max_stock ?? '-', '$' + Number(i.unit_price||0).toFixed(2), '$' + (i.quantity*Number(i.unit_price||0)).toFixed(2), i.location_name || '-'])
+    }),
+    assetRegister: () => ({
+      titleKm: 'របាយការណ៍បញ្ជីសម្ភារៈ', titleEn: 'Asset Register', file: 'Asset_Register',
+      stats: [{ label: t('dashTotalAssets'), value: DB.assets.length, color: '#1e40af' }, { label: t('totalValue'), value: '$' + DB.assets.reduce((s,a)=>s+(Number(a.purchase_price)||0),0).toFixed(2), color: '#7c3aed' }],
+      headers: [t('assetCode'), t('assetName'), t('assetCategory'), 'Brand', 'Model', t('assetSerial'), t('assetPurchaseDate'), t('assetPurchasePrice'), t('status'), t('location'), t('assetHolder')],
+      rows: DB.assets.map(a => {
+        const cat = DB.assetCategories.find(c => c.id === a.category_id || c.name === a.category_name);
+        const loc = DB.assetLocations.find(l => l.id === a.location_id);
+        return [a.asset_id, locName({ name: a.item_name, name_km: a.item_name_km, name_en: a.item_name_en }), cat ? locName(cat) : (a.category_name || '-'), a.brand || '-', a.model || '-', a.serial_number || '-', a.purchase_date || '-', '$' + Number(a.purchase_price||0).toFixed(2), locAssetStatus(a.status), loc ? locName(loc) : (a.location_name || '-'), a.current_holder_name || '-'];
+      })
+    }),
+    assetByEmployee: () => ({
+      titleKm: 'សម្ភារៈតាមបុគ្គលិក', titleEn: 'Asset by Employee', file: 'Asset_By_Employee',
+      stats: [{ label: t('employee'), value: DB.employees.length, color: '#1e40af' }],
+      headers: [t('employee'), t('department'), t('invQty'), t('assetCode')],
+      rows: DB.employees.map(emp => { const list = DB.assets.filter(a => a.current_holder_id === emp.id); return list.length ? [emp.full_name, getDeptName(emp.department_id), list.length, list.map(x=>x.asset_id).join(', ')] : null; }).filter(Boolean)
+    }),
+    assetByDepartment: () => ({
+      titleKm: 'សម្ភារៈតាមផ្នែក', titleEn: 'Asset by Department', file: 'Asset_By_Department',
+      stats: [{ label: t('department'), value: DB.departments.length, color: '#1e40af' }],
+      headers: [t('department'), t('code'), t('assets')],
+      rows: DB.departments.map(d => { const emps = DB.employees.filter(e=>e.department_id===d.id); const cnt = DB.assets.filter(a=>emps.some(e=>e.id===a.current_holder_id)).length; return cnt ? [locName(d), d.code, cnt] : null; }).filter(Boolean)
+    }),
+    assetByLocation: () => ({
+      titleKm: 'សម្ភារៈតាមទីតាំង', titleEn: 'Asset by Location', file: 'Asset_By_Location',
+      stats: [{ label: t('location'), value: DB.assetLocations.length, color: '#1e40af' }],
+      headers: [t('location'), t('code'), t('invQty'), t('totalValue')],
+      rows: DB.assetLocations.map(l => { const list = DB.assets.filter(a=>a.location_id===l.id); return list.length ? [locName(l), l.code, list.length, '$' + list.reduce((s,a)=>s+(Number(a.purchase_price)||0),0).toFixed(2)] : null; }).filter(Boolean)
+    }),
+    stockMovement: () => ({
+      titleKm: 'ចលនាចេញ-ចូលស្តុក', titleEn: 'Stock Movement', file: 'Stock_Movement',
+      stats: [{ label: t('invMovement'), value: (DB.inventoryMovements||[]).length, color: '#1e40af' }],
+      headers: [t('date'), t('code'), t('name'), t('invMovementType'), t('invQty'), 'Balance', t('invReference')],
+      rows: (DB.inventoryMovements||[]).map(m => [String(m.created_at||'').slice(0,10), m.code, m.name || '-', getCatalogLabel(STOCK_MOVEMENT_TYPES, m.type), m.quantity, m.after_qty, m.reference || m.ref || '-'])
+    }),
+    issueReturn: () => ({
+      titleKm: 'ប្រគល់ & ប្រគល់ត្រឡប់សម្ភារៈ', titleEn: 'Issue & Return', file: 'Issue_Return',
+      stats: [{ label: t('assetIssue'), value: (DB.assetIssues||[]).length, color: '#1e40af' }, { label: t('assetReturn'), value: (DB.assetReturns||[]).length, color: '#ca8a04' }],
+      headers: [t('category'), t('code'), t('assetName'), t('employee'), t('date')],
+      rows: [...(DB.assetIssues||[]).map(i=>[t('assetIssue'),i.code,i.asset_name,i.employee_name,i.issue_date]), ...(DB.assetReturns||[]).map(r=>[t('assetReturn'),r.code,r.asset_name,r.employee_name,r.return_date])]
+    }),
+    lostDamaged: () => ({
+      titleKm: 'សម្ភារៈបាត់ / ខូចខាត', titleEn: 'Lost & Damaged', file: 'Lost_Damaged',
+      stats: [{ label: t('stLost'), value: (DB.assetLost||[]).length, color: '#dc2626' }, { label: t('stDamaged'), value: (DB.assetDamages||[]).length, color: '#f97316' }],
+      headers: [t('category'), t('assetName'), t('employee'), t('date'), 'Cost ($)'],
+      rows: [...(DB.assetLost||[]).map(l=>[t('stLost'),l.asset_name,l.employee_name,l.date_lost,l.cost]), ...(DB.assetDamages||[]).map(d=>[t('stDamaged'),d.asset_name,d.user_name,d.damage_date,d.repair_cost])]
+    }),
+    repairCost: () => ({
+      titleKm: 'ថ្លៃជួសជុលសម្ភារៈ', titleEn: 'Repair Cost', file: 'Repair_Cost',
+      stats: [{ label: t('total'), value: (DB.assetMaintenance||[]).length, color: '#1e40af' }, { label: t('vehCost'), value: '$' + (DB.assetMaintenance||[]).reduce((s,m)=>s+(Number(m.cost)||0),0).toFixed(2), color: '#dc2626' }],
+      headers: [t('assetCode'), t('assetName'), t('vehProblem'), 'Technician', t('vehCost'), t('date')],
+      rows: (DB.assetMaintenance||[]).map(m => [m.asset_code, m.asset_name, m.problem, m.technician || '-', '$' + Number(m.cost||0).toFixed(2), m.repair_date || '-'])
+    }),
+    warrantyExpiry: () => ({
+      titleKm: 'ការធានាសម្ភារៈផុតកំណត់', titleEn: 'Warranty Expiry', file: 'Warranty_Expiry',
+      stats: [{ label: t('total'), value: DB.assets.filter(a=>a.warranty_expiry).length, color: '#1e40af' }],
+      headers: [t('assetCode'), t('assetName'), t('assetSerial'), t('assetWarranty'), t('leaveDays')],
+      rows: DB.assets.filter(a=>a.warranty_expiry).map(a => { const d = Math.ceil((new Date(a.warranty_expiry)-new Date())/86400000); return [a.asset_id, a.item_name, a.serial_number||'-', a.warranty_expiry, d<0?t('stExpired'):`${d}d`]; })
+    }),
+    stockCount: () => ({
+      titleKm: 'រាប់ផ្ទៀងផ្ទាត់ស្តុក', titleEn: 'Physical Stock Count', file: 'Stock_Count',
+      stats: [{ label: t('total'), value: (DB.assetStockCounts||[]).length, color: '#1e40af' }],
+      headers: [t('code'), t('name'), 'System', 'Physical', 'Variance', t('date')],
+      rows: (DB.assetStockCounts||[]).map(c => [c.item_code, c.item_name, c.system_qty, c.physical_qty, c.physical_qty - c.system_qty, c.count_date])
+    }),
+    disposal: () => ({
+      titleKm: 'បោះបង់សម្ភារៈ', titleEn: 'Asset Disposal', file: 'Asset_Disposal',
+      stats: [{ label: t('total'), value: (DB.assetDisposals||[]).length, color: '#1e40af' }],
+      headers: [t('assetCode'), t('assetName'), t('assetPurchasePrice'), t('date'), t('leaveReason')],
+      rows: (DB.assetDisposals||[]).map(d => [d.asset_code, d.asset_name, '$' + Number(d.purchase_value||0).toFixed(2), d.disposal_date, d.reason || '-'])
+    }),
+    monthlyInventory: () => ({
+      titleKm: 'វាយតម្លៃស្តុកតាមគ្រា', titleEn: 'Period Inventory Valuation', file: 'Inventory_Valuation',
+      stats: [{ label: t('invTotalItems'), value: DB.inventory.length, color: '#1e40af' }, { label: t('invValue'), value: '$' + DB.inventory.reduce((s,i)=>s+(i.quantity*i.unit_price),0).toFixed(2), color: '#16a34a' }],
+      headers: [t('code'), t('name'), t('invQty'), t('invPrice'), t('totalValue')],
+      rows: DB.inventory.map(i => [i.code, locName(i), i.quantity, '$' + Number(i.unit_price||0).toFixed(2), '$' + (i.quantity*Number(i.unit_price||0)).toFixed(2)])
+    })
+  };
+}
+
 function runReport(reportId, format = 'pdf') {
   const range = getReportPeriodRange();
+  const isKm = currentLang === 'km';
   const existingMap = {
     stockBalance: { excel: exportStockBalanceExcel, pdf: exportStockBalancePDF },
     assetRegister: { excel: exportAssetRegisterExcel, pdf: exportAssetRegisterPDF },
@@ -20291,11 +21879,27 @@ function runReport(reportId, format = 'pdf') {
     monthlyInventory: { excel: exportMonthlyInventoryExcel, pdf: exportMonthlyInventoryPDF }
   };
 
-  if (existingMap[reportId]) {
-    return existingMap[reportId][format]();
+  const specialMap = getSpecialReportDataMap();
+  if (specialMap[reportId]) {
+    const rawRep = specialMap[reportId]();
+    if (rawRep && hasCustomReportCols(reportId, rawRep.headers.length)) {
+      const filtered = filterReportBySelectedCols(rawRep, reportId);
+      if (!filtered.rows.length) return toast(isKm ? '❌ គ្មានទិន្នន័យ' : '❌ No data', 'error');
+      if (format === 'excel') {
+        const excelData = filtered.rows.map(r => {
+          const obj = {};
+          filtered.headers.forEach((h, idx) => { obj[h] = r[idx]; });
+          return obj;
+        });
+        exportXLSX(excelData, filtered.file || reportId);
+      } else {
+        openGenericReportPDF(filtered.titleKm, filtered.titleEn, filtered.stats, [filtered.headers], filtered.rows);
+      }
+      return;
+    }
+    if (existingMap[reportId]) return existingMap[reportId][format]();
   }
 
-  const isKm = currentLang === 'km';
   const builders = {
     empMaster: () => {
       const rows = getFilteredReportEmployees();
@@ -20310,24 +21914,36 @@ function runReport(reportId, format = 'pdf') {
           { label: isKm ? 'មានឡាន/ស្លាកលេខ' : 'With Vehicle/Plate', value: rows.filter(e => e.car_name || e.plate_no).length, color: '#d97706' }
         ],
         headers: isKm
-          ? ['អត្តលេខ', 'ឈ្មោះ', 'ថ្ងៃខែឆ្នាំកំណើត', 'ផ្នែក', 'មុខតំណែង', 'ធនាគារ', 'លេខគណនី', 'ឈ្មោះឡាន', 'ស្លាកលេខរថយន្ត', 'ថ្ងៃចូលធ្វើការ', 'អាយុកាលការងារ', 'ប.ស.ស', 'ប្រកាសពន្ធ', 'ស្ថានភាព']
-          : ['Emp ID', 'Name', 'DOB', 'Department', 'Position', 'Bank', 'Bank Account', 'Vehicle Name', 'Plate No.', 'Hire Date', 'Tenure', 'NSSF', 'Tax Filing', 'Status'],
-        rows: rows.map(e => [
-          e.employee_id || e.code,
-          e.full_name,
-          e.date_of_birth || '-',
-          getDeptName(e.department_id),
-          getPosName(e.position_id),
-          e.bank_name || '-',
-          e.bank_account || '-',
-          e.car_name || '-',
-          e.plate_no || '-',
-          e.hire_date || '-',
-          calculateYearsOfService(e.hire_date),
-          hasEmpNssf(e) ? (getEmpNssfNo(e) || (isKm ? 'មាន' : 'Yes')) : (isKm ? 'គ្មាន' : 'No'),
-          hasEmpTax(e) ? (e.tax_name || e.tax_tin || (isKm ? 'ប្រកាសពន្ធ' : 'Declared')) : (isKm ? 'មិនទាន់' : 'Pending'),
-          e.status
-        ])
+          ? ['អត្តលេខ', 'កូដ', 'ឈ្មោះ', 'ភេទ', 'ថ្ងៃខែឆ្នាំកំណើត', 'ផ្នែក', 'មុខតំណែង', 'សាខា', 'ទូរស័ព្ទ', 'អ៊ីមែល', 'អាសយដ្ឋាន', 'អត្តសញ្ញាណប័ណ្ណ', 'ប័ណ្ណបើកបរ', 'ធនាគារ', 'លេខគណនី', 'ឈ្មោះឡាន', 'ស្លាកលេខរថយន្ត', 'ថ្ងៃចូលធ្វើការ', 'អាយុកាលការងារ', 'ប.ស.ស', 'ប្រកាសពន្ធ', 'ប្រាក់គោល ($)', 'ស្ថានភាព']
+          : ['Emp ID', 'Code', 'Name', 'Gender', 'DOB', 'Department', 'Position', 'Branch', 'Phone', 'Email', 'Address', 'National ID', 'Driving License', 'Bank', 'Bank Account', 'Vehicle Name', 'Plate No.', 'Hire Date', 'Tenure', 'NSSF', 'Tax Filing', 'Base Salary ($)', 'Status'],
+        rows: rows.map(e => {
+          const br = (DB.branches || []).find(b => b.id === e.branch_id);
+          return [
+            e.employee_id || e.code,
+            e.code || '-',
+            e.full_name,
+            getCatalogLabel(MASTER_CATALOGS.gender, e.gender, '-'),
+            e.date_of_birth || '-',
+            getDeptName(e.department_id),
+            getPosName(e.position_id),
+            br ? locName(br) : '-',
+            e.phone || '-',
+            e.email || '-',
+            getEmployeeFullAddress(e) || '-',
+            e.national_id || '-',
+            e.driving_license_no || e.driving_license || '-',
+            e.bank_name || '-',
+            e.bank_account || '-',
+            e.car_name || '-',
+            e.plate_no || '-',
+            e.hire_date || '-',
+            calculateYearsOfService(e.hire_date),
+            hasEmpNssf(e) ? (getEmpNssfNo(e) || (isKm ? 'មាន' : 'Yes')) : (isKm ? 'គ្មាន' : 'No'),
+            hasEmpTax(e) ? (e.tax_name || e.tax_tin || (isKm ? 'ប្រកាសពន្ធ' : 'Declared')) : (isKm ? 'មិនទាន់' : 'Pending'),
+            Number(e.base_salary || 0).toFixed(2),
+            getCatalogLabel(MASTER_CATALOGS.empStatus, e.status, e.status || '-')
+          ];
+        })
       };
     },
     nssfTax: () => {
@@ -20469,7 +22085,9 @@ function runReport(reportId, format = 'pdf') {
           d.plate_no || '-',
           `${d.asset_code ? d.asset_code + ' · ' : ''}${d.asset_name}`,
           d.incident_type === 'lost' ? (isKm ? 'ធ្វើបាត់ (Lost)' : 'Lost') : (isKm ? 'ធ្វើខូច (Damaged)' : 'Damaged'),
-          isKm ? `${d.usage_months || 0} ខែ (${d.usage_days || 0} ថ្ងៃ)` : `${d.usage_months || 0} mo (${d.usage_days || 0} d)`,
+          d.calc_mode === 'flat_percent'
+            ? (isKm ? 'មិនគិតរយៈពេល' : 'No Duration')
+            : (isKm ? `${d.usage_months || 0} ខែ (${d.usage_days || 0} ថ្ងៃ)` : `${d.usage_months || 0} mo (${d.usage_days || 0} d)`),
           (+d.original_price || 0).toFixed(2),
           `${+d.charge_percent || 0}%`,
           (+d.deduction_amount || 0).toFixed(2),
@@ -20626,6 +22244,33 @@ function runReport(reportId, format = 'pdf') {
         rows: alerts.map(a => [a.severity.toUpperCase(), a.category, a.title, a.desc, a.isRead ? 'Read' : 'Unread'])
       };
     },
+    accidentRep: () => {
+      const rows = (DB.accidentInvestigations || []).filter(a => inReportPeriod(a.incident_date || a.created_at, 'period'));
+      const totCost = rows.reduce((s, a) => s + (+a.estimated_cost || 0), 0);
+      const totMonthly = rows.reduce((s, a) => s + (+a.repay_monthly || 0), 0);
+      return {
+        titleKm: `របាយការណ៍សង្ខេបការស្រាវជ្រាវឧបទ្ទវហេតុ (${range.labelKm})`,
+        titleEn: `Accident Investigation Summary - ${range.labelEn}`,
+        file: `Accident_Investigations_${range.fileTag}`,
+        stats: [
+          { label: isKm ? 'ករណីសរុប' : 'Total Cases', value: rows.length, color: '#be123c' },
+          { label: isKm ? 'កំពុងស្រាវជ្រាវ' : 'Investigating', value: rows.filter(a => a.status === 'investigating').length, color: '#d97706' },
+          { label: isKm ? 'ការខូចខាតប៉ាន់ស្មាន ($)' : 'Est. Loss ($)', value: '$' + totCost.toFixed(2), color: '#dc2626' },
+          { label: isKm ? 'សងប្រចាំខែសរុប ($)' : 'Total Monthly Repay ($)', value: '$' + totMonthly.toFixed(2), color: '#059669' }
+        ],
+        headers: isKm
+          ? ['កូដ', 'ថ្ងៃកើតហេតុ', 'ទីតាំង', 'រថយន្ត / សម្ភារៈ', 'ស្លាកលេខ', 'សាមីខ្លួន / អ្នកបើក', 'ភាគីសួរនាំ', 'កម្រិត', 'ខូចខាត ($)', 'សង/ខែ ($)', 'ចាប់ផ្ដើមបង់', 'បង់បញ្ចប់', 'មូលហេតុចម្បង', 'ការសន្និដ្ឋាន', 'ស្ថានភាព']
+          : ['Code', 'Date', 'Location', 'Vehicle / Asset', 'Plate No.', 'Involved / Driver', 'Interviewed', 'Severity', 'Est. Loss ($)', 'Monthly Repay ($)', 'Start Month', 'End Month', 'Root Cause', 'Conclusion', 'Status'],
+        rows: rows.map(a => {
+          const ivs = (a.interviews || []).filter(iv => (iv.name || '').trim() || (iv.statement || '').trim());
+          const invName = (a.interviews || []).find(iv => iv.role_key === 'involved_party')?.name || (a.interviews || []).find(iv => iv.role_key === 'driver_coworker')?.name || '-';
+          const sevLbl = a.severity === 'severe' ? (isKm ? 'ធ្ងន់ធ្ងរ' : 'Severe') : a.severity === 'moderate' ? (isKm ? 'មធ្យម' : 'Moderate') : (isKm ? 'ស្រាល' : 'Minor');
+          const stLbl = a.status === 'closed' ? (isKm ? 'បានបិទ' : 'Closed') : a.status === 'concluded' ? (isKm ? 'បានសន្និដ្ឋាន' : 'Concluded') : (isKm ? 'កំពុងស្រាវជ្រាវ' : 'Investigating');
+          const repayAmt = +a.repay_monthly > 0 ? '$' + (+a.repay_monthly).toFixed(2) : '-';
+          return [a.code, `${a.incident_date || '-'}${a.incident_time ? ' ' + a.incident_time : ''}`, a.location || '-', a.asset_name || '-', a.plate_no || '-', invName, `${ivs.length}/7`, sevLbl, '$' + (+a.estimated_cost || 0).toFixed(2), repayAmt, formatAccidentMonth(a.repay_start_month), formatAccidentMonth(a.repay_end_month), a.root_cause || '-', a.conclusion || '-', stLbl];
+        })
+      };
+    },
     auditLogsRep: () => {
       const rows = (DB.auditLogs || []).filter(a => inReportPeriod(a.created_at, 'period'));
       return {
@@ -20641,8 +22286,9 @@ function runReport(reportId, format = 'pdf') {
 
   window._lastReportBuilders = builders;
 
-  const rep = builders[reportId]?.();
-  if (!rep) return toast('❌ ' + t('empNoData'), 'error');
+  const rawRep = builders[reportId]?.();
+  if (!rawRep) return toast('❌ ' + t('empNoData'), 'error');
+  const rep = filterReportBySelectedCols(rawRep, reportId);
   if (!rep.rows.length) return toast(isKm ? `❌ គ្មានទិន្នន័យសម្រាប់ ${range.labelKm}` : `❌ No data for ${range.labelEn}`, 'error');
 
   if (format === 'excel') {
@@ -20653,7 +22299,44 @@ function runReport(reportId, format = 'pdf') {
     });
     exportXLSX(excelData, rep.file);
   } else {
-    openGenericReportPDF(rep.titleKm, rep.titleEn, rep.stats, [rep.headers], rep.rows);
+    const pdfOptions = reportId === 'deductionsRep' ? {
+      wrapText: true,
+      leftAlignHeaders: ['បុគ្គលិក', 'Employee'],
+      signatures: isKm ? [
+        { action: 'រៀបចំដោយ', title: 'រដ្ឋបាលផ្នែករថយន្ត', name: 'កុយ គ្រីត' },
+        { action: 'ត្រួតពិនិត្យ', title: 'ប្រធានរោងជាង', name: 'ជួប ចន្ថា' },
+        { action: 'ត្រួតពិនិត្យ', title: 'ប្រធានក្រុមចាត់ចែងរថយន្ត', name: 'ថុល ចាន់ធូ' },
+        { action: 'ផ្ទៀងផ្ទាត់', title: 'រដ្ឋបាលផ្នែករោងជាង', name: 'ស៊ា ពិសិដ្ឋ' },
+        { action: 'អនុម័ត', title: 'ជំនួយការអគ្គនាយក', name: 'តាន់ ថាភក្តី' }
+      ] : [
+        { action: 'Prepared By', title: 'Fleet Administration', name: 'កុយ គ្រីត' },
+        { action: 'Checked By', title: 'Workshop Manager', name: 'ជួប ចន្ថា' },
+        { action: 'Checked By', title: 'Fleet Operations Leader', name: 'ថុល ចាន់ធូ' },
+        { action: 'Verified By', title: 'Workshop Administration', name: 'ស៊ា ពិសិដ្ឋ' },
+        { action: 'Approved By', title: 'Assistant to Director General', name: 'តាន់ ថាភក្តី' }
+      ]
+    } : reportId === 'accidentRep' ? {
+      wrapText: true,
+      tableFontSize: '10.6px',
+      thFontSize: '10px',
+      cellPad: '6px 6px',
+      lineHeight: '1.5',
+      leftAlignHeaders: ['ទីតាំង', 'រថយន្ត', 'សាមីខ្លួន', 'មូលហេតុ', 'ការសន្និដ្ឋាន', 'Location', 'Vehicle', 'Involved', 'Root Cause', 'Conclusion'],
+      signatures: isKm ? [
+        { action: 'រៀបចំដោយ', title: 'រដ្ឋបាលផ្នែករថយន្ត', name: 'កុយ គ្រីត' },
+        { action: 'អ្នកដឹងឮ', title: 'ប្រធានរោងជាង', name: 'ជួប ចន្ថា' },
+        { action: 'អ្នកដឹងឮ', title: 'ប្រធានក្រុមចាត់ចែងរថយន្ត', name: 'ថុល ចាន់ធូ' },
+        { action: 'ត្រួតពិនិត្យ', title: 'រដ្ឋបាលផ្នែករោងជាង', name: 'ស៊ា ពិសិដ្ឋ' },
+        { action: 'អនុម័ត', title: 'ជំនួយការអគ្គនាយក', name: 'តាន់ ថាភក្តី' }
+      ] : [
+        { action: 'Prepared By', title: 'Fleet Administration', name: 'កុយ គ្រីត' },
+        { action: 'Witnessed By', title: 'Workshop Manager', name: 'ជួប ចន្ថា' },
+        { action: 'Witnessed By', title: 'Fleet Operations Leader', name: 'ថុល ចាន់ធូ' },
+        { action: 'Checked By', title: 'Workshop Administration', name: 'ស៊ា ពិសិដ្ឋ' },
+        { action: 'Approved By', title: 'Assistant to Director General', name: 'តាន់ ថាភក្តី' }
+      ]
+    } : null;
+    openGenericReportPDF(rep.titleKm, rep.titleEn, rep.stats, [rep.headers], rep.rows, pdfOptions);
   }
 }
 
@@ -20662,15 +22345,40 @@ function exportAllReportsWorkbook() {
   const range = getReportPeriodRange();
   const wb = XLSX.utils.book_new();
   const addSheet = (name, rows) => {
-    const data = rows.length ? rows : [{ 'Info': `No data for ${range.labelEn}` }];
-    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(data), name.slice(0, 31));
+    const seqKey = isKm ? 'ល.រ' : 'No.';
+    const rawData = rows.length ? rows : [{ 'Info': `No data for ${range.labelEn}` }];
+    const hasInfoOnly = rows.length === 0;
+    const data = hasInfoOnly
+      ? rawData
+      : rawData.map((r, i) => {
+          const keys = Object.keys(r);
+          if (keys.length && isReportSeqHeader(keys[0])) return r;
+          return { [seqKey]: i + 1, ...r };
+        });
+    const headers = Object.keys(data[0]);
+    const ws = XLSX.utils.json_to_sheet(data);
+    if (typeof computeSheetAutoCols === 'function' && headers.length) {
+      ws['!cols'] = computeSheetAutoCols(headers, data.map(r => headers.map(h => r[h])));
+      ws['!rows'] = [{ hpt: 26 }, ...data.map(() => ({ hpt: 22 }))];
+    }
+    XLSX.utils.book_append_sheet(wb, ws, String(name).slice(0, 31));
   };
-  const filteredEmps = getFilteredReportEmployees();
-  addSheet('Employees', filteredEmps.map(e => ({ Code: e.code, Name: e.full_name, DOB: e.date_of_birth || '', Dept: getDeptName(e.department_id), BankName: e.bank_name || '', BankAccount: e.bank_account || '', CarName: e.car_name || '', PlateNo: e.plate_no || '', ServiceDuration: calculateYearsOfService(e.hire_date), NSSF: hasEmpNssf(e) ? (getEmpNssfNo(e) || 'Yes') : 'No', TaxDeclared: hasEmpTax(e) ? (e.tax_name || e.tax_tin || 'Yes') : 'No', Status: e.status })));
+  const empRepRaw = typeof buildReportPreviewData === 'function' ? buildReportPreviewData('empMaster') : null;
+  if (empRepRaw && Array.isArray(empRepRaw.headers)) {
+    const empFiltered = filterReportBySelectedCols(empRepRaw, 'empMaster');
+    addSheet(isKm ? 'បញ្ជីឈ្មោះបុគ្គលិក' : 'Employee List', empFiltered.rows.map(r => {
+      const obj = {};
+      empFiltered.headers.forEach((h, i) => { obj[h] = r[i] ?? ''; });
+      return obj;
+    }));
+  } else {
+    const filteredEmps = getFilteredReportEmployees();
+    addSheet(isKm ? 'បញ្ជីឈ្មោះបុគ្គលិក' : 'Employee List', filteredEmps.map(e => ({ Code: e.code, Name: e.full_name, DOB: e.date_of_birth || '', Dept: getDeptName(e.department_id), BankName: e.bank_name || '', BankAccount: e.bank_account || '', CarName: e.car_name || '', PlateNo: e.plate_no || '', ServiceDuration: calculateYearsOfService(e.hire_date), NSSF: hasEmpNssf(e) ? (getEmpNssfNo(e) || 'Yes') : 'No', TaxDeclared: hasEmpTax(e) ? (e.tax_name || e.tax_tin || 'Yes') : 'No', Status: e.status })));
+  }
   addSheet('Attendance', (DB.attendance || []).filter(a => inReportPeriod(a.work_date || a.created_at, 'period')).map(a => ({ Date: a.work_date, Employee: getEmpName(a.employee_id), CheckIn: a.check_in || '', CheckOut: a.check_out || '', LateMin: a.late_minutes || 0, OTMin: a.overtime_minutes || 0, Status: a.status, Note: a.note || '' })));
   addSheet('Leaves', (DB.leaves || []).filter(l => inReportPeriod(l.start_date || l.created_at, 'period')).map(l => ({ Code: l.code, Employee: getEmpName(l.employee_id), Start: l.start_date, End: l.end_date, Days: l.total_days, Status: l.status })));
   addSheet('Payroll', (DB.payrolls || []).filter(p => inReportPeriod(`${p.period_year}-${String(p.period_month).padStart(2,'0')}-15`, 'period')).map(p => { const emp = DB.employees.find(x => x.id === p.employee_id); return { Month: `${p.period_month}/${p.period_year}`, Employee: getEmpName(p.employee_id), BankName: emp?.bank_name || '', BankAccount: emp?.bank_account || '', Base: p.base_salary, NSSF: p.nssf_employee, Tax: p.tax_amount, Net: p.net_salary }; }));
-  addSheet('SalaryDeductions', (DB.employeeDeductions || []).filter(d => inReportPeriod(d.incident_date || d.created_at, 'period')).map(d => ({ Code: d.code, EmployeeCode: d.employee_code || '', Employee: d.employee_name, Department: d.department_name || '', PlateNo: d.plate_no || '', AssetCode: d.asset_code || '', Asset: d.asset_name, Type: d.incident_type, UsageMonths: d.usage_months, OriginalPrice: d.original_price, ChargePct: d.charge_percent, DeductionAmount: d.deduction_amount, MonthlyDeduction: d.monthly_deduction, Months: d.installment_months, PayrollAuto: d.apply_to_payroll ? 'Yes' : 'No', Status: d.status, IncidentDate: d.incident_date, Reason: d.reason || '' })));
+  addSheet('SalaryDeductions', (DB.employeeDeductions || []).filter(d => inReportPeriod(d.incident_date || d.created_at, 'period')).map(d => ({ Code: d.code, EmployeeCode: d.employee_code || '', Employee: d.employee_name, Department: d.department_name || '', PlateNo: d.plate_no || '', AssetCode: d.asset_code || '', Asset: d.asset_name, Type: d.incident_type, CalcMode: d.calc_mode === 'flat_percent' ? 'Direct %' : 'Usage Tier', UsageMonths: d.calc_mode === 'flat_percent' ? 'N/A' : d.usage_months, OriginalPrice: d.original_price, ChargePct: d.charge_percent, DeductionAmount: d.deduction_amount, MonthlyDeduction: d.monthly_deduction, MonthlyMode: d.monthly_deduction_manual ? 'Manual' : 'Auto', Months: d.installment_months, PayrollAuto: d.apply_to_payroll ? 'Yes' : 'No', Status: d.status, IncidentDate: d.incident_date, Reason: d.reason || '' })));
   addSheet('Contracts', (DB.contracts || []).filter(c => inReportPeriod(c.start_date || c.created_at, 'asof') || inReportPeriod(c.created_at, 'asof')).map(c => ({ Code: c.code, Title: c.title, Party: c.party, Start: c.start_date, End: c.end_date, Status: c.status })));
   addSheet('Assets', (DB.assets || []).filter(a => inReportPeriod(a.purchase_date || a.created_at, 'asof') || inReportPeriod(a.created_at, 'asof')).map(a => ({ Code: a.asset_id, Item: a.item_name, Category: a.category_name, Holder: a.current_holder_name || '', Price: a.purchase_price, Status: a.status })));
   addSheet('Vehicles', (DB.vehicles || []).filter(v => inReportPeriod(v.maintenance_date || v.created_at, 'period')).map(v => ({ Plate: v.plate_no, Type: v.vehicle_type ? getCatalogLabel(MASTER_CATALOGS.truckType, v.vehicle_type) : '', Driver: v.driver_name, Date: v.maintenance_date, MaintenanceType: v.maint_type ? getCatalogLabel(MASTER_CATALOGS.vehicleMaintenanceType, v.maint_type) : '', Cost: v.cost, Status: v.status })));
@@ -20679,6 +22387,11 @@ function exportAllReportsWorkbook() {
   addSheet('PurchaseOrders', (DB.purchaseOrders || []).filter(p => inReportPeriod(p.created_at || p.expected_date, 'period')).map(p => ({ Code: p.code, Total: p.total, Expected: p.expected_date, Status: p.status })));
   addSheet('Budgets', (DB.budgets || []).map(b => { const s = computeBudgetActualBreakdown(b); return { Code: b.code, Title: b.title, Category: b.category, Period: `${b.period_type}:${b.period_value}`, Allocated: b.allocated_amount, Spent: s.spent, Remaining: s.remaining, Pct: s.pct.toFixed(1)+'%' }; }));
   addSheet('Expenses', (DB.expenses || []).filter(x => inReportPeriod(x.expense_date || x.created_at, 'period')).map(x => ({ Code: x.code, Title: x.title, Category: x.category, Date: x.expense_date, Amount: x.amount, Vendor: x.vendor || '' })));
+  addSheet('AccidentInvestigations', (DB.accidentInvestigations || []).filter(a => inReportPeriod(a.incident_date || a.created_at, 'period')).map(a => {
+    const ivMap = {};
+    (a.interviews || []).forEach(iv => { ivMap[iv.role_key] = [iv.name, iv.statement].filter(Boolean).join(': '); });
+    return { Code: a.code, Date: a.incident_date || '', Time: a.incident_time || '', Location: a.location || '', Asset: a.asset_name || '', PlateNo: a.plate_no || '', Type: a.incident_type || '', Severity: a.severity || '', EstCost: +a.estimated_cost || 0, MonthlyRepayUSD: +a.repay_monthly || 0, RepayStartMonth: formatAccidentMonth(a.repay_start_month), RepayEndMonth: formatAccidentMonth(a.repay_end_month), DriverOrCoworker: ivMap.driver_coworker || '', Witness1: ivMap.witness_1 || '', Witness2: ivMap.witness_2 || '', Witness3: ivMap.witness_3 || '', InvolvedParty: ivMap.involved_party || '', FleetForeman: ivMap.fleet_foreman || '', OtherDept: ivMap.other_dept || '', RootCause: a.root_cause || '', Conclusion: a.conclusion || '', CorrectiveAction: a.corrective_action || '', Status: a.status || '' };
+  }));
   addSheet('AuditLogs', (DB.auditLogs || []).filter(a => inReportPeriod(a.created_at, 'period')).map(a => ({ Date: a.created_at, Module: a.module, Action: a.action, Description: a.description })));
   XLSX.writeFile(wb, `SOKAN_All_Reports_${range.fileTag}.xlsx`);
   toast(isKm ? '✅ ទាញយករបាយការណ៍សរុបរួចរាល់!' : '✅ All-in-One Excel workbook downloaded!');
@@ -21265,32 +22978,45 @@ function exportMonthlyInventoryPDF() {
 // =====================================================
 // ✅ GENERIC REPORT PDF (Reusable)
 // =====================================================
-function openGenericReportPDF(title, titleEn, stats, headers, rows) {
+function openGenericReportPDF(title, titleEn, stats, headers, rows, options) {
   const printWindow = window.open('', '_blank');
   if (!printWindow) {
     toast(currentLang === 'km' ? '❌ Browser បិទ Popup' : '❌ Popup blocked by browser', 'error');
     return;
   }
 
-  const headerCols = (headers && headers[0]) ? headers[0] : [];
+  const opts = options && typeof options === 'object' ? options : {};
+  const wrapText = !!opts.wrapText;
+  const leftAlignHeaders = Array.isArray(opts.leftAlignHeaders) ? opts.leftAlignHeaders : [];
+  const customSignatures = Array.isArray(opts.signatures) && opts.signatures.length ? opts.signatures : null;
+
+  const rawHeaderCols = (headers && headers[0]) ? headers[0] : [];
+  const withSeq = prependReportSeq(rawHeaderCols, rows);
+  const headerCols = withSeq.headers;
+  rows = withSeq.rows;
   const colCount = headerCols.length || 1;
   const statList = Array.isArray(stats) ? stats : [];
   const statCols = Math.max(1, Math.min(statList.length || 1, 4));
+  const leftAlignColSet = new Set();
+  headerCols.forEach((h, idx) => {
+    const hs = String(h || '').trim().toLowerCase();
+    const explicitMatch = leftAlignHeaders.some(lh => hs === String(lh).trim().toLowerCase() || hs.includes(String(lh).trim().toLowerCase()));
+    if (explicitMatch || isReportLeftAlignHeader(h)) {
+      leftAlignColSet.add(idx);
+    }
+  });
 
-  const tableFontSize = colCount >= 14 ? '8.5px' : colCount >= 10 ? '9.5px' : '10.5px';
-  const thFontSize = colCount >= 14 ? '8px' : colCount >= 10 ? '8.5px' : '9.5px';
-  const cellPad = colCount >= 14 ? '4px 3.5px' : colCount >= 10 ? '5px 5px' : '6px 7px';
+  const tableFontSize = opts.tableFontSize || (colCount >= 16 ? '7.2px' : colCount >= 12 ? '8px' : colCount >= 8 ? '8.8px' : '9.6px');
+  const thFontSize = opts.thFontSize || (colCount >= 16 ? '6.6px' : colCount >= 12 ? '7.4px' : colCount >= 8 ? '8px' : '8.8px');
+  const cellPad = opts.cellPad || (colCount >= 16 ? '3px 4px' : colCount >= 12 ? '3px 5px' : colCount >= 8 ? '4px 6px' : '4px 8px');
+  const cellLineHeight = opts.lineHeight || '1.45';
 
-  const getCellClass = (raw) => {
+  const getCellClass = (raw, colIdx) => {
+    if (colIdx === 0 && isReportSeqHeader(headerCols[0])) return 'cell-seq';
+    if (leftAlignColSet.has(colIdx)) return 'cell-left';
     const s = String(raw ?? '').trim();
-    if (!s || s === '-') return 'cell-nowrap';
-    if (/^[-+]?\$?\d[\d,]*(\.\d+)?%?$/.test(s)) return s.includes('$') ? 'cell-money' : 'cell-nowrap';
-    if (/^\d{4}-\d{2}-\d{2}/.test(s) || /^\d{1,2}\/\d{4}$/.test(s)) return 'cell-nowrap';
-    if (/^[A-Za-z0-9]{1,8}[-_]\d+/.test(s) || /^\d+-\d+/.test(s) || /^[A-Za-z]{1,5}\d{1,6}$/.test(s) || /^[+0-9][0-9\s\-/]{5,20}$/.test(s)) return 'cell-nowrap';
-    if (/^\d+\s*(ឆ្នាំ|ខែ|ថ្ងៃ|days?|months?|years?)(\s+\d+\s*(ឆ្នាំ|ខែ|ថ្ងៃ|days?|months?|years?))?$/i.test(s)) return 'cell-nowrap';
-    if (/^(active|probation|inactive|resigned|terminated|pending|approved|rejected|settled|deducting|cancelled|read|unread|មាន|គ្មាន|មិនទាន់|ផ្ទាល់|ស្វ័យប្រវត្តិ|អនុម័ត|រង់ចាំ)$/i.test(s)) return 'cell-nowrap';
-    if (s.length >= 6 || /\s/.test(s)) return 'cell-left';
-    return 'cell-nowrap';
+    if (/^[-+]?\$?\d[\d,]*(\.\d+)?%?$/.test(s) && s.includes('$')) return 'cell-money';
+    return 'cell-equal';
   };
 
   const html = `
@@ -21409,13 +23135,19 @@ function openGenericReportPDF(title, titleEn, stats, headers, rows) {
           font-size: ${tableFontSize};
         }
         thead { display: table-header-group; }
-        tbody tr { break-inside: avoid; page-break-inside: avoid; }
+        thead tr { height: 28px; }
+        tbody tr { height: 24px; break-inside: avoid; page-break-inside: avoid; }
         tbody tr:nth-child(even) { background: #f8fafc; }
         th, td {
           border: 1px solid #334155;
           padding: ${cellPad};
           text-align: center;
           vertical-align: middle;
+          white-space: nowrap;
+          overflow: hidden;
+          text-overflow: ellipsis;
+          height: 24px;
+          line-height: 1.25;
         }
         th {
           background: #1e40af;
@@ -21423,13 +23155,28 @@ function openGenericReportPDF(title, titleEn, stats, headers, rows) {
           font-family: 'Moul', serif;
           font-size: ${thFontSize};
           font-weight: 400;
-          line-height: 1.4;
-          white-space: normal;
-          overflow-wrap: break-word;
+          height: 28px;
+          line-height: 1.25;
         }
-        td.cell-nowrap { white-space: nowrap; }
-        td.cell-left { text-align: left; white-space: normal; overflow-wrap: break-word; }
-        td.cell-money { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+        td.cell-equal { text-align: center; }
+        td.cell-seq, th.cell-seq { text-align: center !important; width: 34px; min-width: 28px; font-variant-numeric: tabular-nums; }
+        td.cell-left { text-align: left !important; }
+        th.cell-left { text-align: left !important; }
+        td.cell-money { text-align: center; font-variant-numeric: tabular-nums; }
+        table.report-wrap-table { table-layout: auto; width: 100%; }
+        table.report-wrap-table th,
+        table.report-wrap-table td {
+          white-space: normal !important;
+          word-break: break-word;
+          overflow-wrap: anywhere;
+          overflow: visible;
+          text-overflow: clip;
+          height: auto !important;
+          min-height: 24px;
+          line-height: ${cellLineHeight};
+          padding: ${cellPad};
+        }
+        table.report-wrap-table tbody tr { height: auto !important; }
         .footer {
           margin-top: 22px;
           display: flex;
@@ -21437,6 +23184,39 @@ function openGenericReportPDF(title, titleEn, stats, headers, rows) {
           font-family: 'Siemreap', sans-serif;
           font-size: 11px;
         }
+        .footer-sig-grid {
+          margin-top: 20px;
+          display: grid;
+          grid-template-columns: repeat(${customSignatures ? customSignatures.length : 2}, minmax(0, 1fr));
+          gap: 8px;
+          font-family: 'Siemreap', sans-serif;
+          font-size: 10px;
+          align-items: stretch;
+        }
+        .sig-grid-item {
+          text-align: center;
+          border: 1px solid #cbd5e1;
+          border-radius: 8px;
+          padding: 8px 8px 10px;
+          height: 100%;
+          min-height: 155px;
+          min-width: 0;
+          display: flex;
+          flex-direction: column;
+          justify-content: space-between;
+          background: #ffffff;
+          overflow: hidden;
+          break-inside: avoid;
+          page-break-inside: avoid;
+        }
+        .sig-head { min-height: 38px; display: flex; flex-direction: column; justify-content: flex-start; gap: 2px; }
+        .sig-action { font-weight: 700; color: #1e3a8a; font-size: 10px; line-height: 1.35; }
+        .sig-title { color: #475569; font-size: 9px; line-height: 1.35; }
+        .sig-grid-space { height: 62px; }
+        .sig-grid-line { border-top: 1px dotted #475569; padding-top: 5px; font-size: 9px; line-height: 1.5; color: #0f172a; text-align: left; }
+        .sig-grid-name-row { display: flex; align-items: baseline; gap: 3px; white-space: nowrap; }
+        .sig-grid-name-val { flex: 1; min-width: 0; border-bottom: 1px dotted #64748b; }
+        .sig-grid-name-val.has-name { border-bottom: none; font-weight: 700; white-space: normal; word-break: keep-all; }
         .signature-box { text-align: center; width: 200px; }
         .signature-line { border-top: 1px solid #334155; margin-top: 48px; padding-top: 5px; }
         .footer-note {
@@ -21519,17 +23299,33 @@ function openGenericReportPDF(title, titleEn, stats, headers, rows) {
         `).join('')}
       </div>` : ''}
       
-      <table>
+      <table class="${wrapText ? 'report-wrap-table' : ''}">
         <thead>
-          <tr>${headerCols.map(h => `<th>${escapeHtml(String(h))}</th>`).join('')}</tr>
+          <tr>${headerCols.map((h, colIdx) => `<th class="${colIdx === 0 && isReportSeqHeader(h) ? 'cell-seq' : leftAlignColSet.has(colIdx) ? 'cell-left' : ''}">${escapeHtml(String(h))}</th>`).join('')}</tr>
         </thead>
         <tbody>
           ${rows.length ? rows.map(row => `
-            <tr>${row.map(cell => `<td class="${getCellClass(cell)}">${escapeHtml(String(cell ?? ''))}</td>`).join('')}</tr>
+            <tr>${row.map((cell, colIdx) => `<td class="${getCellClass(cell, colIdx)}">${escapeHtml(String(cell ?? ''))}</td>`).join('')}</tr>
           `).join('') : `<tr><td colspan="${colCount}" style="text-align: center; padding: 20px; color: #94a3b8;">${escapeHtml(t('empNoData'))}</td></tr>`}
         </tbody>
       </table>
       
+      ${customSignatures ? `
+      <div class="footer-sig-grid">
+        ${customSignatures.map(sig => `
+          <div class="sig-grid-item">
+            <div class="sig-head">
+              <div class="sig-action">${escapeHtml(sig.action || '')}</div>
+              <div class="sig-title">${escapeHtml(sig.title || '')}</div>
+            </div>
+            <div class="sig-grid-space"></div>
+            <div class="sig-grid-line">
+              <div class="sig-grid-name-row"><span>${currentLang === 'km' ? 'ឈ្មោះ៖' : 'Name:'}</span><span class="sig-grid-name-val${sig.name ? ' has-name' : ''}">${sig.name ? escapeHtml(sig.name) : ''}</span></div>
+              <div>${currentLang === 'km' ? 'ថ្ងៃទី: ___/___/20___' : 'Date: ___/___/20___'}</div>
+            </div>
+          </div>
+        `).join('')}
+      </div>` : `
       <div class="footer">
         <div class="signature-box">
           <div>${currentLang === 'km' ? 'ហត្ថលេខាអ្នករៀបចំ' : 'Prepared By'}</div>
@@ -21539,7 +23335,7 @@ function openGenericReportPDF(title, titleEn, stats, headers, rows) {
           <div>${currentLang === 'km' ? 'ហត្ថលេខានាយក' : 'Approved By'}</div>
           <div class="signature-line"></div>
         </div>
-      </div>
+      </div>`}
       
       <div class="footer-note">
         ${currentLang === 'km' ? `បង្កើតនៅ ថ្ងៃទី ${new Date().getDate()} ខែ ${new Date().getMonth()+1} ឆ្នាំ ${new Date().getFullYear()}` : `Generated on ${formatCurrentDateText()}`}
@@ -22100,15 +23896,41 @@ function showPage(page) {
   setTimeout(updateBadges, 50);
   window.dispatchEvent(new CustomEvent('hr-db-updated'));
 }
+function computeSheetAutoCols(headers, rows) {
+  const estimateLen = (val) => {
+    const s = String(val ?? '');
+    let len = 0;
+    for (let i = 0; i < s.length; i++) {
+      const code = s.charCodeAt(i);
+      len += (code >= 0x1780 && code <= 0x17FF) || code > 0x2000 ? 1.45 : 1;
+    }
+    return len;
+  };
+  return headers.map((h, ci) => {
+    let maxLen = estimateLen(h);
+    const limit = Math.min(rows.length, 400);
+    for (let r = 0; r < limit; r++) {
+      const l = estimateLen(rows[r]?.[ci]);
+      if (l > maxLen) maxLen = l;
+    }
+    return { wch: Math.max(8, Math.min(48, Math.ceil(maxLen + 3))) };
+  });
+}
+
 function exportXLSX(data, filename) {
-  const headers = data.length ? Object.keys(data[0]) : [];
+  const rawHeaders = data.length ? Object.keys(data[0]) : [];
+  const needSeq = rawHeaders.length > 0 && !isReportSeqHeader(rawHeaders[0]);
+  const seqKey = currentLang === 'km' ? 'ល.រ' : 'No.';
+  const normalizedData = needSeq ? data.map((row, idx) => ({ [seqKey]: idx + 1, ...row })) : data;
+  const headers = normalizedData.length ? Object.keys(normalizedData[0]) : [];
+  const dataRows = normalizedData.map(row => headers.map(h => row[h] ?? ''));
   const lastCol = Math.max(headers.length - 1, 0);
   const wsData = [
     [DB.settings.companyName || 'ក្រុមហ៊ុន សុកន ត្រេនស្ព័ត ឯ.ក'],
     [DB.settings.companyNameEn || 'SOKAN TRANSPORT PTE., LTD.'],
     [String(filename || 'Report').replace(/_/g, ' ')],
     [],
-    ...(headers.length ? [headers, ...data.map(row => headers.map(h => row[h] ?? ''))] : [])
+    ...(headers.length ? [headers, ...dataRows] : [])
   ];
   const ws = XLSX.utils.aoa_to_sheet(wsData);
   ws['!merges'] = [
@@ -22116,6 +23938,17 @@ function exportXLSX(data, filename) {
     { s: { r: 1, c: 0 }, e: { r: 1, c: lastCol } },
     { s: { r: 2, c: 0 }, e: { r: 2, c: lastCol } }
   ];
+  if (headers.length) {
+    ws['!cols'] = computeSheetAutoCols(headers, dataRows);
+    ws['!rows'] = [
+      { hpt: 24 },
+      { hpt: 20 },
+      { hpt: 20 },
+      { hpt: 10 },
+      { hpt: 26 },
+      ...dataRows.map(() => ({ hpt: 22 }))
+    ];
+  }
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, ws, 'Report');
   XLSX.writeFile(wb, `${filename}_${new Date().toISOString().split('T')[0]}.xlsx`);
@@ -22183,11 +24016,25 @@ document.addEventListener('DOMContentLoaded', () => {
       const act = hashParams.get('act') || searchParams.get('act') || 'check_in';
       const empCode = hashParams.get('emp') || searchParams.get('emp') || '';
       openAttendanceKiosk(act, empCode);
+    } else if (h.startsWith('#emp-card=')) {
+      const empCode = decodeURIComponent(h.replace('#emp-card=', ''));
+      const matched = findEmployeeByScanInput(empCode);
+      if (currentUser && matched) {
+        viewEmployeeIDCardModal(matched.id);
+      } else if (currentUser) {
+        openQRProfileScannerModal(null);
+      }
     } else if (h.startsWith('#emp-profile=')) {
       const empCode = decodeURIComponent(h.replace('#emp-profile=', ''));
-      if (currentUser) openQRProfileScannerModal(findEmployeeByScanInput(empCode)?.id || null);
+      const matched = findEmployeeByScanInput(empCode);
+      if (currentUser && matched) {
+        viewEmpProfile(matched.id);
+      } else if (currentUser) {
+        openQRProfileScannerModal(null);
+      }
     }
   }
+  window.handleAppHashRoute = handleAppHashRoute;
   handleAppHashRoute();
   window.addEventListener('hashchange', handleAppHashRoute);
 });
@@ -23071,106 +24918,51 @@ function printAssetTagPDF(assetId) {
 // =====================================================
 // MODULE D: IN-APP REPORT PREVIEW MODAL
 // =====================================================
-function previewReport(reportId, isLiveRefresh = false) {
-  window._activePreviewReportId = reportId;
+function buildReportPreviewData(reportId) {
   const range = getReportPeriodRange();
   const km = currentLang === 'km';
-  const specialData = {
-    stockBalance: () => ({
-      titleKm: 'របាយការណ៍សមតុល្យស្តុក', titleEn: 'Stock Balance',
-      stats: [{ label: t('invTotalItems'), value: DB.inventory.length, color: '#1e40af' }, { label: t('invValue'), value: '$' + DB.inventory.reduce((s,i)=>s+(i.quantity*i.unit_price),0).toFixed(2), color: '#16a34a' }],
-      headers: [t('code'), t('name'), t('invQty'), t('invMin'), t('invPrice'), t('totalValue'), t('location')],
-      rows: DB.inventory.map(i => [i.code, locName(i), i.quantity, i.min_stock, '$' + Number(i.unit_price||0).toFixed(2), '$' + (i.quantity*Number(i.unit_price||0)).toFixed(2), i.location_name || '-'])
-    }),
-    assetRegister: () => ({
-      titleKm: 'របាយការណ៍បញ្ជីសម្ភារៈ', titleEn: 'Asset Register',
-      stats: [{ label: t('dashTotalAssets'), value: DB.assets.length, color: '#1e40af' }, { label: t('totalValue'), value: '$' + DB.assets.reduce((s,a)=>s+(Number(a.purchase_price)||0),0).toFixed(2), color: '#7c3aed' }],
-      headers: [t('assetCode'), t('assetName'), t('assetCategory'), t('assetSerial'), t('assetPurchasePrice'), t('status'), t('location')],
-      rows: DB.assets.map(a => [a.asset_id, a.item_name, a.category_name || '-', a.serial_number || '-', '$' + Number(a.purchase_price||0).toFixed(2), locAssetStatus(a.status), a.location_name || '-'])
-    }),
-    assetByEmployee: () => ({
-      titleKm: 'សម្ភារៈតាមបុគ្គលិក', titleEn: 'Asset by Employee',
-      stats: [{ label: t('employee'), value: DB.employees.length, color: '#1e40af' }],
-      headers: [t('employee'), t('department'), t('invQty'), t('assetCode')],
-      rows: DB.employees.map(emp => { const list = DB.assets.filter(a => a.current_holder_id === emp.id); return list.length ? [emp.full_name, getDeptName(emp.department_id), list.length, list.map(x=>x.asset_id).join(', ')] : null; }).filter(Boolean)
-    }),
-    assetByDepartment: () => ({
-      titleKm: 'សម្ភារៈតាមផ្នែក', titleEn: 'Asset by Department',
-      stats: [{ label: t('department'), value: DB.departments.length, color: '#1e40af' }],
-      headers: [t('department'), t('code'), t('assets')],
-      rows: DB.departments.map(d => { const emps = DB.employees.filter(e=>e.department_id===d.id); const cnt = DB.assets.filter(a=>emps.some(e=>e.id===a.current_holder_id)).length; return cnt ? [locName(d), d.code, cnt] : null; }).filter(Boolean)
-    }),
-    assetByLocation: () => ({
-      titleKm: 'សម្ភារៈតាមទីតាំង', titleEn: 'Asset by Location',
-      stats: [{ label: t('location'), value: DB.assetLocations.length, color: '#1e40af' }],
-      headers: [t('location'), t('code'), t('invQty'), t('totalValue')],
-      rows: DB.assetLocations.map(l => { const list = DB.assets.filter(a=>a.location_id===l.id); return list.length ? [locName(l), l.code, list.length, '$' + list.reduce((s,a)=>s+(Number(a.purchase_price)||0),0).toFixed(2)] : null; }).filter(Boolean)
-    }),
-    stockMovement: () => ({
-      titleKm: 'ចលនាចេញ-ចូលស្តុក', titleEn: 'Stock Movement',
-      stats: [{ label: t('invMovement'), value: (DB.inventoryMovements||[]).length, color: '#1e40af' }],
-      headers: [t('date'), t('code'), t('name'), t('invMovementType'), t('invQty'), 'Balance', t('invReference')],
-      rows: (DB.inventoryMovements||[]).map(m => [String(m.created_at||'').slice(0,10), m.code, m.name || '-', getCatalogLabel(STOCK_MOVEMENT_TYPES, m.type), m.quantity, m.after_qty, m.reference || m.ref || '-'])
-    }),
-    issueReturn: () => ({
-      titleKm: 'ប្រគល់ & ប្រគល់ត្រឡប់សម្ភារៈ', titleEn: 'Issue & Return',
-      stats: [{ label: t('assetIssue'), value: (DB.assetIssues||[]).length, color: '#1e40af' }, { label: t('assetReturn'), value: (DB.assetReturns||[]).length, color: '#ca8a04' }],
-      headers: [t('category'), t('code'), t('assetName'), t('employee'), t('date')],
-      rows: [...(DB.assetIssues||[]).map(i=>[t('assetIssue'),i.code,i.asset_name,i.employee_name,i.issue_date]), ...(DB.assetReturns||[]).map(r=>[t('assetReturn'),r.code,r.asset_name,r.employee_name,r.return_date])]
-    }),
-    lostDamaged: () => ({
-      titleKm: 'សម្ភារៈបាត់ / ខូចខាត', titleEn: 'Lost & Damaged',
-      stats: [{ label: t('stLost'), value: (DB.assetLost||[]).length, color: '#dc2626' }, { label: t('stDamaged'), value: (DB.assetDamages||[]).length, color: '#f97316' }],
-      headers: [t('category'), t('assetName'), t('employee'), t('date'), 'Cost ($)'],
-      rows: [...(DB.assetLost||[]).map(l=>[t('stLost'),l.asset_name,l.employee_name,l.date_lost,l.cost]), ...(DB.assetDamages||[]).map(d=>[t('stDamaged'),d.asset_name,d.user_name,d.damage_date,d.repair_cost])]
-    }),
-    repairCost: () => ({
-      titleKm: 'ថ្លៃជួសជុលសម្ភារៈ', titleEn: 'Repair Cost',
-      stats: [{ label: t('total'), value: (DB.assetMaintenance||[]).length, color: '#1e40af' }, { label: t('vehCost'), value: '$' + (DB.assetMaintenance||[]).reduce((s,m)=>s+(Number(m.cost)||0),0).toFixed(2), color: '#dc2626' }],
-      headers: [t('assetCode'), t('assetName'), t('vehProblem'), 'Technician', t('vehCost'), t('date')],
-      rows: (DB.assetMaintenance||[]).map(m => [m.asset_code, m.asset_name, m.problem, m.technician || '-', '$' + Number(m.cost||0).toFixed(2), m.repair_date || '-'])
-    }),
-    warrantyExpiry: () => ({
-      titleKm: 'ការធានាសម្ភារៈផុតកំណត់', titleEn: 'Warranty Expiry',
-      stats: [{ label: t('total'), value: DB.assets.filter(a=>a.warranty_expiry).length, color: '#1e40af' }],
-      headers: [t('assetCode'), t('assetName'), t('assetSerial'), t('assetWarranty'), t('leaveDays')],
-      rows: DB.assets.filter(a=>a.warranty_expiry).map(a => { const d = Math.ceil((new Date(a.warranty_expiry)-new Date())/86400000); return [a.asset_id, a.item_name, a.serial_number||'-', a.warranty_expiry, d<0?t('stExpired'):`${d}d`]; })
-    }),
-    stockCount: () => ({
-      titleKm: 'រាប់ផ្ទៀងផ្ទាត់ស្តុក', titleEn: 'Physical Stock Count',
-      stats: [{ label: t('total'), value: (DB.assetStockCounts||[]).length, color: '#1e40af' }],
-      headers: [t('code'), t('name'), 'System', 'Physical', 'Variance', t('date')],
-      rows: (DB.assetStockCounts||[]).map(c => [c.item_code, c.item_name, c.system_qty, c.physical_qty, c.physical_qty - c.system_qty, c.count_date])
-    }),
-    disposal: () => ({
-      titleKm: 'បោះបង់សម្ភារៈ', titleEn: 'Asset Disposal',
-      stats: [{ label: t('total'), value: (DB.assetDisposals||[]).length, color: '#1e40af' }],
-      headers: [t('assetCode'), t('assetName'), t('assetPurchasePrice'), t('date'), t('leaveReason')],
-      rows: (DB.assetDisposals||[]).map(d => [d.asset_code, d.asset_name, '$' + Number(d.purchase_value||0).toFixed(2), d.disposal_date, d.reason || '-'])
-    }),
-    monthlyInventory: () => ({
-      titleKm: 'វាយតម្លៃស្តុកតាមគ្រា', titleEn: 'Period Inventory Valuation',
-      stats: [{ label: t('invTotalItems'), value: DB.inventory.length, color: '#1e40af' }, { label: t('invValue'), value: '$' + DB.inventory.reduce((s,i)=>s+(i.quantity*i.unit_price),0).toFixed(2), color: '#16a34a' }],
-      headers: [t('code'), t('name'), t('invQty'), t('invPrice'), t('totalValue')],
-      rows: DB.inventory.map(i => [i.code, locName(i), i.quantity, '$' + Number(i.unit_price||0).toFixed(2), '$' + (i.quantity*Number(i.unit_price||0)).toFixed(2)])
-    })
-  };
-
-  let rep = specialData[reportId]?.();
-  if (!rep) {
-    // Trigger runReport builders capture cleanly via silent helper if needed
+  const specialData = getSpecialReportDataMap();
+  let rawRep = specialData[reportId]?.();
+  if (!rawRep) {
     const empRows = getFilteredReportEmployees();
     const fallbacks = {
-      empMaster: () => ({ titleKm: `បញ្ជីបុគ្គលិក (${range.labelKm})`, titleEn: `Employee Master - ${range.labelEn}`, stats: [{ label: km ? 'សរុប' : 'Total', value: empRows.length, color: '#1e40af' }, { label: km ? 'មានធនាគារ' : 'With Bank', value: empRows.filter(e=>e.bank_name||e.bank_account).length, color: '#059669' }, { label: km ? 'មានឡាន/ស្លាកលេខ' : 'With Vehicle', value: empRows.filter(e=>e.car_name||e.plate_no).length, color: '#d97706' }], headers: km ? ['អត្តលេខ','ឈ្មោះ','ផ្នែក','តំណែង','ធនាគារ','លេខគណនី','ឈ្មោះឡាន','ស្លាកលេខរថយន្ត','ស្ថានភាព'] : ['Emp ID','Name','Department','Position','Bank','Account No.','Vehicle','Plate No.','Status'], rows: empRows.map(e=>[e.employee_id||e.code,e.full_name,getDeptName(e.department_id),getPosName(e.position_id),e.bank_name||'-',e.bank_account||'-',e.car_name||'-',e.plate_no||'-',e.status]) }),
-      nssfTax: () => ({ titleKm: `ប.ស.ស & ពន្ធ (${range.labelKm})`, titleEn: `NSSF & Tax - ${range.labelEn}`, stats: [{ label: km ? 'មាន ប.ស.ស' : 'Has NSSF', value: empRows.filter(hasEmpNssf).length, color: '#0891b2' }, { label: km ? 'ប្រកាសពន្ធ' : 'Tax Declared', value: empRows.filter(hasEmpTax).length, color: '#d97706' }], headers: km ? ['កូដ','ឈ្មោះ','ប.ស.ស','លេខ ប.ស.ស','ប្រកាសពន្ធ','TIN'] : ['Code','Name','NSSF','NSSF No.','Tax Filing','TIN'], rows: empRows.map(e=>[e.code,e.full_name,hasEmpNssf(e)?(km?'មាន':'Yes'):(km?'គ្មាន':'No'),getEmpNssfNo(e)||'-',hasEmpTax(e)?(km?'មាន':'Yes'):(km?'គ្មាន':'No'),e.tax_tin||'-']) }),
+      empMaster: () => ({
+        titleKm: `បញ្ជីបុគ្គលិក (${range.labelKm})`, titleEn: `Employee Master - ${range.labelEn}`,
+        stats: [
+          { label: km ? 'សរុប' : 'Total', value: empRows.length, color: '#1e40af' },
+          { label: km ? 'មានធនាគារ' : 'With Bank', value: empRows.filter(e=>e.bank_name||e.bank_account).length, color: '#059669' },
+          { label: km ? 'មានឡាន/ស្លាកលេខ' : 'With Vehicle', value: empRows.filter(e=>e.car_name||e.plate_no).length, color: '#d97706' }
+        ],
+        headers: km
+          ? ['អត្តលេខ', 'កូដ', 'ឈ្មោះ', 'ភេទ', 'ថ្ងៃខែឆ្នាំកំណើត', 'ផ្នែក', 'មុខតំណែង', 'សាខា', 'ទូរស័ព្ទ', 'អ៊ីមែល', 'អាសយដ្ឋាន', 'អត្តសញ្ញាណប័ណ្ណ', 'ប័ណ្ណបើកបរ', 'ធនាគារ', 'លេខគណនី', 'ឈ្មោះឡាន', 'ស្លាកលេខរថយន្ត', 'ថ្ងៃចូលធ្វើការ', 'អាយុកាលការងារ', 'ប.ស.ស', 'ប្រកាសពន្ធ', 'ប្រាក់គោល ($)', 'ស្ថានភាព']
+          : ['Emp ID', 'Code', 'Name', 'Gender', 'DOB', 'Department', 'Position', 'Branch', 'Phone', 'Email', 'Address', 'National ID', 'Driving License', 'Bank', 'Bank Account', 'Vehicle Name', 'Plate No.', 'Hire Date', 'Tenure', 'NSSF', 'Tax Filing', 'Base Salary ($)', 'Status'],
+        rows: empRows.map(e => {
+          const br = (DB.branches || []).find(b => b.id === e.branch_id);
+          return [
+            e.employee_id || e.code, e.code || '-', e.full_name,
+            getCatalogLabel(MASTER_CATALOGS.gender, e.gender, '-'),
+            e.date_of_birth || '-', getDeptName(e.department_id), getPosName(e.position_id),
+            br ? locName(br) : '-', e.phone || '-', e.email || '-',
+            getEmployeeFullAddress(e) || '-', e.national_id || '-',
+            e.driving_license_no || e.driving_license || '-',
+            e.bank_name || '-', e.bank_account || '-', e.car_name || '-', e.plate_no || '-',
+            e.hire_date || '-', calculateYearsOfService(e.hire_date),
+            hasEmpNssf(e) ? (getEmpNssfNo(e) || (km ? 'មាន' : 'Yes')) : (km ? 'គ្មាន' : 'No'),
+            hasEmpTax(e) ? (e.tax_name || e.tax_tin || (km ? 'ប្រកាសពន្ធ' : 'Declared')) : (km ? 'មិនទាន់' : 'Pending'),
+            Number(e.base_salary || 0).toFixed(2),
+            getCatalogLabel(MASTER_CATALOGS.empStatus, e.status, e.status || '-')
+          ];
+        })
+      }),
+      nssfTax: () => ({ titleKm: `ប.ស.ស & ពន្ធ (${range.labelKm})`, titleEn: `NSSF & Tax - ${range.labelEn}`, stats: [{ label: km ? 'មាន ប.ស.ស' : 'Has NSSF', value: empRows.filter(hasEmpNssf).length, color: '#0891b2' }, { label: km ? 'ប្រកាសពន្ធ' : 'Tax Declared', value: empRows.filter(hasEmpTax).length, color: '#d97706' }], headers: km ? ['កូដ','ឈ្មោះបុគ្គលិក','ថ្ងៃខែឆ្នាំកំណើត','ផ្នែក','អាយុកាលការងារ','មាន ប.ស.ស','លេខ ប.ស.ស','ប្រកាសពន្ធ','ឈ្មោះប្រកាសពន្ធ','TIN','បន្ទុក'] : ['Code','Name','DOB','Department','Tenure','NSSF','NSSF No.','Tax Filing','Tax Name','TIN','Dependents'], rows: empRows.map(e=>[e.code,e.full_name,e.date_of_birth||'-',getDeptName(e.department_id),calculateYearsOfService(e.hire_date),hasEmpNssf(e)?(km?'មាន':'Yes'):(km?'គ្មាន':'No'),getEmpNssfNo(e)||'-',hasEmpTax(e)?(km?'មាន':'Yes'):(km?'គ្មាន':'No'),e.tax_name||'-',e.tax_tin||'-',km?`${e.tax_spouse?'មានប្ដី/ប្រពន្ធ':'គ្មាន'} / កូន ${e.tax_children||0}`:`${e.tax_spouse?'Spouse':'No Spouse'} / ${e.tax_children||0}`]) }),
       orgStructure: () => ({ titleKm: 'រចនាសម្ព័ន្ធ & តំណែង', titleEn: 'Organization Structure', stats: [{ label: km ? 'ផ្នែក' : 'Departments', value: DB.departments.length, color: '#7c3aed' }], headers: km ? ['ផ្នែក','សាខា','បុគ្គលិក','មុខតំណែង'] : ['Department','Branch','Employees','Positions'], rows: DB.departments.map(d=>[locName(d),locName(DB.branches.find(b=>b.id===d.branch_id))||'-',DB.employees.filter(e=>e.department_id===d.id).length,DB.positions.filter(p=>p.department_id===d.id).length]) }),
-      attendanceRep: () => { const r=(DB.attendance||[]).filter(a=>inReportPeriod(a.work_date||a.created_at,'period')); const stLbl=s=>s==='present'?t('stPresent'):s==='late'?t('stLate'):s==='mission'?t('stMission'):s==='early_leave'?t('stEarlyLeave'):s==='overtime'?t('stOvertime'):s==='absent'?t('stAbsent'):s; return { titleKm: `វត្តមាន (${range.labelKm})`, titleEn: `Attendance - ${range.labelEn}`, stats: [{ label: km ? 'សរុប' : 'Total', value: r.length, color: '#059669' }, { label: t('stMission'), value: r.filter(a=>a.status==='mission').length, color: '#0f766e' }, { label: t('stEarlyLeave'), value: r.filter(a=>a.status==='early_leave').length, color: '#ea580c' }], headers: km ? ['ថ្ងៃ','បុគ្គលិក','ចូល','ចេញ','យឺត(ន)','OT(ន)','ស្ថានភាព'] : ['Date','Employee','Check In','Check Out','Late(m)','OT(m)','Status'], rows: r.map(a=>[a.work_date,getEmpName(a.employee_id),a.check_in||'-',a.check_out||'-',a.late_minutes||0,a.overtime_minutes||0,stLbl(a.status)]) }; },
-      leaveRep: () => { const r=(DB.leaves||[]).filter(l=>inReportPeriod(l.start_date||l.created_at,'period')); return { titleKm: `សុំច្បាប់ (${range.labelKm})`, titleEn: `Leave Requests - ${range.labelEn}`, stats: [{ label: km ? 'សរុប' : 'Total', value: r.length, color: '#d97706' }], headers: km ? ['កូដ','បុគ្គលិក','ចាប់ពី','ដល់','ថ្ងៃ','ស្ថានភាព'] : ['Code','Employee','Start','End','Days','Status'], rows: r.map(l=>[l.code,getEmpName(l.employee_id),l.start_date,l.end_date,l.total_days,l.status]) }; },
-      payrollRep: () => { const r=(DB.payrolls||[]).filter(p=>inReportPeriod(`${p.period_year}-${String(p.period_month).padStart(2,'0')}-15`,'period')); return { titleKm: `ប្រាក់បៀវត្សរ៍ (${range.labelKm})`, titleEn: `Payroll - ${range.labelEn}`, stats: [{ label: km ? 'ប្រាក់សុទ្ធសរុប' : 'Total Net', value: '$'+r.reduce((s,p)=>s+(+p.net_salary||0),0).toFixed(2), color: '#16a34a' }], headers: km ? ['ខែ/ឆ្នាំ','បុគ្គលិក','ធនាគារ','លេខគណនី','គោល','ប.ស.ស','ពន្ធ','សុទ្ធ'] : ['Month/Year','Employee','Bank','Account','Base','NSSF','Tax','Net'], rows: r.map(p=>{ const emp=DB.employees.find(x=>x.id===p.employee_id); return [`${p.period_month}/${p.period_year}`,getEmpName(p.employee_id),emp?.bank_name||'-',emp?.bank_account||'-',p.base_salary,p.nssf_employee,p.tax_amount,p.net_salary]; }) }; },
-      deductionsRep: () => { const r=(DB.employeeDeductions||[]).filter(d=>inReportPeriod(d.incident_date||d.created_at,'period')); const lost=r.filter(d=>d.incident_type==='lost').length; const dmg=r.filter(d=>d.incident_type==='damaged').length; const tot=r.reduce((s,d)=>s+(+d.deduction_amount||0),0); const actMo=r.filter(d=>d.status==='deducting').reduce((s,d)=>s+(+d.monthly_deduction||0),0); return { titleKm: `របាយការណ៍កាត់លុយបុគ្គលិក (${range.labelKm})`, titleEn: `Salary Deductions - ${range.labelEn}`, stats: [{ label: km ? 'ករណីសរុប' : 'Total Cases', value: r.length, color: '#1e40af' }, { label: km ? 'បាត់ / ខូច' : 'Lost / Damaged', value: `${lost} / ${dmg}`, color: '#ea580c' }, { label: km ? 'កាត់សរុប ($)' : 'Total Ded ($)', value: '$'+tot.toFixed(2), color: '#dc2626' }, { label: km ? 'កាត់/ខែសកម្ម ($)' : 'Active Monthly ($)', value: '$'+actMo.toFixed(2), color: '#7c3aed' }], headers: km ? ['កូដ','បុគ្គលិក','ស្លាកលេខ','សម្ភារៈ','ប្រភេទ','ប្រើប្រាស់','តម្លៃដើម ($)','អត្រា','កាត់សរុប ($)','កាត់/ខែ ($)','ស្ថានភាព','ថ្ងៃកើតហេតុ'] : ['Code','Employee','Plate No.','Asset','Type','Usage','Original ($)','Rate','Total Ded ($)','Monthly ($)','Status','Date'], rows: r.map(d=>[d.code,d.employee_name,d.plate_no||'-',d.asset_name,d.incident_type==='lost'?(km?'ធ្វើបាត់':'Lost'):(km?'ធ្វើខូច':'Damaged'),km?`${d.usage_months||0} ខែ`:`${d.usage_months||0} mo`,(+d.original_price||0).toFixed(2),`${+d.charge_percent||0}%`,(+d.deduction_amount||0).toFixed(2),(+d.monthly_deduction||0).toFixed(2),d.status,d.incident_date||'-']) }; },
-      contractsRep: () => { const r=(DB.contracts||[]).filter(c=>inReportPeriod(c.start_date||c.created_at,'asof')||inReportPeriod(c.created_at,'asof')); return { titleKm: 'កិច្ចសន្យា', titleEn: 'Contracts', stats: [{ label: km ? 'សរុប' : 'Total', value: r.length, color: '#4f46e5' }], headers: km ? ['កូដ','ចំណងជើង','ភាគី','ចាប់ផ្ដើម','បញ្ចប់','ស្ថានភាព'] : ['Code','Title','Party','Start','End','Status'], rows: r.map(c=>[c.code,c.title,c.party||'-',c.start_date||'-',c.end_date||'-',c.status]) }; },
-      documentsRep: () => { const r=(DB.documents||[]).filter(d=>inReportPeriod(d.uploaded_at||d.created_at,'period')); return { titleKm: 'ឯកសារ', titleEn: 'Documents', stats: [{ label: km ? 'សរុប' : 'Total', value: r.length, color: '#64748b' }], headers: km ? ['កូដ','ចំណងជើង','ឯកសារ','ប្រភេទ'] : ['Code','Title','File','Category'], rows: r.map(d=>[d.code,d.title,d.file_name||'-',d.category||'-']) }; },
-      vehiclesRep: () => { const r=(DB.vehicles||[]).filter(v=>inReportPeriod(v.maintenance_date||v.created_at,'period')); return { titleKm: 'រថយន្ត & ជួសជុល', titleEn: 'Fleet & Vehicles', stats: [{ label: km ? 'សរុប' : 'Total', value: r.length, color: '#ea580c' }], headers: km ? ['ស្លាកលេខ','អ្នកបើក','ថ្ងៃ','ថ្លៃ ($)'] : ['Plate No.','Driver','Date','Cost ($)'], rows: r.map(v=>[v.plate_no,v.driver_name||'-',v.maintenance_date||'-',(+v.cost||0).toFixed(2)]) }; },
+      attendanceRep: () => { const r=(DB.attendance||[]).filter(a=>inReportPeriod(a.work_date||a.created_at,'period')); const stLbl=s=>s==='present'?t('stPresent'):s==='late'?t('stLate'):s==='mission'?t('stMission'):s==='early_leave'?t('stEarlyLeave'):s==='overtime'?t('stOvertime'):s==='absent'?t('stAbsent'):s; return { titleKm: `វត្តមាន (${range.labelKm})`, titleEn: `Attendance - ${range.labelEn}`, stats: [{ label: km ? 'សរុប' : 'Total', value: r.length, color: '#059669' }, { label: t('stMission'), value: r.filter(a=>a.status==='mission').length, color: '#0f766e' }, { label: t('stEarlyLeave'), value: r.filter(a=>a.status==='early_leave').length, color: '#ea580c' }], headers: km ? ['ថ្ងៃ','បុគ្គលិក','ចូល','ចេញ','យឺត(ន)','OT(ន)','ស្ថានភាព','កំណត់ចំណាំ'] : ['Date','Employee','Check In','Check Out','Late(m)','OT(m)','Status','Note'], rows: r.map(a=>[a.work_date,getEmpName(a.employee_id),a.check_in||'-',a.check_out||'-',a.late_minutes||0,a.overtime_minutes||0,stLbl(a.status),a.note||'-']) }; },
+      leaveRep: () => { const r=(DB.leaves||[]).filter(l=>inReportPeriod(l.start_date||l.created_at,'period')); return { titleKm: `សុំច្បាប់ (${range.labelKm})`, titleEn: `Leave Requests - ${range.labelEn}`, stats: [{ label: km ? 'សរុប' : 'Total', value: r.length, color: '#d97706' }], headers: km ? ['កូដ','បុគ្គលិក','ចាប់ពី','ដល់','ថ្ងៃ','មូលហេតុ','ស្ថានភាព'] : ['Code','Employee','Start','End','Days','Reason','Status'], rows: r.map(l=>[l.code,getEmpName(l.employee_id),l.start_date,l.end_date,l.total_days,l.reason||'-',l.status]) }; },
+      payrollRep: () => { const r=(DB.payrolls||[]).filter(p=>inReportPeriod(`${p.period_year}-${String(p.period_month).padStart(2,'0')}-15`,'period')); return { titleKm: `ប្រាក់បៀវត្សរ៍ (${range.labelKm})`, titleEn: `Payroll - ${range.labelEn}`, stats: [{ label: km ? 'ប្រាក់សុទ្ធសរុប' : 'Total Net', value: '$'+r.reduce((s,p)=>s+(+p.net_salary||0),0).toFixed(2), color: '#16a34a' }], headers: km ? ['ខែ/ឆ្នាំ','បុគ្គលិក','ធនាគារ','លេខគណនី','គោល','ប.ស.ស','ពន្ធ','សុទ្ធ','ស្ថានភាព'] : ['Month/Year','Employee','Bank','Account','Base','NSSF','Tax','Net','Status'], rows: r.map(p=>{ const emp=DB.employees.find(x=>x.id===p.employee_id); return [`${p.period_month}/${p.period_year}`,getEmpName(p.employee_id),emp?.bank_name||'-',emp?.bank_account||'-',p.base_salary,p.nssf_employee,p.tax_amount,p.net_salary,p.status]; }) }; },
+      deductionsRep: () => { const r=(DB.employeeDeductions||[]).filter(d=>inReportPeriod(d.incident_date||d.created_at,'period')); const lost=r.filter(d=>d.incident_type==='lost').length; const dmg=r.filter(d=>d.incident_type==='damaged').length; const tot=r.reduce((s,d)=>s+(+d.deduction_amount||0),0); const actMo=r.filter(d=>d.status==='deducting').reduce((s,d)=>s+(+d.monthly_deduction||0),0); return { titleKm: `របាយការណ៍កាត់លុយបុគ្គលិក (${range.labelKm})`, titleEn: `Salary Deductions - ${range.labelEn}`, stats: [{ label: km ? 'ករណីសរុប' : 'Total Cases', value: r.length, color: '#1e40af' }, { label: km ? 'បាត់ / ខូច' : 'Lost / Damaged', value: `${lost} / ${dmg}`, color: '#ea580c' }, { label: km ? 'កាត់សរុប ($)' : 'Total Ded ($)', value: '$'+tot.toFixed(2), color: '#dc2626' }, { label: km ? 'កាត់/ខែសកម្ម ($)' : 'Active Monthly ($)', value: '$'+actMo.toFixed(2), color: '#7c3aed' }], headers: km ? ['កូដ','បុគ្គលិក','ផ្នែក','ស្លាកលេខ','សម្ភារៈ','ប្រភេទ','ប្រើប្រាស់','តម្លៃដើម ($)','អត្រា','កាត់សរុប ($)','កាត់/ខែ ($)','ចំនួនខែ','កាត់ប្រាក់ខែ','ស្ថានភាព','ថ្ងៃកើតហេតុ','មូលហេតុ'] : ['Code','Employee','Dept','Plate No.','Asset','Type','Usage','Original ($)','Rate','Total Ded ($)','Monthly ($)','Months','Mode','Status','Date','Reason'], rows: r.map(d=>[d.code,d.employee_name,d.department_name||'-',d.plate_no||'-',d.asset_name,d.incident_type==='lost'?(km?'ធ្វើបាត់':'Lost'):(km?'ធ្វើខូច':'Damaged'),d.calc_mode==='flat_percent'?(km?'មិនគិតរយៈពេល':'Direct %'):(km?`${d.usage_months||0} ខែ`:`${d.usage_months||0} mo`),(+d.original_price||0).toFixed(2),`${+d.charge_percent||0}%`,(+d.deduction_amount||0).toFixed(2),(+d.monthly_deduction||0).toFixed(2),d.installment_months||1,d.apply_to_payroll?(km?'ស្វ័យប្រវត្តិ':'Auto'):(km?'ផ្ទាល់':'Direct'),d.status,d.incident_date||'-',d.reason||'-']) }; },
+      contractsRep: () => { const r=(DB.contracts||[]).filter(c=>inReportPeriod(c.start_date||c.created_at,'asof')||inReportPeriod(c.created_at,'asof')); return { titleKm: 'កិច្ចសន្យា', titleEn: 'Contracts', stats: [{ label: km ? 'សរុប' : 'Total', value: r.length, color: '#4f46e5' }], headers: km ? ['កូដ','ចំណងជើង','ប្រភេទ','ភាគី','ចាប់ផ្ដើម','បញ្ចប់','តម្លៃ ($)','ស្ថានភាព'] : ['Code','Title','Type','Party','Start','End','Value ($)','Status'], rows: r.map(c=>[c.code,c.title,c.type||'-',c.party||'-',c.start_date||'-',c.end_date||'-',(+c.value||0).toFixed(2),c.status]) }; },
+      documentsRep: () => { const r=(DB.documents||[]).filter(d=>inReportPeriod(d.uploaded_at||d.created_at,'period')); return { titleKm: 'ឯកសារ', titleEn: 'Documents', stats: [{ label: km ? 'សរុប' : 'Total', value: r.length, color: '#64748b' }], headers: km ? ['កូដ','ចំណងជើង','ឯកសារ','ប្រភេទ','ទំហំ'] : ['Code','Title','File','Category','Size'], rows: r.map(d=>[d.code,d.title,d.file_name||'-',locName(getDocCategory(d.category)),d.size||'-']) }; },
+      vehiclesRep: () => { const r=(DB.vehicles||[]).filter(v=>inReportPeriod(v.maintenance_date||v.created_at,'period')); return { titleKm: 'រថយន្ត & ជួសជុល', titleEn: 'Fleet & Vehicles', stats: [{ label: km ? 'សរុប' : 'Total', value: r.length, color: '#ea580c' }], headers: km ? ['ស្លាកលេខ','ប្រភេទរថយន្ត','អ្នកបើក','ថ្ងៃ','ប្រភេទថែទាំ','គីឡូម៉ែត្រ','ថ្លៃ ($)','ស្ថានភាព'] : ['Plate No.','Type','Driver','Date','Maint Type','Odometer','Cost ($)','Status'], rows: r.map(v=>[v.plate_no,v.vehicle_type?getCatalogLabel(MASTER_CATALOGS.truckType,v.vehicle_type):'-',v.driver_name||'-',v.maintenance_date||'-',v.maint_type?getCatalogLabel(MASTER_CATALOGS.vehicleMaintenanceType,v.maint_type):'-',v.odometer||0,(+v.cost||0).toFixed(2),getCatalogLabel(MASTER_CATALOGS.vehicleStatus,normalizeVehicleStatus(v.status))||v.status]) }; },
       vehicleMaintRep: () => {
         const r = (DB.vehicles || []).filter(v => inReportPeriod(v.maintenance_date || v.created_at, 'period'));
         const tot = r.reduce((s, v) => s + (+v.cost || 0), 0);
@@ -23186,15 +24978,117 @@ function previewReport(reportId, isLiveRefresh = false) {
           rows: r.map(v => [v.maintenance_date||'-', v.plate_no||'-', v.vehicle_type?getCatalogLabel(MASTER_CATALOGS.truckType,v.vehicle_type):'-', v.driver_name||'-', v.maint_type?getCatalogLabel(MASTER_CATALOGS.vehicleMaintenanceType,v.maint_type):'-', v.odometer||0, v.note||'-', (+v.cost||0).toFixed(2), getCatalogLabel(MASTER_CATALOGS.vehicleStatus, normalizeVehicleStatus(v.status))||v.status])
         };
       },
-      suppliersRep: () => ({ titleKm: 'អ្នកផ្គត់ផ្គង់', titleEn: 'Suppliers', stats: [{ label: km ? 'សរុប' : 'Total', value: DB.suppliers.length, color: '#0d9488' }], headers: km ? ['កូដ','ឈ្មោះ','ទូរស័ព្ទ','អាសយដ្ឋាន'] : ['Code','Name','Phone','Address'], rows: DB.suppliers.map(s=>[s.code,locName(s),s.phone||'-',s.address||'-']) }),
-      purchaseOrdersRep: () => { const r=(DB.purchaseOrders||[]).filter(p=>inReportPeriod(p.created_at||p.expected_date,'period')); return { titleKm: 'ការបញ្ជាទិញ PO', titleEn: 'Purchase Orders', stats: [{ label: km ? 'សរុប' : 'Total', value: r.length, color: '#7c2d12' }], headers: km ? ['លេខ PO','អ្នកផ្គត់ផ្គង់','ចំនួន','ទឹកប្រាក់ ($)'] : ['PO No.','Supplier','Items','Total ($)'], rows: r.map(p=>[p.code,getSupName(p.supplier_id),p.items||0,p.total||0]) }; },
+      suppliersRep: () => ({ titleKm: 'អ្នកផ្គត់ផ្គង់', titleEn: 'Suppliers', stats: [{ label: km ? 'សរុប' : 'Total', value: DB.suppliers.length, color: '#0d9488' }], headers: km ? ['កូដ','ឈ្មោះ','ទូរស័ព្ទ','អ៊ីមែល','អាសយដ្ឋាន','ស្ថានភាព'] : ['Code','Name','Phone','Email','Address','Status'], rows: DB.suppliers.map(s=>[s.code,locName(s),s.phone||'-',s.email||'-',s.address||'-',s.status||'active']) }),
+      purchaseOrdersRep: () => { const r=(DB.purchaseOrders||[]).filter(p=>inReportPeriod(p.created_at||p.expected_date,'period')); return { titleKm: 'ការបញ្ជាទិញ PO', titleEn: 'Purchase Orders', stats: [{ label: km ? 'សរុប' : 'Total', value: r.length, color: '#7c2d12' }], headers: km ? ['លេខ PO','អ្នកផ្គត់ផ្គង់','ចំនួន','ទឹកប្រាក់ ($)','ថ្ងៃរំពឹងទទួល','ស្ថានភាព'] : ['PO No.','Supplier','Items','Total ($)','Expected','Status'], rows: r.map(p=>[p.code,getSupName(p.supplier_id),p.items||0,p.total||0,p.expected_date||'-',p.status]) }; },
       budgetVsActual: () => { const ov = computeOverallBudgetStats(); return { titleKm: 'ថវិកា vs ចំណាយជាក់ស្ដែង', titleEn: 'Budget vs Actual', stats: [{ label: km ? 'ថវិកា' : 'Budget', value: '$'+ov.totalAllocated.toFixed(2), color: '#1e40af' }, { label: km ? 'ចំណាយ' : 'Spent', value: '$'+ov.totalSpent.toFixed(2), color: '#d97706' }], headers: km ? ['កូដ','ផែនការ','ថវិកា ($)','ចំណាយ ($)','នៅសល់ ($)','%'] : ['Code','Plan','Budget ($)','Spent ($)','Remaining ($)','%'], rows: (DB.budgets||[]).map(b=>{const s=computeBudgetActualBreakdown(b);return [b.code,b.title,s.allocated.toFixed(2),s.spent.toFixed(2),s.remaining.toFixed(2),s.pct.toFixed(1)+'%'];}) }; },
       autoAlertsRep: () => { const al = generateAutoNotifications(); return { titleKm: 'ការជូនដំណឹង និងហានិភ័យ', titleEn: 'Active Alerts', stats: [{ label: km ? 'សរុប' : 'Total', value: al.length, color: '#dc2626' }], headers: km ? ['កម្រិត','ប្រភេទ','ចំណងជើង','ព័ត៌មាន'] : ['Severity','Category','Title','Details'], rows: al.map(a=>[a.severity.toUpperCase(),a.category,a.title,a.desc]) }; },
-      auditLogsRep: () => { const r=(DB.auditLogs||[]).filter(a=>inReportPeriod(a.created_at,'period')); return { titleKm: 'សវនកម្មប្រព័ន្ធ', titleEn: 'Audit Logs', stats: [{ label: km ? 'សរុប' : 'Total', value: r.length, color: '#334155' }], headers: km ? ['ថ្ងៃ','អ្នកប្រើ','ផ្នែក','សកម្មភាព'] : ['Date','User','Module','Action'], rows: r.slice(0,200).map(a=>[String(a.created_at||'').slice(0,19),getUserName(a.user_id)||'-',a.module,a.action]) }; }
+      accidentRep: () => { const r=(DB.accidentInvestigations||[]).filter(a=>inReportPeriod(a.incident_date||a.created_at,'period')); return { titleKm: `របាយការណ៍សង្ខេបការស្រាវជ្រាវឧបទ្ទវហេតុ (${range.labelKm})`, titleEn: `Accident Investigation Summary - ${range.labelEn}`, stats: [{ label: km ? 'ករណីសរុប' : 'Total Cases', value: r.length, color: '#be123c' }, { label: km ? 'កំពុងស្រាវជ្រាវ' : 'Investigating', value: r.filter(a=>a.status==='investigating').length, color: '#d97706' }, { label: km ? 'ខូចខាត ($)' : 'Est. Loss ($)', value: '$'+r.reduce((s,a)=>s+(+a.estimated_cost||0),0).toFixed(2), color: '#dc2626' }, { label: km ? 'សងប្រចាំខែសរុប ($)' : 'Monthly Repay ($)', value: '$'+r.reduce((s,a)=>s+(+a.repay_monthly||0),0).toFixed(2), color: '#059669' }], headers: km ? ['កូដ','ថ្ងៃកើតហេតុ','ទីតាំង','រថយន្ត / សម្ភារៈ','ស្លាកលេខ','សាមីខ្លួន / អ្នកបើក','ភាគីសួរនាំ','កម្រិត','ខូចខាត ($)','សង/ខែ ($)','ចាប់ផ្ដើមបង់','បង់បញ្ចប់','មូលហេតុចម្បង','ការសន្និដ្ឋាន','ស្ថានភាព'] : ['Code','Date','Location','Vehicle / Asset','Plate No.','Involved / Driver','Interviewed','Severity','Est. Loss ($)','Monthly Repay ($)','Start Month','End Month','Root Cause','Conclusion','Status'], rows: r.map(a=>{ const ivs=(a.interviews||[]).filter(iv=>(iv.name||'').trim()||(iv.statement||'').trim()); const invName=(a.interviews||[]).find(iv=>iv.role_key==='involved_party')?.name||(a.interviews||[]).find(iv=>iv.role_key==='driver_coworker')?.name||'-'; const sevLbl=a.severity==='severe'?(km?'ធ្ងន់ធ្ងរ':'Severe'):a.severity==='moderate'?(km?'មធ្យម':'Moderate'):(km?'ស្រាល':'Minor'); const stLbl=a.status==='closed'?(km?'បានបិទ':'Closed'):a.status==='concluded'?(km?'បានសន្និដ្ឋាន':'Concluded'):(km?'កំពុងស្រាវជ្រាវ':'Investigating'); const repayAmt=+a.repay_monthly>0?'$'+(+a.repay_monthly).toFixed(2):'-'; return [a.code,`${a.incident_date||'-'}${a.incident_time?' '+a.incident_time:''}`,a.location||'-',a.asset_name||'-',a.plate_no||'-',invName,`${ivs.length}/7`,sevLbl,'$'+(+a.estimated_cost||0).toFixed(2),repayAmt,formatAccidentMonth(a.repay_start_month),formatAccidentMonth(a.repay_end_month),a.root_cause||'-',a.conclusion||'-',stLbl]; }) }; },
+      auditLogsRep: () => { const r=(DB.auditLogs||[]).filter(a=>inReportPeriod(a.created_at,'period')); return { titleKm: 'សវនកម្មប្រព័ន្ធ', titleEn: 'Audit Logs', stats: [{ label: km ? 'សរុប' : 'Total', value: r.length, color: '#334155' }], headers: km ? ['ថ្ងៃ','អ្នកប្រើ','ផ្នែក','សកម្មភាព','ការពិពណ៌នា'] : ['Date','User','Module','Action','Description'], rows: r.slice(0,200).map(a=>[String(a.created_at||'').slice(0,19),getUserName(a.user_id)||'-',a.module,a.action,a.description||'-']) }; }
     };
-    rep = fallbacks[reportId]?.();
+    rawRep = fallbacks[reportId]?.();
   }
-  if (!rep) return toast('❌ ' + t('empNoData'), 'error');
+  return rawRep || null;
+}
+
+function getReportCardColCounts(reportId) {
+  try {
+    const raw = buildReportPreviewData(reportId);
+    if (!raw || !Array.isArray(raw.headers)) return null;
+    const total = raw.headers.length;
+    const selected = getSelectedReportCols(reportId, raw.headers).length;
+    return { selected, total };
+  } catch (e) {
+    return null;
+  }
+}
+
+function updateReportCardColBtn(reportId) {
+  const h = getReportCardColCounts(reportId);
+  if (!h) return;
+  const isKm = currentLang === 'km';
+  const btn = document.getElementById('repColBtn_' + reportId);
+  if (btn) {
+    btn.innerHTML = `🧩 ${isKm ? 'ក្រឡោន' : 'Cols'} <span class="text-[10px] font-mono ${h.selected < h.total ? 'text-blue-700 font-bold' : 'text-slate-500'}">${h.selected}/${h.total}</span>`;
+  }
+  if (reportId === 'empMaster') {
+    const empBtn = document.getElementById('empListColBtn');
+    if (empBtn) {
+      empBtn.innerHTML = `🧩 ${isKm ? 'ជ្រើសរើសព័ត៌មាន/ក្រឡោន' : 'Choose Columns'} <span class="text-[10px] font-mono ${h.selected < h.total ? 'text-blue-700 font-bold' : 'text-slate-500'}">(${h.selected}/${h.total})</span>`;
+    }
+  }
+}
+
+function openReportColumnPickerModal(reportId) {
+  const km = currentLang === 'km';
+  const rawRep = buildReportPreviewData(reportId);
+  if (!rawRep || !Array.isArray(rawRep.headers)) return toast('❌ ' + t('empNoData'), 'error');
+  const allHeaders = rawRep.headers;
+  const selectedSet = new Set(getSelectedReportCols(reportId, allHeaders));
+
+  document.getElementById('modalContainer').classList.remove('modal-xl', 'modal-lg');
+  document.getElementById('modalContainer').classList.add('modal-md');
+  document.getElementById('modalTitle').textContent = `🧩 ${km ? 'ជ្រើសរើសព័ត៌មាន' : 'Choose Fields'} — ${km ? rawRep.titleKm : rawRep.titleEn}`;
+  document.getElementById('modalBody').innerHTML = `
+    <div class="space-y-4">
+      <div class="report-col-picker space-y-2.5">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div class="text-xs font-bold text-slate-700">
+            ${km ? 'ជ្រើសក្រឡោនដែលចង់បង្ហាញក្នុងតារាង / Excel / PDF' : 'Pick columns to show & export'}
+            <span id="colPickerCountBadge" class="ml-1 px-2 py-0.5 rounded bg-blue-100 text-blue-800 font-mono">${selectedSet.size} / ${allHeaders.length}</span>
+          </div>
+          <div class="flex flex-wrap gap-1.5">
+            <button type="button" onclick="selectAllReportCols('${escapeHtml(reportId)}', ${allHeaders.length});openReportColumnPickerModal('${escapeHtml(reportId)}');updateReportCardColBtn('${escapeHtml(reportId)}')" class="btn btn-secondary btn-sm">✅ ${km ? 'ជ្រើសទាំងអស់' : 'Select All'}</button>
+            <button type="button" onclick="selectCoreReportCols('${escapeHtml(reportId)}', ${allHeaders.length});openReportColumnPickerModal('${escapeHtml(reportId)}');updateReportCardColBtn('${escapeHtml(reportId)}')" class="btn btn-secondary btn-sm">⭐ ${km ? 'ព័ត៌មានសំខាន់' : 'Core Only'}</button>
+          </div>
+        </div>
+        <div class="flex flex-wrap gap-1.5">
+          ${allHeaders.map((h, idx) => `
+            <label class="report-col-chip ${selectedSet.has(idx) ? 'active' : ''}">
+              <input type="checkbox" ${selectedSet.has(idx) ? 'checked' : ''} onchange="toggleReportColFromModal('${escapeHtml(reportId)}', ${idx}, ${allHeaders.length})">
+              <span>${escapeHtml(String(h))}</span>
+            </label>
+          `).join('')}
+        </div>
+      </div>
+      <div class="flex flex-wrap justify-end gap-2 pt-2 border-t">
+        <button type="button" onclick="previewReport('${escapeHtml(reportId)}')" class="btn btn-primary btn-sm">👁️ ${km ? 'មើលតារាង' : 'Preview'}</button>
+        <button type="button" onclick="runReport('${escapeHtml(reportId)}', 'excel')" class="btn btn-success btn-sm">📊 Excel</button>
+        <button type="button" onclick="runReport('${escapeHtml(reportId)}', 'pdf')" class="btn btn-secondary btn-sm">📕 PDF</button>
+        <button type="button" onclick="closeModal()" class="btn btn-secondary btn-sm">${t('close')}</button>
+      </div>
+    </div>
+  `;
+  openModal();
+}
+
+function toggleReportColFromModal(reportId, idx, totalCols) {
+  const dummy = Array.from({ length: totalCols }, (_, i) => i);
+  const current = new Set(getSelectedReportCols(reportId, dummy));
+  if (current.has(idx)) {
+    if (current.size <= 1) {
+      toast(currentLang === 'km' ? '⚠️ ត្រូវជ្រើសយ៉ាងហោចណាស់ ១ ក្រឡោន' : '⚠️ Select at least 1 column', 'warning');
+      return openReportColumnPickerModal(reportId);
+    }
+    current.delete(idx);
+  } else {
+    current.add(idx);
+  }
+  setSelectedReportCols(reportId, [...current]);
+  updateReportCardColBtn(reportId);
+  openReportColumnPickerModal(reportId);
+}
+
+function previewReport(reportId, isLiveRefresh = false) {
+  window._activePreviewReportId = reportId;
+  const km = currentLang === 'km';
+  const rawRep = buildReportPreviewData(reportId);
+  if (!rawRep) return toast('❌ ' + t('empNoData'), 'error');
+
+  const rep = filterReportBySelectedCols(rawRep, reportId);
+  const allHeaders = rep.allHeaders || rep.headers;
+  const selectedSet = new Set(rep.selectedCols || []);
+  const colCount = Math.max(1, rep.headers.length);
+  updateReportCardColBtn(reportId);
 
   const prevTableWrap = isLiveRefresh ? document.querySelector('#modalBody .overflow-x-auto') : null;
   const prevScrollTop = prevTableWrap ? prevTableWrap.scrollTop : 0;
@@ -23208,16 +25102,55 @@ function previewReport(reportId, isLiveRefresh = false) {
       <div class="grid grid-cols-2 md:grid-cols-4 gap-3">
         ${(rep.stats || []).map(s => `<div class="p-3 rounded-xl bg-slate-50 border text-center"><div class="text-lg font-bold font-mono-num" style="color:${s.color||'#1d4ed8'}">${escapeHtml(String(s.value))}</div><div class="text-xs text-slate-500">${escapeHtml(String(s.label))}</div></div>`).join('')}
       </div>
-      <div class="overflow-x-auto max-h-[55vh] border rounded-xl">
-        <table class="w-full text-xs">
-          <thead class="sticky top-0 bg-slate-100"><tr>${rep.headers.map(h => `<th class="p-2.5 text-left">${escapeHtml(String(h))}</th>`).join('')}</tr></thead>
-          <tbody>
-            ${rep.rows.length ? rep.rows.slice(0, 200).map(row => `<tr class="border-b hover:bg-slate-50">${row.map(c => `<td class="p-2">${escapeHtml(String(c ?? '-'))}</td>`).join('')}</tr>`).join('') : `<tr><td colspan="${rep.headers.length}" class="text-center py-8 text-slate-400">${t('empNoData')}</td></tr>`}
-          </tbody>
-        </table>
+
+      <div class="report-col-picker space-y-2">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div class="text-xs font-bold text-slate-700">
+            🧩 ${km ? 'ជ្រើសរើសព័ត៌មាន/ក្រឡោនដែលចង់បង្ហាញ' : 'Choose Columns to Display & Export'}
+            <span class="ml-1 px-2 py-0.5 rounded bg-blue-100 text-blue-800 font-mono">${rep.headers.length} / ${allHeaders.length}</span>
+          </div>
+          <div class="flex flex-wrap gap-1.5">
+            <button type="button" onclick="selectAllReportCols('${escapeHtml(reportId)}', ${allHeaders.length})" class="btn btn-secondary btn-sm">✅ ${km ? 'ជ្រើសទាំងអស់' : 'Select All'}</button>
+            <button type="button" onclick="selectCoreReportCols('${escapeHtml(reportId)}', ${allHeaders.length})" class="btn btn-secondary btn-sm">⭐ ${km ? 'ព័ត៌មានសំខាន់' : 'Core Only'}</button>
+          </div>
+        </div>
+        <div class="flex flex-wrap gap-1.5">
+          ${allHeaders.map((h, idx) => `
+            <label class="report-col-chip ${selectedSet.has(idx) ? 'active' : ''}">
+              <input type="checkbox" ${selectedSet.has(idx) ? 'checked' : ''} onchange="toggleReportColIndex('${escapeHtml(reportId)}', ${idx}, ${allHeaders.length})">
+              <span>${escapeHtml(String(h))}</span>
+            </label>
+          `).join('')}
+        </div>
       </div>
-      <div class="flex justify-between items-center pt-3 border-t">
-        <span class="text-xs text-slate-500">${km ? 'បង្ហាញទិន្នន័យជាក់ស្ដែងសរុប' : 'Live verified rows'}: <b>${rep.rows.length}</b></span>
+
+      <div class="overflow-x-auto max-h-[50vh] border rounded-xl">
+        ${(() => {
+          const seqRep = prependReportSeq(rep.headers, rep.rows);
+          const pHeaders = seqRep.headers;
+          const pRows = seqRep.rows;
+          const pColCount = Math.max(1, pHeaders.length);
+          const pLeftSet = new Set();
+          pHeaders.forEach((h, idx) => {
+            if (isReportLeftAlignHeader(h)) pLeftSet.add(idx);
+          });
+          return `<table class="report-table-equal ${reportId === 'deductionsRep' || reportId === 'accidentRep' ? 'report-table-wrap' : ''} ${reportId === 'accidentRep' ? 'report-table-lg' : 'text-xs'}">
+          <thead class="sticky top-0 z-10"><tr>${pHeaders.map((h, idx) => {
+            const cls = idx === 0 && isReportSeqHeader(h) ? 'cell-seq' : pLeftSet.has(idx) ? 'cell-left' : '';
+            return `<th class="${cls}">${escapeHtml(String(h))}</th>`;
+          }).join('')}</tr></thead>
+          <tbody>
+            ${pRows.length ? pRows.slice(0, 200).map(row => `<tr class="hover:bg-slate-50">${row.map((c, cIdx) => {
+              const isSeq = cIdx === 0 && isReportSeqHeader(pHeaders[0]);
+              const isLeft = pLeftSet.has(cIdx);
+              return `<td class="${isSeq ? 'cell-seq' : isLeft ? 'cell-left' : ''}" style="text-align:${isLeft ? 'left' : 'center'};">${escapeHtml(String(c ?? '-'))}</td>`;
+            }).join('')}</tr>`).join('') : `<tr><td colspan="${pColCount}" class="text-center py-8 text-slate-400">${t('empNoData')}</td></tr>`}
+          </tbody>
+        </table>`;
+        })()}
+      </div>
+      <div class="flex flex-wrap justify-between items-center gap-2 pt-3 border-t">
+        <span class="text-xs text-slate-500">${km ? 'បង្ហាញទិន្នន័យជាក់ស្ដែងសរុប' : 'Live verified rows'}: <b>${rep.rows.length}</b> · ${km ? 'មានលេខរៀង (ល.រ) • ក្រឡោនឈ្មោះ/តួនាទី/អក្សរ Align left' : 'Sequence No. included • Text columns left-aligned'}${reportId === 'deductionsRep' || reportId === 'accidentRep' ? (km ? ' • ហត្ថលេខា ៥ នាក់ពេល Print PDF' : ' • 5 signatures on PDF') : ''}</span>
         <div class="flex gap-2">
           <button onclick="runReport('${reportId}', 'excel')" class="btn btn-success btn-sm">📊 ${km ? 'ទាញយក Excel' : 'Download Excel'}</button>
           <button onclick="runReport('${reportId}', 'pdf')" class="btn btn-primary btn-sm">📕 ${km ? 'បោះពុម្ព PDF' : 'Print PDF'}</button>
@@ -23246,7 +25179,7 @@ function openAssetRepairModal() {
   document.getElementById('modalTitle').textContent = `🔧 ${km ? 'កត់ត្រាការជួសជុលសម្ភារៈ' : 'Record Asset Repair'}`;
   document.getElementById('modalBody').innerHTML = `
     <form onsubmit="saveAssetRepair(event)" class="space-y-3">
-      <div><label class="text-sm font-medium">${t('assetName')} *</label><select id="rep_asset" class="input" required><option value="">${t('selectPrompt')}</option>${DB.assets.map(a=>`<option value="${a.id}">${escapeHtml(a.asset_id)} - ${escapeHtml(a.item_name)}</option>`).join('')}</select></div>
+      <div><label class="text-sm font-medium">${t('assetName')} *</label><select id="rep_asset" class="input" required onchange="previewSelectedAssetInline('rep_asset','rep_asset_preview')"><option value="">${t('selectPrompt')}</option>${DB.assets.map(a=>`<option value="${a.id}">${escapeHtml(a.asset_id)} - ${escapeHtml(a.item_name)}</option>`).join('')}</select><div id="rep_asset_preview" class="mt-2"></div></div>
       <div><label class="text-sm font-medium">${t('vehProblem')} *</label><input id="rep_problem" class="input" required></div>
       <div class="grid grid-cols-2 gap-3">
         <div><label class="text-sm font-medium">${km ? 'ជាង / ហាងជួសជុល' : 'Technician'}</label><input id="rep_tech" class="input"></div>
@@ -23290,7 +25223,7 @@ function openAssetIncidentModal() {
   document.getElementById('modalBody').innerHTML = `
     <form onsubmit="saveAssetIncident(event)" class="space-y-3">
       <div><label class="text-sm font-medium">${km ? 'ប្រភេទ' : 'Type'}</label><select id="inc_type" class="input"><option value="lost">${t('stLost')}</option><option value="damaged">${t('stDamaged')}</option></select></div>
-      <div><label class="text-sm font-medium">${t('assetName')} *</label><select id="inc_asset" class="input" required><option value="">${t('selectPrompt')}</option>${DB.assets.map(a=>`<option value="${a.id}">${escapeHtml(a.asset_id)} - ${escapeHtml(a.item_name)}</option>`).join('')}</select></div>
+      <div><label class="text-sm font-medium">${t('assetName')} *</label><select id="inc_asset" class="input" required onchange="previewSelectedAssetInline('inc_asset','inc_asset_preview',{costId:'inc_cost',forceCost:true})"><option value="">${t('selectPrompt')}</option>${DB.assets.map(a=>`<option value="${a.id}">${escapeHtml(a.asset_id)} - ${escapeHtml(a.item_name)}</option>`).join('')}</select><div id="inc_asset_preview" class="mt-2"></div></div>
       <div class="grid grid-cols-2 gap-3">
         <div><label class="text-sm font-medium">${t('date')}</label><input id="inc_date" type="date" class="input" value="${new Date().toISOString().split('T')[0]}"></div>
         <div><label class="text-sm font-medium">${km ? 'តម្លៃប៉ាន់ស្មាន ($)' : 'Est. Cost ($)'}</label><input id="inc_cost" type="number" step="0.01" min="0" class="input" value="0"></div>
@@ -23327,7 +25260,7 @@ function openAssetDisposalModal() {
   document.getElementById('modalTitle').textContent = `🗑️ ${km ? 'បោះបង់សម្ភារៈឈប់ប្រើប្រាស់' : 'Dispose Asset'}`;
   document.getElementById('modalBody').innerHTML = `
     <form onsubmit="saveAssetDisposal(event)" class="space-y-3">
-      <div><label class="text-sm font-medium">${t('assetName')} *</label><select id="disp_asset" class="input" required><option value="">${t('selectPrompt')}</option>${DB.assets.filter(a=>a.status!=='disposed').map(a=>`<option value="${a.id}">${escapeHtml(a.asset_id)} - ${escapeHtml(a.item_name)}</option>`).join('')}</select></div>
+      <div><label class="text-sm font-medium">${t('assetName')} *</label><select id="disp_asset" class="input" required onchange="previewSelectedAssetInline('disp_asset','disp_asset_preview')"><option value="">${t('selectPrompt')}</option>${DB.assets.filter(a=>a.status!=='disposed').map(a=>`<option value="${a.id}">${escapeHtml(a.asset_id)} - ${escapeHtml(a.item_name)}</option>`).join('')}</select><div id="disp_asset_preview" class="mt-2"></div></div>
       <div class="grid grid-cols-2 gap-3">
         <div><label class="text-sm font-medium">${km ? 'វិធីសាស្ត្របោះបង់' : 'Disposal Method'}</label><input id="disp_method" class="input" value="${km ? 'លក់អេតចាយ / បោះបង់' : 'Scrap / Write-off'}"></div>
         <div><label class="text-sm font-medium">${km ? 'តម្លៃទទួលបាន ($)' : 'Salvage Value ($)'}</label><input id="disp_val" type="number" step="0.01" min="0" class="input" value="0"></div>
@@ -23357,7 +25290,7 @@ function openStockCountModal() {
   document.getElementById('modalTitle').textContent = `🔢 ${km ? 'រាប់ផ្ទៀងផ្ទាត់ស្តុកទំនិញ' : 'Physical Stock Count'}`;
   document.getElementById('modalBody').innerHTML = `
     <form onsubmit="saveStockCount(event)" class="space-y-3">
-      <div><label class="text-sm font-medium">${t('name')} *</label><select id="sc_item" class="input" required onchange="document.getElementById('sc_sys').value=(DB.inventory.find(x=>x.id==+this.value)?.quantity??0)"><option value="">${t('selectPrompt')}</option>${DB.inventory.map(i=>`<option value="${i.id}">${escapeHtml(i.code)} - ${escapeHtml(locName(i))} (${i.quantity})</option>`).join('')}</select></div>
+      <div><label class="text-sm font-medium">${t('name')} *</label><select id="sc_item" class="input" required onchange="previewSelectedInventoryInline('sc_item','sc_item_preview','sc_sys')"><option value="">${t('selectPrompt')}</option>${DB.inventory.map(i=>`<option value="${i.id}">${escapeHtml(i.code)} - ${escapeHtml(locName(i))} (${i.quantity})</option>`).join('')}</select><div id="sc_item_preview" class="mt-2"></div></div>
       <div class="grid grid-cols-2 gap-3">
         <div><label class="text-sm font-medium">System Qty</label><input id="sc_sys" type="number" class="input bg-slate-100" readonly></div>
         <div><label class="text-sm font-medium">Physical Qty *</label><input id="sc_phys" type="number" min="0" class="input" required></div>
@@ -23638,6 +25571,7 @@ function openEmployeeDeductionModal(preset = null) {
             <option value="">${km ? '-- ឬវាយបញ្ចូលឈ្មោះខាងក្រោម --' : '-- Or enter manually below --'}</option>
             ${DB.assets.map(a => `<option value="${a.id}" ${presetAsset?.id === a.id ? 'selected' : ''}>${escapeHtml(a.asset_id)} - ${escapeHtml(a.item_name)} ($${Number(a.purchase_price || 0)})</option>`).join('')}
           </select>
+          <div id="ded_asset_preview" class="mt-2"></div>
         </div>
         <div>
           <label class="text-sm font-medium">${km ? 'ស្លាកលេខរថយន្ត' : 'Plate No.'}</label>
@@ -23656,8 +25590,23 @@ function openEmployeeDeductionModal(preset = null) {
         </div>
       </div>
 
+      <div class="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
+        <div class="text-xs font-bold text-slate-700">${km ? 'វិធីគណនាភាគរយកាត់' : 'Deduction Calculation Mode'}</div>
+        <input type="hidden" id="ded_calc_mode" value="usage_tier">
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-2">
+          <button type="button" id="ded_mode_usage_btn" onclick="setDeductionCalcMode('usage_tier')" class="p-2.5 rounded-lg border-2 border-blue-600 bg-blue-50 text-left transition">
+            <div class="text-xs font-bold text-blue-900">🕒 ${km ? 'គិតតាមរយៈពេលប្រើប្រាស់ & កាត់តាមភាគរយ' : 'By Usage Duration & % Tier'}</div>
+            <div class="text-[11px] text-blue-700 mt-0.5">${km ? 'គណនាភាគរយស្វ័យប្រវត្តិតាមថ្ងៃទិញ/ទទួល' : 'Auto-suggest % from duration dates'}</div>
+          </button>
+          <button type="button" id="ded_mode_flat_btn" onclick="setDeductionCalcMode('flat_percent')" class="p-2.5 rounded-lg border border-slate-300 bg-white text-left transition">
+            <div class="text-xs font-bold text-slate-800">％ ${km ? 'កាត់ជាភាគរយផ្ទាល់ (មិនគិតរយៈពេល)' : 'Direct % Only (No Duration)'}</div>
+            <div class="text-[11px] text-slate-500 mt-0.5">${km ? 'បញ្ចូលភាគរយត្រូវកាត់ផ្ទាល់ មិនគិតអាយុកាល' : 'Charge flat % regardless of usage age'}</div>
+          </button>
+        </div>
+      </div>
+
       <div class="grid grid-cols-2 md:grid-cols-4 gap-3">
-        <div>
+        <div id="ded_start_date_wrap">
           <label class="text-sm font-medium">${km ? 'ថ្ងៃទទួល / ទិញ' : 'Issue / Purchase Date'}</label>
           <input id="ded_start_date" type="date" class="input" value="${startDate}" onchange="recalcEmployeeDeductionUI(true)">
         </div>
@@ -23671,28 +25620,53 @@ function openEmployeeDeductionModal(preset = null) {
         </div>
         <div>
           <label class="text-sm font-medium">${km ? 'ភាគរយត្រូវកាត់ (%)' : 'Rate (%)'} *</label>
-          <input id="ded_pct" type="number" min="0" max="100" class="input font-mono-num font-bold text-red-600" required value="${calc.recommendedRate}" oninput="recalcEmployeeDeductionUI(false)">
+          <input id="ded_pct" type="number" step="0.1" min="0" max="100" class="input font-mono-num font-bold text-red-600" required value="${calc.recommendedRate}" oninput="recalcEmployeeDeductionUI(false)">
         </div>
       </div>
 
-      <div class="p-3 rounded-xl bg-amber-50 border border-amber-200 space-y-2">
-        <div class="flex flex-wrap justify-between items-center gap-2 text-xs">
-          <div id="ded_usage_summary" class="font-semibold text-amber-900"></div>
-          <div id="ded_total_summary" class="font-bold text-red-600 text-sm font-mono-num"></div>
+      <div class="grid grid-cols-1 md:grid-cols-3 gap-2.5">
+        <div id="ded_usage_box" class="p-3 rounded-xl bg-blue-50 border border-blue-200">
+          <div class="text-[11px] font-semibold text-blue-700">${km ? 'រយៈពេលប្រើប្រាស់' : 'Usage Duration'}</div>
+          <div id="ded_usage_summary" class="text-sm font-bold text-blue-900 mt-0.5"></div>
         </div>
+        <div id="ded_tier_box" class="p-3 rounded-xl bg-amber-50 border border-amber-200">
+          <div class="text-[11px] font-semibold text-amber-700">${km ? 'កម្រិតភាគរយត្រូវកាត់' : 'Deduction Rate / Tier'}</div>
+          <div id="ded_tier_summary" class="text-sm font-bold text-amber-900 mt-0.5"></div>
+        </div>
+        <div class="p-3 rounded-xl bg-red-50 border border-red-200">
+          <div class="text-[11px] font-semibold text-red-700">${km ? 'ត្រូវកាត់សរុប / ប្រចាំខែ' : 'Total / Monthly'}</div>
+          <div id="ded_total_summary" class="text-sm font-bold text-red-700 font-mono-num mt-0.5"></div>
+        </div>
+      </div>
+
+      <div id="ded_tier_buttons_wrap" class="p-2.5 rounded-xl bg-amber-50/70 border border-amber-200">
         <div class="grid grid-cols-3 md:grid-cols-6 gap-1.5">
           ${USAGE_DEDUCTION_TIERS.map(tier => `<button type="button" onclick="document.getElementById('ded_pct').value=${tier.rate};recalcEmployeeDeductionUI(false);" class="px-2 py-1 text-[11px] rounded border border-amber-300 bg-white hover:bg-red-50 font-semibold">${tier.labelKm} (${tier.rate}%)</button>`).join('')}
         </div>
       </div>
+      <div id="ded_flat_buttons_wrap" class="hidden p-2.5 rounded-xl bg-slate-50 border border-slate-200">
+        <div class="flex flex-wrap items-center gap-1.5">
+          <span class="text-[11px] font-semibold text-slate-600 mr-1">${km ? 'ជ្រើសភាគរយរហ័ស៖' : 'Quick %:'}</span>
+          ${[10, 20, 25, 30, 50, 75, 100].map(p => `<button type="button" onclick="document.getElementById('ded_pct').value=${p};recalcEmployeeDeductionUI(false);" class="px-2.5 py-1 text-[11px] rounded border border-slate-300 bg-white hover:bg-red-50 hover:border-red-300 font-semibold">${p}%</button>`).join('')}
+        </div>
+      </div>
 
-      <div class="grid grid-cols-1 md:grid-cols-2 gap-3 items-center">
+      <div class="grid grid-cols-1 md:grid-cols-3 gap-3 items-start">
         <div>
           <label class="text-sm font-medium">${km ? 'ចំនួនខែកាត់បង់រំលស់' : 'Installment Months'}</label>
-          <input id="ded_months" type="number" min="1" max="24" class="input font-mono-num" value="1" oninput="recalcEmployeeDeductionUI(false)">
+          <input id="ded_months" type="number" min="1" max="60" class="input font-mono-num" value="1" oninput="onDeductionMonthsInput()">
         </div>
-        <label class="flex items-center gap-2 text-sm font-medium pt-5 cursor-pointer">
+        <div>
+          <div class="flex items-center justify-between gap-1">
+            <label class="text-sm font-medium">${km ? 'ទឹកលុយកាត់ប្រចាំខែ ($)' : 'Monthly Deduction ($)'}</label>
+            <button type="button" onclick="resetMonthlyDeductionAuto()" class="text-[10px] text-blue-600 hover:underline font-semibold">↺ ${km ? 'ស្វ័យប្រវត្តិ' : 'Auto'}</button>
+          </div>
+          <input id="ded_monthly_manual" data-manual="0" type="number" step="0.01" min="0" class="input font-mono-num font-bold text-amber-700" placeholder="0.00" oninput="onManualMonthlyDeductionInput()">
+          <div id="ded_monthly_hint" class="text-[10px] text-slate-500 mt-0.5">${km ? 'គណនាស្វ័យប្រវត្តិ (ឬវាយបញ្ចូលដោយដៃ)' : 'Auto-calculated (or type manually)'}</div>
+        </div>
+        <label class="flex items-center gap-2 text-sm font-medium pt-7 cursor-pointer">
           <input id="ded_payroll_link" type="checkbox" checked>
-          <span>${km ? 'ភ្ជាប់កាត់ក្នុងបញ្ជីប្រាក់ខែដោយស្វ័យប្រវត្តិ' : 'Auto-deduct in Payroll generation'}</span>
+          <span>${km ? 'ភ្ជាប់កាត់ក្នុងបញ្ជីប្រាក់ខែដោយស្វ័យប្រវត្តិ' : 'Auto-deduct in Payroll'}</span>
         </label>
       </div>
 
@@ -23708,11 +25682,71 @@ function openEmployeeDeductionModal(preset = null) {
     </form>
   `;
   openModal();
+  setDeductionCalcMode('usage_tier', false);
+  recalcEmployeeDeductionUI(false);
+}
+
+function setDeductionCalcMode(mode, shouldRecalc = true) {
+  const m = mode === 'flat_percent' ? 'flat_percent' : 'usage_tier';
+  const input = document.getElementById('ded_calc_mode');
+  if (input) input.value = m;
+  const isFlat = m === 'flat_percent';
+  const uBtn = document.getElementById('ded_mode_usage_btn');
+  const fBtn = document.getElementById('ded_mode_flat_btn');
+  if (uBtn) {
+    uBtn.className = isFlat
+      ? 'p-2.5 rounded-lg border border-slate-300 bg-white text-left transition'
+      : 'p-2.5 rounded-lg border-2 border-blue-600 bg-blue-50 text-left transition';
+  }
+  if (fBtn) {
+    fBtn.className = isFlat
+      ? 'p-2.5 rounded-lg border-2 border-red-600 bg-red-50 text-left transition'
+      : 'p-2.5 rounded-lg border border-slate-300 bg-white text-left transition';
+  }
+  const tierWrap = document.getElementById('ded_tier_buttons_wrap');
+  const flatWrap = document.getElementById('ded_flat_buttons_wrap');
+  const startWrap = document.getElementById('ded_start_date_wrap');
+  const usageBox = document.getElementById('ded_usage_box');
+  if (tierWrap) tierWrap.classList.toggle('hidden', isFlat);
+  if (flatWrap) flatWrap.classList.toggle('hidden', !isFlat);
+  if (startWrap) startWrap.classList.toggle('opacity-50', isFlat);
+  if (usageBox) {
+    usageBox.className = isFlat
+      ? 'p-3 rounded-xl bg-slate-100 border border-slate-200'
+      : 'p-3 rounded-xl bg-blue-50 border border-blue-200';
+  }
+  if (shouldRecalc) recalcEmployeeDeductionUI(!isFlat);
+}
+
+function onDeductionMonthsInput() {
+  const mEl = document.getElementById('ded_monthly_manual');
+  if (mEl) mEl.dataset.manual = '0';
+  recalcEmployeeDeductionUI(false);
+}
+
+function onManualMonthlyDeductionInput() {
+  const mEl = document.getElementById('ded_monthly_manual');
+  if (!mEl) return;
+  mEl.dataset.manual = '1';
+  const orig = +document.getElementById('ded_orig_price')?.value || 0;
+  const pct = +document.getElementById('ded_pct')?.value || 0;
+  const totalDed = (orig * pct) / 100;
+  const manualVal = Math.max(0, +mEl.value || 0);
+  const monthsEl = document.getElementById('ded_months');
+  if (monthsEl && manualVal > 0 && totalDed > 0) {
+    monthsEl.value = Math.max(1, Math.ceil(totalDed / manualVal));
+  }
+  recalcEmployeeDeductionUI(false);
+}
+
+function resetMonthlyDeductionAuto() {
+  const mEl = document.getElementById('ded_monthly_manual');
+  if (mEl) mEl.dataset.manual = '0';
   recalcEmployeeDeductionUI(false);
 }
 
 function onSelectDedAsset() {
-  const a = DB.assets.find(x => x.id === +document.getElementById('ded_asset').value);
+  const a = previewSelectedAssetInline('ded_asset', 'ded_asset_preview', { empId: 'ded_emp', plateId: 'ded_plate' });
   if (!a) return;
   document.getElementById('ded_asset_name').value = a.item_name || '';
   document.getElementById('ded_asset_code').value = a.asset_id || '';
@@ -23724,33 +25758,55 @@ function onSelectDedAsset() {
     const emp = DB.employees.find(e => e.id === a.current_holder_id);
     if (!a.plate_no && emp?.plate_no) document.getElementById('ded_plate').value = emp.plate_no;
   }
-  recalcEmployeeDeductionUI(true);
+  const isFlat = document.getElementById('ded_calc_mode')?.value === 'flat_percent';
+  recalcEmployeeDeductionUI(!isFlat);
 }
 
 function recalcEmployeeDeductionUI(updateRate) {
+  const mode = document.getElementById('ded_calc_mode')?.value === 'flat_percent' ? 'flat_percent' : 'usage_tier';
+  const isFlat = mode === 'flat_percent';
   const startDate = document.getElementById('ded_start_date')?.value;
   const incDate = document.getElementById('ded_inc_date')?.value;
   const calc = calcUsageDurationAndRate(startDate, incDate);
-  if (updateRate && document.getElementById('ded_pct')) {
+  if (updateRate && !isFlat && document.getElementById('ded_pct')) {
     document.getElementById('ded_pct').value = calc.recommendedRate;
   }
   const orig = +document.getElementById('ded_orig_price')?.value || 0;
   const pct = +document.getElementById('ded_pct')?.value || 0;
   const months = Math.max(1, +document.getElementById('ded_months')?.value || 1);
-  const totalDed = (orig * pct) / 100;
-  const monthlyDed = totalDed / months;
+  const totalDed = Number(((orig * pct) / 100).toFixed(2));
+  const mEl = document.getElementById('ded_monthly_manual');
+  const isManualMonthly = mEl && mEl.dataset.manual === '1';
+  let monthlyDed = Number((totalDed / months).toFixed(2));
+  if (isManualMonthly) {
+    monthlyDed = Math.max(0, +mEl.value || 0);
+  } else if (mEl) {
+    mEl.value = totalDed > 0 ? monthlyDed.toFixed(2) : '0.00';
+  }
   const km = currentLang === 'km';
-  const sumEl = document.getElementById('ded_usage_summary');
+  const usageEl = document.getElementById('ded_usage_summary');
+  const tierEl = document.getElementById('ded_tier_summary');
   const totEl = document.getElementById('ded_total_summary');
-  if (sumEl) {
-    sumEl.textContent = km
-      ? `រយៈពេលប្រើប្រាស់៖ ${calc.usageMonths} ខែ (${calc.usageDays} ថ្ងៃ) · កម្រិត៖ ${calc.tier.labelKm} (${calc.recommendedRate}%)`
-      : `Usage: ${calc.usageMonths} mo (${calc.usageDays}d) · Tier: ${calc.tier.labelEn} (${calc.recommendedRate}%)`;
+  const hintEl = document.getElementById('ded_monthly_hint');
+  if (usageEl) {
+    usageEl.textContent = isFlat
+      ? (km ? 'មិនគិតរយៈពេល' : 'No Duration Applied')
+      : (km ? `${calc.usageMonths} ខែ (${calc.usageDays} ថ្ងៃ)` : `${calc.usageMonths} mo (${calc.usageDays} d)`);
+  }
+  if (tierEl) {
+    tierEl.textContent = isFlat
+      ? (km ? `កាត់ផ្ទាល់ ${pct}%` : `Direct ${pct}%`)
+      : (km ? `${calc.tier.labelKm} (${calc.recommendedRate}%)` : `${calc.tier.labelEn} (${calc.recommendedRate}%)`);
   }
   if (totEl) {
     totEl.textContent = km
-      ? `ត្រូវកាត់សរុប៖ $${totalDed.toFixed(2)} ($${monthlyDed.toFixed(2)}/ខែ)`
-      : `Total: $${totalDed.toFixed(2)} ($${monthlyDed.toFixed(2)}/mo)`;
+      ? `$${totalDed.toFixed(2)} · $${monthlyDed.toFixed(2)}/ខែ`
+      : `$${totalDed.toFixed(2)} · $${monthlyDed.toFixed(2)}/mo`;
+  }
+  if (hintEl) {
+    hintEl.textContent = isManualMonthly
+      ? (km ? '✍️ កំពុងប្រើទឹកលុយបញ្ចូលដោយដៃ' : '✍️ Using manual monthly amount')
+      : (km ? 'គណនាស្វ័យប្រវត្តិ (សរុប ÷ ចំនួនខែ)' : 'Auto-calculated (total ÷ months)');
   }
 }
 
@@ -23760,14 +25816,21 @@ function saveEmployeeDeduction(e) {
   const emp = DB.employees.find(x => x.id === empId);
   if (!emp) return;
   const assetId = +document.getElementById('ded_asset').value || null;
+  const calcMode = document.getElementById('ded_calc_mode')?.value === 'flat_percent' ? 'flat_percent' : 'usage_tier';
   const startDate = document.getElementById('ded_start_date').value;
   const incDate = document.getElementById('ded_inc_date').value;
   const calc = calcUsageDurationAndRate(startDate, incDate);
   const origPrice = Math.max(0, +document.getElementById('ded_orig_price').value || 0);
   const pct = Math.min(100, Math.max(0, +document.getElementById('ded_pct').value || 0));
   const totalDed = Number(((origPrice * pct) / 100).toFixed(2));
-  const months = Math.max(1, +document.getElementById('ded_months').value || 1);
-  const monthlyDed = Number((totalDed / months).toFixed(2));
+  const mEl = document.getElementById('ded_monthly_manual');
+  const isManualMonthly = !!(mEl && mEl.dataset.manual === '1');
+  let months = Math.max(1, +document.getElementById('ded_months').value || 1);
+  let monthlyDed = Number((totalDed / months).toFixed(2));
+  if (isManualMonthly) {
+    monthlyDed = Number(Math.max(0, +mEl.value || 0).toFixed(2));
+    if (monthlyDed > 0 && totalDed > 0) months = Math.max(1, Math.ceil(totalDed / monthlyDed));
+  }
   const id = DB.nextId.deduction++;
   const code = 'DED-' + String(id).padStart(4, '0');
   if (!Array.isArray(DB.employeeDeductions)) DB.employeeDeductions = [];
@@ -23784,22 +25847,24 @@ function saveEmployeeDeduction(e) {
     asset_name: document.getElementById('ded_asset_name').value.trim(),
     plate_no: document.getElementById('ded_plate').value.trim() || emp.plate_no || '',
     incident_type: document.getElementById('ded_type').value,
-    purchase_or_issue_date: startDate,
+    calc_mode: calcMode,
+    purchase_or_issue_date: calcMode === 'flat_percent' ? '' : startDate,
     incident_date: incDate,
-    usage_months: calc.usageMonths,
-    usage_days: calc.usageDays,
+    usage_months: calcMode === 'flat_percent' ? 0 : calc.usageMonths,
+    usage_days: calcMode === 'flat_percent' ? 0 : calc.usageDays,
     original_price: origPrice,
     charge_percent: pct,
     deduction_amount: totalDed,
     installment_months: months,
     monthly_deduction: monthlyDed,
+    monthly_deduction_manual: isManualMonthly,
     paid_amount: 0,
     apply_to_payroll: !!document.getElementById('ded_payroll_link').checked,
     status: 'deducting',
     reason: document.getElementById('ded_reason').value.trim(),
     created_at: new Date().toISOString()
   });
-  logAudit(currentUser?.id, 'CREATE_DEDUCTION', 'payroll', id, `Deduction ${code}: $${totalDed} (${pct}%) for ${emp.full_name}`);
+  logAudit(currentUser?.id, 'CREATE_DEDUCTION', 'payroll', id, `Deduction ${code}: $${totalDed} (${pct}%) / $${monthlyDed} mo for ${emp.full_name}`);
   saveDB();
   closeModal();
   renderAssetIssues();
@@ -23839,11 +25904,49 @@ function printEmployeeDeductionPDF(id) {
   const incidentLabel = ded.incident_type === 'lost' ? 'ធ្វើបាត់បង់សម្ភារៈក្រុមហ៊ុន (Lost)' : 'ធ្វើខូចខាតសម្ភារៈក្រុមហ៊ុន (Damaged)';
   const now = new Date();
   const dateDisplay = `${now.getDate()}/${now.getMonth()+1}/${now.getFullYear()}`;
-  const tiersHtml = USAGE_DEDUCTION_TIERS.map(tier => {
+  const tierDurHeaders = USAGE_DEDUCTION_TIERS.map(tier => {
     const active = ded.usage_months >= tier.minMonths && ded.usage_months < tier.maxMonths;
-    return `<div class="tier-item ${active ? 'active' : ''}"><div>${escapeHtml(tier.labelKm)}</div><div style="font-size:11px;margin-top:2px;">កាត់ ${tier.rate}%</div></div>`;
+    return `<th class="tier-cell ${active ? 'active-hdr' : ''}">${escapeHtml(tier.labelKm)}</th>`;
+  }).join('');
+  const tierRateCells = USAGE_DEDUCTION_TIERS.map(tier => {
+    const active = ded.usage_months >= tier.minMonths && ded.usage_months < tier.maxMonths;
+    return `<td class="tier-cell ${active ? 'active-val' : ''}">${tier.rate}%</td>`;
   }).join('');
 
+  const isFlatMode = ded.calc_mode === 'flat_percent';
+  const sec2Title = isFlatMode
+    ? '២. ព័ត៌មានសម្ភារៈ និងការកាត់ជាភាគរយផ្ទាល់ (មិនគិតរយៈពេល)'
+    : '២. ព័ត៌មានសម្ភារៈ និងការគណនាភាគរយកាត់តាមរយៈពេលប្រើប្រាស់';
+  const tierBlockHtml = isFlatMode
+    ? `<div style="font-size:10px;color:#475569;margin:6px 0 10px;padding:6px 9px;background:#f8fafc;border:1px solid #cbd5e1;border-radius:6px;"><strong>កំណត់សម្គាល់៖</strong> ករណីនេះកាត់ជាភាគរយផ្ទាល់ <strong>${Number(ded.charge_percent).toFixed(0)}%</strong> ដោយមិនគិតតាមរយៈពេលប្រើប្រាស់ឡើយ។</div>`
+    : `<div style="font-size:10px;color:#475569;font-weight:bold;">គោលការណ៍កាត់ភាគរយតាមរយៈពេលប្រើប្រាស់៖</div>
+  <table class="tier-table">
+    <thead>
+      <tr>
+        <th class="tier-lbl">រយៈពេលប្រើប្រាស់</th>
+        ${tierDurHeaders}
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td class="tier-lbl">អត្រាកាត់ (%)</td>
+        ${tierRateCells}
+      </tr>
+    </tbody>
+  </table>`;
+  const monthlyModeNote = ded.monthly_deduction_manual ? ' (បញ្ចូលដោយដៃ)' : '';
+  const policyTextInDeclare = isFlatMode ? 'ជាភាគរយផ្ទាល់' : 'តាមគោលការណ៍រយៈពេលប្រើប្រាស់';
+  const htmlSec2 = `<div class="sec-title">${sec2Title}</div>
+  <table><tbody>
+    <tr><th style="width:22%;">ឈ្មោះសម្ភារៈ/ទ្រព្យសម្បត្តិ</th><td style="width:34%;font-weight:bold;">${escapeHtml(ded.asset_name)}</td><th style="width:18%;">លេខកូដ / ស្លាកលេខ</th><td style="width:26%;font-family:monospace;">${escapeHtml(ded.asset_code || '-')} ${ded.plate_no ? '/ ' + escapeHtml(ded.plate_no) : ''}</td></tr>
+    <tr><th>ថ្ងៃទទួល / ថ្ងៃទិញ</th><td style="font-family:monospace;">${isFlatMode ? 'មិនគិត' : escapeHtml(ded.purchase_or_issue_date || '-')}</td><th>ថ្ងៃបាត់ / ខូចខាត</th><td style="font-family:monospace;">${escapeHtml(ded.incident_date)}</td></tr>
+    <tr><th>រយៈពេលប្រើប្រាស់</th><td style="font-weight:bold;color:#1e40af;">${isFlatMode ? 'មិនគិតរយៈពេល (Direct %)' : `${ded.usage_months} ខែ (${ded.usage_days} ថ្ងៃ)`}</td><th>តម្លៃដើម / ជួសជុល ($)</th><td class="num">$${Number(ded.original_price || 0).toFixed(2)}</td></tr>
+    <tr><th>${isFlatMode ? 'ភាគរយត្រូវកាត់ (ផ្ទាល់)' : 'ភាគរយត្រូវកាត់តាមរយៈពេល'}</th><td style="font-weight:bold;color:#dc2626;font-size:13px;">${Number(ded.charge_percent).toFixed(0)}%</td><th>ទឹកប្រាក់ត្រូវកាត់សរុប ($)</th><td class="num" style="color:#dc2626;font-size:13px;">$${Number(ded.deduction_amount || 0).toFixed(2)}</td></tr>
+    <tr><th>ការកាត់បង់រំលស់</th><td>កាត់ចំនួន <strong>${ded.installment_months} ខែ</strong> · ភ្ជាប់ប្រាក់ខែ៖ <strong>${ded.apply_to_payroll ? 'បាទ/ចាស' : 'ទេ'}</strong></td><th>ទឹកប្រាក់កាត់ក្នុង ១ ខែ</th><td class="num" style="color:#b45309;">$${Number(ded.monthly_deduction || 0).toFixed(2)} / ខែ${monthlyModeNote}</td></tr>
+    <tr><th>មូលហេតុ / កំណត់ចំណាំ</th><td colspan="3">${escapeHtml(ded.reason || '-')}</td></tr>
+  </tbody></table>
+  ${tierBlockHtml}
+  <div class="declare"><strong>សេចក្តីប្រកាសយល់ព្រមរបស់សាមីខ្លួន៖</strong> ខ្ញុំបាទ/នាងខ្ញុំឈ្មោះ <strong>${escapeHtml(ded.employee_name)}</strong> សូមទទួលស្គាល់ថាពិតជាបានធ្វើឱ្យ${ded.incident_type === 'lost' ? 'បាត់បង់' : 'ខូចខាត'}សម្ភារៈរបស់ក្រុមហ៊ុនដូចមានរៀបរាប់ខាងលើពិតប្រាកដមែន ហើយសូមយល់ព្រមឱ្យក្រុមហ៊ុនធ្វើការកាត់ប្រាក់បៀវត្សរ៍ចំនួន <strong>$${Number(ded.deduction_amount).toFixed(2)}</strong> (${ded.charge_percent}% នៃតម្លៃដើម) ${policyTextInDeclare} ($${Number(ded.monthly_deduction).toFixed(2)}/ខែ${monthlyModeNote} សម្រាប់ ${ded.installment_months} ខែ) ដោយស្ម័គ្រចិត្ត។</div>`;
   w.document.write(`<!DOCTYPE html><html lang="km"><head><meta charset="UTF-8"><title>លិខិតកាត់ប្រាក់បៀវត្ស - ${escapeHtml(ded.code)}</title>
   <link href="https://fonts.googleapis.com/css2?family=Moul&family=Siemreap&family=Kantumruy+Pro:wght@500;600;700&display=swap" rel="stylesheet">
   <style>
@@ -23863,17 +25966,23 @@ function printEmployeeDeductionPDF(id) {
     th, td { border: 1px solid #475569; padding: 5px 8px; text-align: left; vertical-align: middle; }
     th { background: #f1f5f9; font-weight: 700; color: #1e293b; }
     .num { text-align: right; font-family: monospace; font-weight: 700; }
-    .tier-grid { display: grid; grid-template-columns: repeat(6, 1fr); gap: 4px; margin: 6px 0 10px; }
-    .tier-item { border: 1px solid #cbd5e1; border-radius: 5px; padding: 4px 5px; text-align: center; font-size: 9.5px; background: #f8fafc; }
-    .tier-item.active { border: 2px solid #dc2626; background: #fef2f2; color: #991b1b; font-weight: 700; }
+    .tier-table { margin: 6px 0 10px; font-size: 10px; table-layout: fixed; }
+    .tier-table th.tier-lbl, .tier-table td.tier-lbl { background: #eff6ff; color: #1e3a8a; font-weight: 700; width: 18%; text-align: left; padding: 5px 7px; }
+    .tier-table .tier-cell { text-align: center; padding: 5px 4px; }
+    .tier-table th.active-hdr { background: #fee2e2; color: #991b1b; border: 2px solid #dc2626; border-bottom-width: 1px; font-weight: 700; }
+    .tier-table td.active-val { background: #fef2f2; color: #dc2626; border: 2px solid #dc2626; border-top-width: 1px; font-weight: 700; font-size: 11px; }
     .declare { border: 1px dashed #64748b; background: #fffbeb; padding: 8px 10px; border-radius: 6px; font-size: 11px; margin: 8px 0 12px; }
-    .sig-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-top: 14px; text-align: center; align-items: start; }
-    .sig-box { border: 1px solid #cbd5e1; border-radius: 8px; padding: 8px 6px 10px; min-height: 175px; display: flex; flex-direction: column; justify-content: space-between; }
-    .sig-role { font-weight: 700; color: #1e3a8a; font-size: 11px; line-height: 1.4; }
-    .sig-sub { font-size: 9.5px; color: #64748b; }
-    .thumb-frame { width: 84px; height: 96px; border: 1.5px solid #0f172a; border-radius: 6px; margin: 6px auto; display: flex; align-items: center; justify-content: center; font-size: 9px; color: #94a3b8; }
-    .sig-space { height: 78px; }
-    .sig-name { border-top: 1px dotted #475569; padding-top: 4px; font-size: 10px; }
+    .sig-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px; margin-top: 14px; text-align: center; align-items: stretch; }
+    .sig-box { border: 1px solid #cbd5e1; border-radius: 8px; padding: 8px 5px 9px; height: 100%; min-height: 185px; min-width: 0; display: flex; flex-direction: column; justify-content: space-between; overflow: hidden; }
+    .sig-head { min-height: 44px; display: flex; flex-direction: column; justify-content: flex-start; gap: 2px; }
+    .sig-role { font-weight: 700; color: #1e3a8a; font-size: 9.8px; line-height: 1.35; word-break: break-word; }
+    .sig-sub { font-size: 8px; color: #64748b; line-height: 1.25; word-break: break-word; }
+    .thumb-frame { width: 70px; height: 84px; border: 1.5px solid #0f172a; border-radius: 6px; margin: 6px auto; display: flex; align-items: center; justify-content: center; font-size: 8.5px; color: #94a3b8; }
+    .sig-space { height: 84px; margin: 6px auto; }
+    .sig-name { border-top: 1px dotted #475569; padding-top: 5px; font-size: 8.2px; line-height: 1.45; text-align: left; }
+    .sig-name-row { display: flex; align-items: baseline; gap: 2px; white-space: nowrap; }
+    .sig-name-val { flex: 1; min-width: 0; border-bottom: 1px dotted #64748b; }
+    .sig-name-val.has-name { border-bottom: none; font-weight: 700; white-space: normal; word-break: keep-all; }
     .no-print { text-align: center; margin-top: 18px; padding-top: 10px; border-top: 1px dashed #cbd5e1; }
     .btn { padding: 9px 22px; background: #1e40af; color: #fff; border: none; border-radius: 8px; cursor: pointer; font-family: inherit; font-size: 12px; margin: 0 4px; }
     @media print { .no-print { display: none; } body { padding: 0; } }
@@ -23884,7 +25993,7 @@ function printEmployeeDeductionPDF(id) {
       <div>
         <div class="moul" style="font-size:11.5px;">${escapeHtml(DB.settings.companyName || '')}</div>
         <div style="font-weight:700;font-size:10px;color:#334155;">${escapeHtml(DB.settings.companyNameEn || '')}</div>
-        <div style="font-size:10px;color:#64748b;">${escapeHtml(company.address || 'ភ្នំពេញ')} · Tel: ${escapeHtml(company.phone || '-')}</div>
+        <div style="font-size:10px;color:#64748b;">${escapeHtml(company.address || 'ភ្នំពេញ')}</div>
       </div>
     </div>
     <div class="hdr-right">
@@ -23905,23 +26014,13 @@ function printEmployeeDeductionPDF(id) {
     <tr><th>ផ្នែក / នាយកដ្ឋាន</th><td>${escapeHtml(ded.department_name || '-')}</td><th>មុខតំណែង</th><td>${escapeHtml(ded.position_name || '-')}</td></tr>
     <tr><th>លេខទូរស័ព្ទ</th><td>${escapeHtml(emp?.phone || '-')}</td><th>អត្តសញ្ញាណប័ណ្ណ</th><td style="font-family:monospace;">${escapeHtml(emp?.national_id || '-')}</td></tr>
   </tbody></table>
-  <div class="sec-title">២. ព័ត៌មានសម្ភារៈ និងការគណនាភាគរយកាត់តាមរយៈពេលប្រើប្រាស់</div>
-  <table><tbody>
-    <tr><th style="width:22%;">ឈ្មោះសម្ភារៈ/ទ្រព្យសម្បត្តិ</th><td style="width:34%;font-weight:bold;">${escapeHtml(ded.asset_name)}</td><th style="width:18%;">លេខកូដ / ស្លាកលេខ</th><td style="width:26%;font-family:monospace;">${escapeHtml(ded.asset_code || '-')} ${ded.plate_no ? '/ ' + escapeHtml(ded.plate_no) : ''}</td></tr>
-    <tr><th>ថ្ងៃទទួល / ថ្ងៃទិញ</th><td style="font-family:monospace;">${escapeHtml(ded.purchase_or_issue_date || '-')}</td><th>ថ្ងៃបាត់ / ខូចខាត</th><td style="font-family:monospace;">${escapeHtml(ded.incident_date)}</td></tr>
-    <tr><th>រយៈពេលប្រើប្រាស់</th><td style="font-weight:bold;color:#1e40af;">${ded.usage_months} ខែ (${ded.usage_days} ថ្ងៃ)</td><th>តម្លៃដើម / ជួសជុល ($)</th><td class="num">$${Number(ded.original_price || 0).toFixed(2)}</td></tr>
-    <tr><th>ភាគរយត្រូវកាត់តាមរយៈពេល</th><td style="font-weight:bold;color:#dc2626;font-size:13px;">${Number(ded.charge_percent).toFixed(0)}%</td><th>ទឹកប្រាក់ត្រូវកាត់សរុប ($)</th><td class="num" style="color:#dc2626;font-size:13px;">$${Number(ded.deduction_amount || 0).toFixed(2)}</td></tr>
-    <tr><th>ការកាត់បង់រំលស់</th><td>កាត់ចំនួន <strong>${ded.installment_months} ខែ</strong> · ភ្ជាប់ប្រាក់ខែ៖ <strong>${ded.apply_to_payroll ? 'បាទ/ចាស' : 'ទេ'}</strong></td><th>ទឹកប្រាក់កាត់ក្នុង ១ ខែ</th><td class="num" style="color:#b45309;">$${Number(ded.monthly_deduction || 0).toFixed(2)} / ខែ</td></tr>
-    <tr><th>មូលហេតុ / កំណត់ចំណាំ</th><td colspan="3">${escapeHtml(ded.reason || '-')}</td></tr>
-  </tbody></table>
-  <div style="font-size:10px;color:#475569;font-weight:bold;">គោលការណ៍កាត់ភាគរយតាមរយៈពេលប្រើប្រាស់៖</div>
-  <div class="tier-grid">${tiersHtml}</div>
-  <div class="declare"><strong>សេចក្តីប្រកាសយល់ព្រមរបស់សាមីខ្លួន៖</strong> ខ្ញុំបាទ/នាងខ្ញុំឈ្មោះ <strong>${escapeHtml(ded.employee_name)}</strong> សូមទទួលស្គាល់ថាពិតជាបានធ្វើឱ្យ${ded.incident_type === 'lost' ? 'បាត់បង់' : 'ខូចខាត'}សម្ភារៈរបស់ក្រុមហ៊ុនដូចមានរៀបរាប់ខាងលើពិតប្រាកដមែន ហើយសូមយល់ព្រមឱ្យក្រុមហ៊ុនធ្វើការកាត់ប្រាក់បៀវត្សរ៍ចំនួន <strong>$${Number(ded.deduction_amount).toFixed(2)}</strong> (${ded.charge_percent}% នៃតម្លៃដើម) តាមគោលការណ៍រយៈពេលប្រើប្រាស់ ($${Number(ded.monthly_deduction).toFixed(2)}/ខែ សម្រាប់ ${ded.installment_months} ខែ) ដោយស្ម័គ្រចិត្ត។</div>
+  ${htmlSec2}
   <div class="sig-grid">
-    <div class="sig-box"><div><div class="sig-role">ស្នាមមេដៃសាមីខ្លួន</div><div class="sig-sub">(អ្នកធ្វើបាត់ ឬធ្វើខូចរបស់ក្រុមហ៊ុន)</div></div><div class="thumb-frame">ស្នាមមេដៃស្តាំ</div><div class="sig-name">ឈ្មោះ៖ <strong>${escapeHtml(ded.employee_name)}</strong><br/>ថ្ងៃទី: ____/____/20____</div></div>
-    <div class="sig-box"><div><div class="sig-role">រដ្ឋបាលផ្នែករថយន្ត</div><div class="sig-sub">Fleet Administration</div></div><div class="sig-space"></div><div class="sig-name">ហត្ថលេខា៖ __________________<br/>ថ្ងៃទី: ____/____/20____</div></div>
-    <div class="sig-box"><div><div class="sig-role">ប្រធានចាត់ចែងរថយន្ត</div><div class="sig-sub">Fleet Operations Manager</div></div><div class="sig-space"></div><div class="sig-name">ហត្ថលេខា៖ __________________<br/>ថ្ងៃទី: ____/____/20____</div></div>
-    <div class="sig-box"><div><div class="sig-role">ជំនួយការអគ្គនាយក</div><div class="sig-sub">Assistant to Director General</div></div><div class="sig-space"></div><div class="sig-name">ហត្ថលេខា៖ __________________<br/>ថ្ងៃទី: ____/____/20____</div></div>
+    <div class="sig-box"><div class="sig-head"><div class="sig-role">ស្នាមមេដៃសាមីខ្លួន</div><div class="sig-sub">(អ្នកធ្វើបាត់ ឬធ្វើខូចរបស់ក្រុមហ៊ុន)</div></div><div class="thumb-frame">ស្នាមមេដៃស្តាំ</div><div class="sig-name"><div class="sig-name-row"><span>ឈ្មោះ៖</span><span class="sig-name-val has-name">${escapeHtml(ded.employee_name)}</span></div><div>ថ្ងៃទី: ___/___/20___</div></div></div>
+    <div class="sig-box"><div class="sig-head"><div class="sig-role">ប្រធានក្រុមចាត់ចែងរថយន្ត</div><div class="sig-sub">Fleet Operations Manager</div></div><div class="sig-space"></div><div class="sig-name"><div class="sig-name-row"><span>ឈ្មោះ៖</span><span class="sig-name-val has-name">ថុល ចាន់ធូ</span></div><div>ថ្ងៃទី: ___/___/20___</div></div></div>
+    <div class="sig-box"><div class="sig-head"><div class="sig-role">រដ្ឋបាលផ្នែករថយន្ត</div><div class="sig-sub">Fleet Administration</div></div><div class="sig-space"></div><div class="sig-name"><div class="sig-name-row"><span>ឈ្មោះ៖</span><span class="sig-name-val has-name">កុយ គ្រីត</span></div><div>ថ្ងៃទី: ___/___/20___</div></div></div>
+    <div class="sig-box"><div class="sig-head"><div class="sig-role">ជំនួយការអគ្គនាយក</div><div class="sig-sub">Assistant to Director General</div></div><div class="sig-space"></div><div class="sig-name"><div class="sig-name-row"><span>ឈ្មោះ៖</span><span class="sig-name-val has-name">តាន់ ថាភក្តី</span></div><div>ថ្ងៃទី: ___/___/20___</div></div></div>
+    <div class="sig-box"><div class="sig-head"><div class="sig-role">ប្រធានគ្រប់គ្រងទូទៅ</div><div class="sig-sub">General Manager</div></div><div class="sig-space"></div><div class="sig-name"><div class="sig-name-row"><span>ឈ្មោះ៖</span><span class="sig-name-val has-name">ឈឹម ទិត្យរិទ្ធី</span></div><div>ថ្ងៃទី: ___/___/20___</div></div></div>
   </div>
   <div class="no-print"><button onclick="window.print()" class="btn">🖨️ បោះពុម្ព / Save PDF</button><button onclick="try{window.parent.document.getElementById('inapp-print-overlay')?.remove();}catch(e){window.close();}" class="btn" style="background:#64748b;">បិទ</button></div>
   </body></html>`);
@@ -24117,6 +26216,723 @@ function printAssetReturnPDF(returnId) {
       { role: 'ប្រធានរដ្ឋបាល', name: '__________________' }
     ]
   });
+}
+
+// =====================================================
+// ✅ EDIT / DELETE / PRINT HANDLERS FOR ALL ASSET ISSUE TABS
+// =====================================================
+function openEditAssetIssueModal(id) {
+  const rec = (DB.assetIssues || []).find(x => x.id === id);
+  if (!rec) return;
+  const km = currentLang === 'km';
+  document.getElementById('modalContainer').classList.remove('modal-xl', 'modal-lg');
+  document.getElementById('modalContainer').classList.add('modal-md');
+  document.getElementById('modalTitle').textContent = `✏️ ${km ? 'កែប្រែការប្រគល់សម្ភារៈ' : 'Edit Asset Issue'} (${rec.code})`;
+  document.getElementById('modalBody').innerHTML = `
+    <form onsubmit="saveEditedAssetIssue(event, ${id})" class="space-y-3">
+      <div class="p-2.5 rounded-lg bg-slate-50 border text-xs"><strong>${escapeHtml(rec.asset_name || '')}</strong> · <span class="font-mono text-blue-600">${escapeHtml(rec.asset_code || '')}</span></div>
+      <div>
+        <label class="text-sm font-medium">${t('employee')} *</label>
+        <select id="eiss_emp" class="input" required>
+          ${(DB.employees || []).map(emp => `<option value="${emp.id}" ${emp.id === rec.employee_id ? 'selected' : ''}>${escapeHtml(emp.employee_id || emp.code)} - ${escapeHtml(emp.full_name)}</option>`).join('')}
+        </select>
+      </div>
+      <div class="grid grid-cols-2 gap-3">
+        <div><label class="text-sm font-medium">${t('date')}</label><input id="eiss_date" type="date" class="input" value="${escapeHtml(rec.issue_date || '')}"></div>
+        <div>
+          <label class="text-sm font-medium">${t('assetCondition')}</label>
+          <select id="eiss_cond" class="input">
+            ${['new', 'good', 'fair', 'poor', 'damaged'].map(c => `<option value="${c}" ${(rec.condition || 'good') === c ? 'selected' : ''}>${escapeHtml(locAssetCondition(c))}</option>`).join('')}
+          </select>
+        </div>
+      </div>
+      <div class="grid grid-cols-2 gap-3">
+        <div><label class="text-sm font-medium">${km ? 'ទីតាំងប្រើប្រាស់' : 'Location'}</label><input id="eiss_loc" class="input" value="${escapeHtml(rec.location_name || '')}"></div>
+        <div><label class="text-sm font-medium">${km ? 'អ្នកអនុម័ត' : 'Approver'}</label><input id="eiss_approver" class="input" value="${escapeHtml(rec.approver_name || '')}"></div>
+      </div>
+      <div>
+        <label class="text-sm font-medium">${t('status')}</label>
+        <select id="eiss_status" class="input">
+          <option value="active" ${rec.status === 'active' ? 'selected' : ''}>${km ? 'កំពុងកាន់ប្រើប្រាស់' : 'Holding (Active)'}</option>
+          <option value="returned" ${rec.status === 'returned' ? 'selected' : ''}>${km ? 'បានប្រគល់ត្រឡប់' : 'Returned'}</option>
+        </select>
+      </div>
+      <div><label class="text-sm font-medium">${t('notes')}</label><textarea id="eiss_note" rows="2" class="input">${escapeHtml(rec.note || '')}</textarea></div>
+      <div class="flex justify-end gap-2 pt-3 border-t"><button type="button" onclick="closeModal()" class="btn btn-secondary">${t('cancel')}</button><button type="submit" class="btn btn-primary">💾 ${t('save')}</button></div>
+    </form>
+  `;
+  openModal();
+}
+
+function saveEditedAssetIssue(e, id) {
+  e.preventDefault();
+  const rec = (DB.assetIssues || []).find(x => x.id === id);
+  if (!rec) return;
+  const emp = (DB.employees || []).find(x => x.id === +document.getElementById('eiss_emp').value);
+  if (emp) {
+    rec.employee_id = emp.id;
+    rec.employee_name = emp.full_name;
+    rec.department_name = typeof getDeptName === 'function' ? getDeptName(emp.department_id) : (rec.department_name || '');
+  }
+  rec.issue_date = document.getElementById('eiss_date').value;
+  rec.condition = document.getElementById('eiss_cond').value;
+  rec.location_name = document.getElementById('eiss_loc').value.trim();
+  rec.approver_name = document.getElementById('eiss_approver').value.trim();
+  rec.status = document.getElementById('eiss_status').value;
+  rec.note = document.getElementById('eiss_note').value.trim();
+  const asset = (DB.assets || []).find(a => a.id === rec.asset_id);
+  if (asset && rec.status === 'active') {
+    asset.current_holder_id = rec.employee_id;
+    asset.current_holder_name = rec.employee_name;
+    asset.status = 'in_use';
+  } else if (asset && rec.status === 'returned' && asset.current_holder_id === rec.employee_id) {
+    asset.current_holder_id = null;
+    asset.current_holder_name = null;
+    asset.status = 'in_stock';
+  }
+  if (typeof logAudit === 'function') logAudit(currentUser?.id, 'UPDATE_ASSET_ISSUE', 'asset_issue', id, `Updated issue ${rec.code}`);
+  saveDB(); closeModal(); renderAssetIssues(); switchIssueTab('issues'); toast('✅ ' + t('updatedMsg'));
+}
+
+function deleteAssetIssue(id) {
+  if (!confirm(t('deleteConfirm'))) return;
+  const rec = (DB.assetIssues || []).find(x => x.id === id);
+  if (!rec) return;
+  if (rec.status === 'active') {
+    const asset = (DB.assets || []).find(a => a.id === rec.asset_id);
+    if (asset && asset.current_holder_id === rec.employee_id) {
+      asset.current_holder_id = null;
+      asset.current_holder_name = null;
+      asset.status = 'in_stock';
+    }
+  }
+  DB.assetIssues = (DB.assetIssues || []).filter(x => x.id !== id);
+  if (typeof logAudit === 'function') logAudit(currentUser?.id, 'DELETE_ASSET_ISSUE', 'asset_issue', id, `Deleted issue ${rec.code}`);
+  saveDB(); renderAssetIssues(); switchIssueTab('issues'); toast('🗑️ ' + t('deletedMsg'));
+}
+
+function openEditAssetTransferModal(id) {
+  const rec = (DB.assetTransfers || []).find(x => x.id === id);
+  if (!rec) return;
+  const km = currentLang === 'km';
+  document.getElementById('modalContainer').classList.remove('modal-xl', 'modal-lg');
+  document.getElementById('modalContainer').classList.add('modal-md');
+  document.getElementById('modalTitle').textContent = `✏️ ${km ? 'កែប្រែការផ្ទេរសម្ភារៈ' : 'Edit Asset Transfer'} (${rec.code})`;
+  document.getElementById('modalBody').innerHTML = `
+    <form onsubmit="saveEditedAssetTransfer(event, ${id})" class="space-y-3">
+      <div class="p-2.5 rounded-lg bg-slate-50 border text-xs"><strong>${escapeHtml(rec.asset_name || '')}</strong> · <span class="font-mono text-purple-600">${escapeHtml(rec.asset_code || '')}</span></div>
+      <div class="grid grid-cols-2 gap-3">
+        <div><label class="text-sm font-medium">${km ? 'ផ្ទេរពី' : 'From Employee'}</label><input id="etr_from" class="input" value="${escapeHtml(rec.from_employee_name || '')}"></div>
+        <div><label class="text-sm font-medium">${km ? 'ទីតាំងដើម' : 'From Location'}</label><input id="etr_from_loc" class="input" value="${escapeHtml(rec.from_location_name || '')}"></div>
+      </div>
+      <div>
+        <label class="text-sm font-medium">${km ? 'ផ្ទេរទៅបុគ្គលិកថ្មី' : 'To Employee'} *</label>
+        <select id="etr_to_emp" class="input" required>
+          ${(DB.employees || []).map(emp => `<option value="${emp.id}" ${emp.id === rec.to_employee_id ? 'selected' : ''}>${escapeHtml(emp.employee_id || emp.code)} - ${escapeHtml(emp.full_name)}</option>`).join('')}
+        </select>
+      </div>
+      <div class="grid grid-cols-2 gap-3">
+        <div><label class="text-sm font-medium">${t('date')}</label><input id="etr_date" type="date" class="input" value="${escapeHtml(rec.transfer_date || '')}"></div>
+        <div><label class="text-sm font-medium">${km ? 'ទីតាំងថ្មី' : 'To Location'}</label><input id="etr_to_loc" class="input" value="${escapeHtml(rec.to_location_name || '')}"></div>
+      </div>
+      <div><label class="text-sm font-medium">${km ? 'អ្នកអនុម័ត' : 'Approver'}</label><input id="etr_approver" class="input" value="${escapeHtml(rec.approver_name || '')}"></div>
+      <div><label class="text-sm font-medium">${t('leaveReason')}</label><textarea id="etr_reason" rows="2" class="input">${escapeHtml(rec.reason || '')}</textarea></div>
+      <div class="flex justify-end gap-2 pt-3 border-t"><button type="button" onclick="closeModal()" class="btn btn-secondary">${t('cancel')}</button><button type="submit" class="btn btn-primary">💾 ${t('save')}</button></div>
+    </form>
+  `;
+  openModal();
+}
+
+function saveEditedAssetTransfer(e, id) {
+  e.preventDefault();
+  const rec = (DB.assetTransfers || []).find(x => x.id === id);
+  if (!rec) return;
+  rec.from_employee_name = document.getElementById('etr_from').value.trim();
+  rec.from_location_name = document.getElementById('etr_from_loc').value.trim();
+  const emp = (DB.employees || []).find(x => x.id === +document.getElementById('etr_to_emp').value);
+  if (emp) {
+    rec.to_employee_id = emp.id;
+    rec.to_employee_name = emp.full_name;
+    rec.to_department_name = typeof getDeptName === 'function' ? getDeptName(emp.department_id) : (rec.to_department_name || '');
+  }
+  rec.transfer_date = document.getElementById('etr_date').value;
+  rec.to_location_name = document.getElementById('etr_to_loc').value.trim();
+  rec.approver_name = document.getElementById('etr_approver').value.trim();
+  rec.reason = document.getElementById('etr_reason').value.trim();
+  const asset = (DB.assets || []).find(a => a.id === rec.asset_id);
+  if (asset && emp) {
+    asset.current_holder_id = emp.id;
+    asset.current_holder_name = emp.full_name;
+  }
+  if (typeof logAudit === 'function') logAudit(currentUser?.id, 'UPDATE_ASSET_TRANSFER', 'asset_transfer', id, `Updated transfer ${rec.code}`);
+  saveDB(); closeModal(); renderAssetIssues(); switchIssueTab('transfers'); toast('✅ ' + t('updatedMsg'));
+}
+
+function deleteAssetTransfer(id) {
+  if (!confirm(t('deleteConfirm'))) return;
+  const rec = (DB.assetTransfers || []).find(x => x.id === id);
+  if (!rec) return;
+  DB.assetTransfers = (DB.assetTransfers || []).filter(x => x.id !== id);
+  if (typeof logAudit === 'function') logAudit(currentUser?.id, 'DELETE_ASSET_TRANSFER', 'asset_transfer', id, `Deleted transfer ${rec.code}`);
+  saveDB(); renderAssetIssues(); switchIssueTab('transfers'); toast('🗑️ ' + t('deletedMsg'));
+}
+
+function openEditAssetReturnModal(id) {
+  const rec = (DB.assetReturns || []).find(x => x.id === id);
+  if (!rec) return;
+  const km = currentLang === 'km';
+  document.getElementById('modalContainer').classList.remove('modal-xl', 'modal-lg');
+  document.getElementById('modalContainer').classList.add('modal-md');
+  document.getElementById('modalTitle').textContent = `✏️ ${km ? 'កែប្រែការប្រគល់ត្រឡប់សម្ភារៈ' : 'Edit Asset Return'} (${rec.code})`;
+  document.getElementById('modalBody').innerHTML = `
+    <form onsubmit="saveEditedAssetReturn(event, ${id})" class="space-y-3">
+      <div class="p-2.5 rounded-lg bg-slate-50 border text-xs"><strong>${escapeHtml(rec.asset_name || '')}</strong> · <span class="font-mono text-amber-600">${escapeHtml(rec.asset_code || '')}</span></div>
+      <div class="grid grid-cols-2 gap-3">
+        <div><label class="text-sm font-medium">${t('employee')}</label><input id="eret_emp" class="input" value="${escapeHtml(rec.employee_name || '')}"></div>
+        <div><label class="text-sm font-medium">${t('date')}</label><input id="eret_date" type="date" class="input" value="${escapeHtml(rec.return_date || '')}"></div>
+      </div>
+      <div class="grid grid-cols-2 gap-3">
+        <div>
+          <label class="text-sm font-medium">${t('assetCondition')}</label>
+          <select id="eret_cond" class="input">
+            ${['new', 'good', 'fair', 'poor', 'damaged'].map(c => `<option value="${c}" ${(rec.condition || 'good') === c ? 'selected' : ''}>${escapeHtml(locAssetCondition(c))}</option>`).join('')}
+          </select>
+        </div>
+        <div><label class="text-sm font-medium">${km ? 'អ្នកទទួលពិនិត្យ' : 'Receiver'}</label><input id="eret_recv" class="input" value="${escapeHtml(rec.receiver_name || '')}"></div>
+      </div>
+      <div><label class="text-sm font-medium">${km ? 'ទីតាំងទទួលចូល' : 'Location'}</label><input id="eret_loc" class="input" value="${escapeHtml(rec.location_name || '')}"></div>
+      <div><label class="text-sm font-medium">${km ? 'គ្រឿងបន្លាស់ដែលខ្វះ' : 'Missing Parts'}</label><input id="eret_missing" class="input" value="${escapeHtml(rec.missing_parts || '')}"></div>
+      <div><label class="text-sm font-medium">${km ? 'ការខូចខាត' : 'Damage'}</label><input id="eret_dmg" class="input" value="${escapeHtml(rec.damage || '')}"></div>
+      <div><label class="text-sm font-medium">${t('notes')}</label><textarea id="eret_note" rows="2" class="input">${escapeHtml(rec.note || '')}</textarea></div>
+      <div class="flex justify-end gap-2 pt-3 border-t"><button type="button" onclick="closeModal()" class="btn btn-secondary">${t('cancel')}</button><button type="submit" class="btn btn-primary">💾 ${t('save')}</button></div>
+    </form>
+  `;
+  openModal();
+}
+
+function saveEditedAssetReturn(e, id) {
+  e.preventDefault();
+  const rec = (DB.assetReturns || []).find(x => x.id === id);
+  if (!rec) return;
+  rec.employee_name = document.getElementById('eret_emp').value.trim();
+  rec.return_date = document.getElementById('eret_date').value;
+  rec.condition = document.getElementById('eret_cond').value;
+  rec.receiver_name = document.getElementById('eret_recv').value.trim();
+  rec.location_name = document.getElementById('eret_loc').value.trim();
+  rec.missing_parts = document.getElementById('eret_missing').value.trim();
+  rec.damage = document.getElementById('eret_dmg').value.trim();
+  rec.note = document.getElementById('eret_note').value.trim();
+  if (typeof logAudit === 'function') logAudit(currentUser?.id, 'UPDATE_ASSET_RETURN', 'asset_return', id, `Updated return ${rec.code}`);
+  saveDB(); closeModal(); renderAssetIssues(); switchIssueTab('returns'); toast('✅ ' + t('updatedMsg'));
+}
+
+function deleteAssetReturn(id) {
+  if (!confirm(t('deleteConfirm'))) return;
+  const rec = (DB.assetReturns || []).find(x => x.id === id);
+  if (!rec) return;
+  DB.assetReturns = (DB.assetReturns || []).filter(x => x.id !== id);
+  if (typeof logAudit === 'function') logAudit(currentUser?.id, 'DELETE_ASSET_RETURN', 'asset_return', id, `Deleted return ${rec.code}`);
+  saveDB(); renderAssetIssues(); switchIssueTab('returns'); toast('🗑️ ' + t('deletedMsg'));
+}
+
+function printAssetRepairPDF(repairId) {
+  const m = (DB.assetMaintenance || []).find(x => x.id === repairId);
+  if (!m) return toast('❌ រកមិនឃើញកំណត់ត្រាជួសជុល', 'error');
+  const asset = (DB.assets || []).find(a => a.id === m.asset_id) || { asset_id: m.asset_code, item_name: m.asset_name };
+  renderAssetHandoverPrintDoc({
+    titleKm: 'លិខិតជួសជុលសម្ភារៈ',
+    titleEn: 'ASSET REPAIR & MAINTENANCE FORM',
+    code: 'REP-' + String(m.id).padStart(4, '0'),
+    date: m.repair_date,
+    asset,
+    metaRows: [
+      ['បញ្ហា / ការខូចខាត', m.problem || '-'],
+      ['ជាង / អ្នកជួសជុល', m.technician || '-'],
+      ['ថ្លៃជួសជុល ($)', '$' + Number(m.cost || 0).toFixed(2)],
+      ['ស្ថានភាព', m.status === 'completed' ? 'ជួសជុលរួចរាល់' : 'កំពុងជួសជុល']
+    ],
+    extraRows: [],
+    noticeKm: '<strong>សេចក្តីបញ្ជាក់៖</strong> ការជួសជុលសម្ភារៈខាងលើត្រូវបានកត់ត្រា និងត្រួតពិនិត្យដោយផ្នែករដ្ឋបាលរួចរាល់។',
+    signatures: [
+      { role: 'អ្នកស្នើសុំ / ប្រគល់ជួសជុល', name: '__________________' },
+      { role: 'ជាង / អ្នកជួសជុល', name: m.technician || '__________________' },
+      { role: 'អ្នកត្រួតពិនិត្យ / អនុម័ត', name: '__________________' }
+    ]
+  });
+}
+
+function openEditAssetRepairModal(id) {
+  const m = (DB.assetMaintenance || []).find(x => x.id === id);
+  if (!m) return;
+  const km = currentLang === 'km';
+  document.getElementById('modalContainer').classList.remove('modal-xl', 'modal-lg');
+  document.getElementById('modalContainer').classList.add('modal-md');
+  document.getElementById('modalTitle').textContent = `✏️ ${km ? 'កែប្រែការជួសជុល' : 'Edit Asset Repair'}`;
+  document.getElementById('modalBody').innerHTML = `
+    <form onsubmit="saveEditedAssetRepair(event, ${id})" class="space-y-3">
+      <div class="p-2.5 rounded-lg bg-slate-50 border text-xs"><strong>${escapeHtml(m.asset_name || '')}</strong> · <span class="font-mono text-blue-600">${escapeHtml(m.asset_code || '')}</span></div>
+      <div><label class="text-sm font-medium">${t('vehProblem')} *</label><input id="erep_prob" class="input" required value="${escapeHtml(m.problem || '')}"></div>
+      <div class="grid grid-cols-2 gap-3">
+        <div><label class="text-sm font-medium">${km ? 'ជាង / ហាងជួសជុល' : 'Technician'}</label><input id="erep_tech" class="input" value="${escapeHtml(m.technician || '')}"></div>
+        <div><label class="text-sm font-medium">${km ? 'ថ្លៃជួសជុល ($)' : 'Cost ($)'}</label><input id="erep_cost" type="number" step="0.01" min="0" class="input" value="${Number(m.cost || 0)}"></div>
+      </div>
+      <div class="grid grid-cols-2 gap-3">
+        <div><label class="text-sm font-medium">${t('date')}</label><input id="erep_date" type="date" class="input" value="${escapeHtml(m.repair_date || '')}"></div>
+        <div>
+          <label class="text-sm font-medium">${t('status')}</label>
+          <select id="erep_status" class="input">
+            <option value="in_repair" ${m.status !== 'completed' ? 'selected' : ''}>${km ? 'កំពុងជួសជុល' : 'In Repair'}</option>
+            <option value="completed" ${m.status === 'completed' ? 'selected' : ''}>${km ? 'រួចរាល់' : 'Completed'}</option>
+          </select>
+        </div>
+      </div>
+      <div class="flex justify-end gap-2 pt-3 border-t"><button type="button" onclick="closeModal()" class="btn btn-secondary">${t('cancel')}</button><button type="submit" class="btn btn-primary">💾 ${t('save')}</button></div>
+    </form>
+  `;
+  openModal();
+}
+
+function saveEditedAssetRepair(e, id) {
+  e.preventDefault();
+  const m = (DB.assetMaintenance || []).find(x => x.id === id);
+  if (!m) return;
+  m.problem = document.getElementById('erep_prob').value.trim();
+  m.technician = document.getElementById('erep_tech').value.trim();
+  m.cost = +document.getElementById('erep_cost').value || 0;
+  m.repair_date = document.getElementById('erep_date').value;
+  m.status = document.getElementById('erep_status').value;
+  const a = (DB.assets || []).find(x => x.id === m.asset_id);
+  if (a) {
+    if (m.status === 'completed') {
+      a.status = a.current_holder_id ? 'in_use' : 'in_stock';
+      a.condition = 'good';
+    } else {
+      a.status = 'under_repair';
+      a.condition = 'under_repair';
+    }
+  }
+  if (typeof logAudit === 'function') logAudit(currentUser?.id, 'UPDATE_ASSET_REPAIR', 'asset_repair', id, `Updated repair #${id}`);
+  saveDB(); closeModal(); renderAssetIssues(); switchIssueTab('repairs'); toast('✅ ' + t('updatedMsg'));
+}
+
+function deleteAssetRepair(id) {
+  if (!confirm(t('deleteConfirm'))) return;
+  const m = (DB.assetMaintenance || []).find(x => x.id === id);
+  if (!m) return;
+  if (m.status !== 'completed') {
+    const a = (DB.assets || []).find(x => x.id === m.asset_id);
+    if (a && a.status === 'under_repair') {
+      a.status = a.current_holder_id ? 'in_use' : 'in_stock';
+    }
+  }
+  DB.assetMaintenance = (DB.assetMaintenance || []).filter(x => x.id !== id);
+  if (typeof logAudit === 'function') logAudit(currentUser?.id, 'DELETE_ASSET_REPAIR', 'asset_repair', id, `Deleted repair #${id}`);
+  saveDB(); renderAssetIssues(); switchIssueTab('repairs'); toast('🗑️ ' + t('deletedMsg'));
+}
+
+function printAssetIncidentPDF(kind, id) {
+  const isLost = kind === 'lost';
+  const rec = (isLost ? (DB.assetLost || []) : (DB.assetDamages || [])).find(x => x.id === id);
+  if (!rec) return toast('❌ រកមិនឃើញកំណត់ត្រា', 'error');
+  const asset = (DB.assets || []).find(a => a.id === rec.asset_id) || { asset_id: rec.asset_code, item_name: rec.asset_name };
+  const empName = isLost ? rec.employee_name : rec.user_name;
+  const dt = isLost ? rec.date_lost : rec.damage_date;
+  const cost = isLost ? rec.cost : rec.repair_cost;
+  renderAssetHandoverPrintDoc({
+    titleKm: isLost ? 'របាយការណ៍សម្ភារៈបាត់បង់' : 'របាយការណ៍សម្ភារៈខូចខាត',
+    titleEn: isLost ? 'LOST ASSET INCIDENT REPORT' : 'DAMAGED ASSET INCIDENT REPORT',
+    code: (isLost ? 'LST-' : 'DMG-') + String(rec.id).padStart(4, '0'),
+    date: dt,
+    asset,
+    metaRows: [
+      ['ប្រភេទករណី', isLost ? 'បាត់បង់ (Lost)' : 'ខូចខាត (Damaged)'],
+      ['បុគ្គលិកពាក់ព័ន្ធ', empName || '-'],
+      ['កាលបរិច្ឆេទ', dt || '-'],
+      ['តម្លៃខូចខាត / ប៉ាន់ស្មាន ($)', '$' + Number(cost || 0).toFixed(2)]
+    ],
+    extraRows: [['ការពិពណ៌នា / មូលហេតុ', rec.description || '-']],
+    noticeKm: '<strong>សេចក្តីបញ្ជាក់៖</strong> របាយការណ៍នេះត្រូវបានរៀបចំឡើងដើម្បីត្រួតពិនិត្យ និងដោះស្រាយករណីសម្ភារៈក្រុមហ៊ុនតាមគោលការណ៍។',
+    signatures: [
+      { role: 'អ្នករាយការណ៍ / សាមីខ្លួន', name: empName || '__________________' },
+      { role: 'រដ្ឋបាល / ឃ្លាំង', name: '__________________' },
+      { role: 'អ្នកអនុម័ត', name: '__________________' }
+    ]
+  });
+}
+
+function openEditAssetIncidentModal(kind, id) {
+  const isLost = kind === 'lost';
+  const rec = (isLost ? (DB.assetLost || []) : (DB.assetDamages || [])).find(x => x.id === id);
+  if (!rec) return;
+  const km = currentLang === 'km';
+  const dt = isLost ? rec.date_lost : rec.damage_date;
+  const cost = isLost ? rec.cost : rec.repair_cost;
+  const empId = isLost ? rec.employee_id : rec.user_id;
+  document.getElementById('modalContainer').classList.remove('modal-xl', 'modal-lg');
+  document.getElementById('modalContainer').classList.add('modal-md');
+  document.getElementById('modalTitle').textContent = `✏️ ${km ? (isLost ? 'កែប្រែករណីបាត់សម្ភារៈ' : 'កែប្រែករណីខូចសម្ភារៈ') : (isLost ? 'Edit Lost Report' : 'Edit Damage Report')}`;
+  document.getElementById('modalBody').innerHTML = `
+    <form onsubmit="saveEditedAssetIncident(event, '${kind}', ${id})" class="space-y-3">
+      <div class="p-2.5 rounded-lg bg-slate-50 border text-xs"><strong>${escapeHtml(rec.asset_name || '')}</strong> · <span class="font-mono">${escapeHtml(rec.asset_code || '')}</span></div>
+      <div>
+        <label class="text-sm font-medium">${t('employee')}</label>
+        <select id="einc_emp" class="input">
+          <option value="">--</option>
+          ${(DB.employees || []).map(emp => `<option value="${emp.id}" ${emp.id === empId ? 'selected' : ''}>${escapeHtml(emp.employee_id || emp.code)} - ${escapeHtml(emp.full_name)}</option>`).join('')}
+        </select>
+      </div>
+      <div class="grid grid-cols-2 gap-3">
+        <div><label class="text-sm font-medium">${t('date')}</label><input id="einc_date" type="date" class="input" value="${escapeHtml(dt || '')}"></div>
+        <div><label class="text-sm font-medium">${km ? 'តម្លៃខូចខាត ($)' : 'Loss/Cost ($)'}</label><input id="einc_cost" type="number" step="0.01" min="0" class="input" value="${Number(cost || 0)}"></div>
+      </div>
+      <div><label class="text-sm font-medium">${t('notes')} *</label><textarea id="einc_desc" rows="2" class="input" required>${escapeHtml(rec.description || '')}</textarea></div>
+      <div class="flex justify-end gap-2 pt-3 border-t"><button type="button" onclick="closeModal()" class="btn btn-secondary">${t('cancel')}</button><button type="submit" class="btn btn-primary">💾 ${t('save')}</button></div>
+    </form>
+  `;
+  openModal();
+}
+
+function saveEditedAssetIncident(e, kind, id) {
+  e.preventDefault();
+  const isLost = kind === 'lost';
+  const rec = (isLost ? (DB.assetLost || []) : (DB.assetDamages || [])).find(x => x.id === id);
+  if (!rec) return;
+  const empId = +document.getElementById('einc_emp').value || null;
+  const emp = empId ? (DB.employees || []).find(x => x.id === empId) : null;
+  const dt = document.getElementById('einc_date').value;
+  const cost = +document.getElementById('einc_cost').value || 0;
+  const desc = document.getElementById('einc_desc').value.trim();
+  if (isLost) {
+    rec.employee_id = empId;
+    rec.employee_name = emp ? emp.full_name : '-';
+    rec.date_lost = dt;
+    rec.cost = cost;
+  } else {
+    rec.user_id = empId;
+    rec.user_name = emp ? emp.full_name : '-';
+    rec.damage_date = dt;
+    rec.repair_cost = cost;
+  }
+  rec.description = desc;
+  if (typeof logAudit === 'function') logAudit(currentUser?.id, 'UPDATE_ASSET_INCIDENT', kind, id, `Updated ${kind} incident #${id}`);
+  saveDB(); closeModal(); renderAssetIssues(); switchIssueTab('incidents'); toast('✅ ' + t('updatedMsg'));
+}
+
+function deleteAssetIncident(kind, id) {
+  if (!confirm(t('deleteConfirm'))) return;
+  const isLost = kind === 'lost';
+  const arr = isLost ? (DB.assetLost || []) : (DB.assetDamages || []);
+  const rec = arr.find(x => x.id === id);
+  if (!rec) return;
+  const a = (DB.assets || []).find(x => x.id === rec.asset_id);
+  if (a && a.status === (isLost ? 'lost' : 'damaged')) {
+    a.status = a.current_holder_id ? 'in_use' : 'in_stock';
+    a.condition = 'good';
+  }
+  if (isLost) DB.assetLost = arr.filter(x => x.id !== id);
+  else DB.assetDamages = arr.filter(x => x.id !== id);
+  if (typeof logAudit === 'function') logAudit(currentUser?.id, 'DELETE_ASSET_INCIDENT', kind, id, `Deleted ${kind} incident #${id}`);
+  saveDB(); renderAssetIssues(); switchIssueTab('incidents'); toast('🗑️ ' + t('deletedMsg'));
+}
+
+function openEditEmployeeDeductionModal(id) {
+  const ded = (DB.employeeDeductions || []).find(x => x.id === id);
+  if (!ded) return;
+  const km = currentLang === 'km';
+  document.getElementById('modalContainer').classList.add('modal-lg');
+  document.getElementById('modalContainer').classList.remove('modal-xl', 'modal-md');
+  document.getElementById('modalTitle').textContent = `✏️ ${km ? 'កែប្រែលិខិតកាត់ប្រាក់បៀវត្ស' : 'Edit Salary Deduction'} (${ded.code})`;
+  document.getElementById('modalBody').innerHTML = `
+    <form onsubmit="saveEditedEmployeeDeduction(event, ${id})" class="space-y-4">
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+        <div>
+          <label class="text-sm font-medium">${km ? 'សាមីខ្លួន (បុគ្គលិក)' : 'Employee'} *</label>
+          <select id="ded_emp" class="input" required>
+            ${(DB.employees || []).map(e => `<option value="${e.id}" ${ded.employee_id === e.id ? 'selected' : ''}>${escapeHtml(e.employee_id || e.code)} - ${escapeHtml(e.full_name)}</option>`).join('')}
+          </select>
+        </div>
+        <div>
+          <label class="text-sm font-medium">${km ? 'ប្រភេទករណី' : 'Incident Type'}</label>
+          <select id="ded_type" class="input">
+            <option value="damaged" ${ded.incident_type === 'damaged' ? 'selected' : ''}>${km ? 'ធ្វើខូចខាតសម្ភារៈ (Damaged)' : 'Damaged'}</option>
+            <option value="lost" ${ded.incident_type === 'lost' ? 'selected' : ''}>${km ? 'ធ្វើបាត់បង់សម្ភារៈ (Lost)' : 'Lost'}</option>
+          </select>
+        </div>
+      </div>
+      <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
+        <div><label class="text-sm font-medium">${km ? 'ឈ្មោះសម្ភារៈ' : 'Asset Name'} *</label><input id="ded_asset_name" class="input" required value="${escapeHtml(ded.asset_name || '')}"></div>
+        <div><label class="text-sm font-medium">${km ? 'លេខកូដសម្ភារៈ' : 'Asset Code'}</label><input id="ded_asset_code" class="input font-mono" value="${escapeHtml(ded.asset_code || '')}"></div>
+        <div><label class="text-sm font-medium">${km ? 'ស្លាកលេខរថយន្ត' : 'Plate No.'}</label><input id="ded_plate" class="input" value="${escapeHtml(ded.plate_no || '')}"></div>
+      </div>
+      <div class="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
+        <div class="text-xs font-bold text-slate-700">${km ? 'វិធីគណនាភាគរយកាត់' : 'Deduction Calculation Mode'}</div>
+        <input type="hidden" id="ded_calc_mode" value="${ded.calc_mode === 'flat_percent' ? 'flat_percent' : 'usage_tier'}">
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-2">
+          <button type="button" id="ded_mode_usage_btn" onclick="setDeductionCalcMode('usage_tier')" class="p-2.5 rounded-lg border-2 border-blue-600 bg-blue-50 text-left transition">
+            <div class="text-xs font-bold text-blue-900">🕒 ${km ? 'គិតតាមរយៈពេលប្រើប្រាស់ & កាត់តាមភាគរយ' : 'By Usage Duration & % Tier'}</div>
+            <div class="text-[11px] text-blue-700 mt-0.5">${km ? 'គណនាភាគរយស្វ័យប្រវត្តិតាមថ្ងៃទិញ/ទទួល' : 'Auto-suggest % from duration dates'}</div>
+          </button>
+          <button type="button" id="ded_mode_flat_btn" onclick="setDeductionCalcMode('flat_percent')" class="p-2.5 rounded-lg border border-slate-300 bg-white text-left transition">
+            <div class="text-xs font-bold text-slate-800">％ ${km ? 'កាត់ជាភាគរយផ្ទាល់ (មិនគិតរយៈពេល)' : 'Direct % Only (No Duration)'}</div>
+            <div class="text-[11px] text-slate-500 mt-0.5">${km ? 'បញ្ចូលភាគរយត្រូវកាត់ផ្ទាល់ មិនគិតអាយុកាល' : 'Charge flat % regardless of usage age'}</div>
+          </button>
+        </div>
+      </div>
+      <div class="grid grid-cols-2 md:grid-cols-4 gap-3">
+        <div id="ded_start_date_wrap"><label class="text-sm font-medium">${km ? 'ថ្ងៃទទួល / ទិញ' : 'Start Date'}</label><input id="ded_start_date" type="date" class="input" value="${escapeHtml(ded.purchase_or_issue_date || '')}" onchange="recalcEmployeeDeductionUI(true)"></div>
+        <div><label class="text-sm font-medium">${km ? 'ថ្ងៃបាត់ / ខូច' : 'Incident Date'}</label><input id="ded_inc_date" type="date" class="input" value="${escapeHtml(ded.incident_date || '')}" onchange="recalcEmployeeDeductionUI(true)"></div>
+        <div><label class="text-sm font-medium">${km ? 'តម្លៃដើម ($)' : 'Original ($)'} *</label><input id="ded_orig_price" type="number" step="0.01" min="0" class="input font-mono-num" required value="${Number(ded.original_price || 0)}" oninput="recalcEmployeeDeductionUI(false)"></div>
+        <div><label class="text-sm font-medium">${km ? 'ភាគរយត្រូវកាត់ (%)' : 'Rate (%)'} *</label><input id="ded_pct" type="number" step="0.1" min="0" max="100" class="input font-mono-num font-bold text-red-600" required value="${Number(ded.charge_percent || 0)}" oninput="recalcEmployeeDeductionUI(false)"></div>
+      </div>
+      <div class="grid grid-cols-1 md:grid-cols-3 gap-2.5">
+        <div id="ded_usage_box" class="p-3 rounded-xl bg-blue-50 border border-blue-200">
+          <div class="text-[11px] font-semibold text-blue-700">${km ? 'រយៈពេលប្រើប្រាស់' : 'Usage Duration'}</div>
+          <div id="ded_usage_summary" class="text-sm font-bold text-blue-900 mt-0.5"></div>
+        </div>
+        <div id="ded_tier_box" class="p-3 rounded-xl bg-amber-50 border border-amber-200">
+          <div class="text-[11px] font-semibold text-amber-700">${km ? 'កម្រិតភាគរយត្រូវកាត់' : 'Deduction Rate / Tier'}</div>
+          <div id="ded_tier_summary" class="text-sm font-bold text-amber-900 mt-0.5"></div>
+        </div>
+        <div class="p-3 rounded-xl bg-red-50 border border-red-200">
+          <div class="text-[11px] font-semibold text-red-700">${km ? 'ត្រូវកាត់សរុប / ប្រចាំខែ' : 'Total / Monthly'}</div>
+          <div id="ded_total_summary" class="text-sm font-bold text-red-700 font-mono-num mt-0.5"></div>
+        </div>
+      </div>
+      <div id="ded_tier_buttons_wrap" class="p-2.5 rounded-xl bg-amber-50/70 border border-amber-200">
+        <div class="grid grid-cols-3 md:grid-cols-6 gap-1.5">
+          ${USAGE_DEDUCTION_TIERS.map(tier => `<button type="button" onclick="document.getElementById('ded_pct').value=${tier.rate};recalcEmployeeDeductionUI(false);" class="px-2 py-1 text-[11px] rounded border border-amber-300 bg-white hover:bg-red-50 font-semibold">${tier.labelKm} (${tier.rate}%)</button>`).join('')}
+        </div>
+      </div>
+      <div id="ded_flat_buttons_wrap" class="hidden p-2.5 rounded-xl bg-slate-50 border border-slate-200">
+        <div class="flex flex-wrap items-center gap-1.5">
+          <span class="text-[11px] font-semibold text-slate-600 mr-1">${km ? 'ជ្រើសភាគរយរហ័ស៖' : 'Quick %:'}</span>
+          ${[10, 20, 25, 30, 50, 75, 100].map(p => `<button type="button" onclick="document.getElementById('ded_pct').value=${p};recalcEmployeeDeductionUI(false);" class="px-2.5 py-1 text-[11px] rounded border border-slate-300 bg-white hover:bg-red-50 hover:border-red-300 font-semibold">${p}%</button>`).join('')}
+        </div>
+      </div>
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-3 items-start">
+        <div><label class="text-sm font-medium">${km ? 'ចំនួនខែកាត់' : 'Installment Months'}</label><input id="ded_months" type="number" min="1" max="60" class="input font-mono-num" value="${Number(ded.installment_months || 1)}" oninput="onDeductionMonthsInput()"></div>
+        <div>
+          <div class="flex items-center justify-between gap-1">
+            <label class="text-sm font-medium">${km ? 'ទឹកលុយកាត់ប្រចាំខែ ($)' : 'Monthly Deduction ($)'}</label>
+            <button type="button" onclick="resetMonthlyDeductionAuto()" class="text-[10px] text-blue-600 hover:underline font-semibold">↺ ${km ? 'ស្វ័យប្រវត្តិ' : 'Auto'}</button>
+          </div>
+          <input id="ded_monthly_manual" data-manual="${ded.monthly_deduction_manual ? '1' : '0'}" type="number" step="0.01" min="0" class="input font-mono-num font-bold text-amber-700" value="${Number(ded.monthly_deduction || 0).toFixed(2)}" oninput="onManualMonthlyDeductionInput()">
+          <div id="ded_monthly_hint" class="text-[10px] text-slate-500 mt-0.5"></div>
+        </div>
+      </div>
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-3 items-center">
+        <div>
+          <label class="text-sm font-medium">${t('status')}</label>
+          <select id="ded_status" class="input">
+            <option value="deducting" ${ded.status !== 'settled' ? 'selected' : ''}>${km ? 'កំពុងកាត់' : 'Deducting'}</option>
+            <option value="settled" ${ded.status === 'settled' ? 'selected' : ''}>${km ? 'កាត់រួចរាល់' : 'Settled'}</option>
+          </select>
+        </div>
+        <label class="flex items-center gap-2 text-sm font-medium pt-5 cursor-pointer">
+          <input id="ded_payroll_link" type="checkbox" ${ded.apply_to_payroll ? 'checked' : ''}>
+          <span>${km ? 'ភ្ជាប់ប្រាក់ខែស្វ័យប្រវត្តិ' : 'Auto-deduct in Payroll'}</span>
+        </label>
+      </div>
+      <div><label class="text-sm font-medium">${km ? 'មូលហេតុ / ការពិពណ៌នា' : 'Reason'}</label><textarea id="ded_reason" rows="2" class="input">${escapeHtml(ded.reason || '')}</textarea></div>
+      <div class="flex justify-end gap-2 pt-3 border-t"><button type="button" onclick="closeModal()" class="btn btn-secondary">${t('cancel')}</button><button type="submit" class="btn btn-primary">💾 ${t('save')}</button></div>
+    </form>
+  `;
+  openModal();
+  setDeductionCalcMode(ded.calc_mode === 'flat_percent' ? 'flat_percent' : 'usage_tier', false);
+  recalcEmployeeDeductionUI(false);
+}
+
+function saveEditedEmployeeDeduction(e, id) {
+  e.preventDefault();
+  const ded = (DB.employeeDeductions || []).find(x => x.id === id);
+  if (!ded) return;
+  const emp = (DB.employees || []).find(x => x.id === +document.getElementById('ded_emp').value);
+  if (emp) {
+    ded.employee_id = emp.id;
+    ded.employee_code = emp.employee_id || emp.code;
+    ded.employee_name = emp.full_name;
+    ded.department_name = typeof getDeptName === 'function' ? getDeptName(emp.department_id) : ded.department_name;
+    ded.position_name = typeof getPosName === 'function' ? getPosName(emp.position_id) : ded.position_name;
+  }
+  const calcMode = document.getElementById('ded_calc_mode')?.value === 'flat_percent' ? 'flat_percent' : 'usage_tier';
+  const startDate = document.getElementById('ded_start_date').value;
+  const incDate = document.getElementById('ded_inc_date').value;
+  const calc = calcUsageDurationAndRate(startDate, incDate);
+  const origPrice = Math.max(0, +document.getElementById('ded_orig_price').value || 0);
+  const pct = Math.min(100, Math.max(0, +document.getElementById('ded_pct').value || 0));
+  const totalDed = Number(((origPrice * pct) / 100).toFixed(2));
+  const mEl = document.getElementById('ded_monthly_manual');
+  const isManualMonthly = !!(mEl && mEl.dataset.manual === '1');
+  let months = Math.max(1, +document.getElementById('ded_months').value || 1);
+  let monthlyDed = Number((totalDed / months).toFixed(2));
+  if (isManualMonthly) {
+    monthlyDed = Number(Math.max(0, +mEl.value || 0).toFixed(2));
+    if (monthlyDed > 0 && totalDed > 0) months = Math.max(1, Math.ceil(totalDed / monthlyDed));
+  }
+  ded.incident_type = document.getElementById('ded_type').value;
+  ded.calc_mode = calcMode;
+  ded.asset_name = document.getElementById('ded_asset_name').value.trim();
+  ded.asset_code = document.getElementById('ded_asset_code').value.trim();
+  ded.plate_no = document.getElementById('ded_plate').value.trim();
+  ded.purchase_or_issue_date = calcMode === 'flat_percent' ? '' : startDate;
+  ded.incident_date = incDate;
+  ded.usage_months = calcMode === 'flat_percent' ? 0 : calc.usageMonths;
+  ded.usage_days = calcMode === 'flat_percent' ? 0 : calc.usageDays;
+  ded.original_price = origPrice;
+  ded.charge_percent = pct;
+  ded.deduction_amount = totalDed;
+  ded.installment_months = months;
+  ded.monthly_deduction = monthlyDed;
+  ded.monthly_deduction_manual = isManualMonthly;
+  ded.status = document.getElementById('ded_status').value;
+  if (ded.status === 'settled') ded.paid_amount = totalDed;
+  ded.apply_to_payroll = !!document.getElementById('ded_payroll_link').checked;
+  ded.reason = document.getElementById('ded_reason').value.trim();
+  if (typeof logAudit === 'function') logAudit(currentUser?.id, 'UPDATE_DEDUCTION', 'payroll', id, `Updated deduction ${ded.code}`);
+  saveDB(); closeModal(); renderAssetIssues(); switchIssueTab('deductions'); toast('✅ ' + t('updatedMsg'));
+}
+
+function printAssetDisposalPDF(id) {
+  const d = (DB.assetDisposals || []).find(x => x.id === id);
+  if (!d) return toast('❌ រកមិនឃើញកំណត់ត្រាបោះបង់', 'error');
+  const asset = (DB.assets || []).find(a => a.id === d.asset_id) || { asset_id: d.asset_code, item_name: d.asset_name };
+  renderAssetHandoverPrintDoc({
+    titleKm: 'លិខិតបោះបង់សម្ភារៈឈប់ប្រើប្រាស់',
+    titleEn: 'ASSET DISPOSAL FORM',
+    code: 'DSP-' + String(d.id).padStart(4, '0'),
+    date: d.disposal_date,
+    asset,
+    metaRows: [
+      ['វិធីសាស្ត្របោះបង់', d.disposal_method || '-'],
+      ['តម្លៃទិញដើម ($)', '$' + Number(d.purchase_value || 0).toFixed(2)],
+      ['តម្លៃបោះបង់ / លក់បាន ($)', '$' + Number(d.disposal_value || 0).toFixed(2)],
+      ['មូលហេតុ', d.reason || '-']
+    ],
+    extraRows: [],
+    noticeKm: '<strong>សេចក្តីបញ្ជាក់៖</strong> សម្ភារៈខាងលើត្រូវបានអនុម័តបោះបង់ចេញពីបញ្ជីប្រើប្រាស់របស់ក្រុមហ៊ុនដោយត្រឹមត្រូវ។',
+    signatures: [
+      { role: 'អ្នកស្នើសុំ / រដ្ឋបាល', name: '__________________' },
+      { role: 'អ្នកត្រួតពិនិត្យ', name: '__________________' },
+      { role: 'អ្នកអនុម័ត', name: '__________________' }
+    ]
+  });
+}
+
+function openEditAssetDisposalModal(id) {
+  const d = (DB.assetDisposals || []).find(x => x.id === id);
+  if (!d) return;
+  const km = currentLang === 'km';
+  document.getElementById('modalContainer').classList.remove('modal-xl', 'modal-lg');
+  document.getElementById('modalContainer').classList.add('modal-md');
+  document.getElementById('modalTitle').textContent = `✏️ ${km ? 'កែប្រែការបោះបង់សម្ភារៈ' : 'Edit Asset Disposal'}`;
+  document.getElementById('modalBody').innerHTML = `
+    <form onsubmit="saveEditedAssetDisposal(event, ${id})" class="space-y-3">
+      <div class="p-2.5 rounded-lg bg-slate-50 border text-xs"><strong>${escapeHtml(d.asset_name || '')}</strong> · <span class="font-mono">${escapeHtml(d.asset_code || '')}</span></div>
+      <div class="grid grid-cols-2 gap-3">
+        <div><label class="text-sm font-medium">${km ? 'វិធីសាស្ត្របោះបង់' : 'Disposal Method'}</label><input id="edisp_method" class="input" value="${escapeHtml(d.disposal_method || '')}"></div>
+        <div><label class="text-sm font-medium">${km ? 'តម្លៃទទួលបាន ($)' : 'Salvage Value ($)'}</label><input id="edisp_val" type="number" step="0.01" min="0" class="input" value="${Number(d.disposal_value || 0)}"></div>
+      </div>
+      <div><label class="text-sm font-medium">${t('date')}</label><input id="edisp_date" type="date" class="input" value="${escapeHtml(d.disposal_date || '')}"></div>
+      <div><label class="text-sm font-medium">${t('leaveReason')} *</label><input id="edisp_reason" class="input" required value="${escapeHtml(d.reason || '')}"></div>
+      <div class="flex justify-end gap-2 pt-3 border-t"><button type="button" onclick="closeModal()" class="btn btn-secondary">${t('cancel')}</button><button type="submit" class="btn btn-primary">💾 ${t('save')}</button></div>
+    </form>
+  `;
+  openModal();
+}
+
+function saveEditedAssetDisposal(e, id) {
+  e.preventDefault();
+  const d = (DB.assetDisposals || []).find(x => x.id === id);
+  if (!d) return;
+  d.disposal_method = document.getElementById('edisp_method').value.trim();
+  d.disposal_value = +document.getElementById('edisp_val').value || 0;
+  d.disposal_date = document.getElementById('edisp_date').value;
+  d.reason = document.getElementById('edisp_reason').value.trim();
+  if (typeof logAudit === 'function') logAudit(currentUser?.id, 'UPDATE_ASSET_DISPOSAL', 'asset_disposal', id, `Updated disposal #${id}`);
+  saveDB(); closeModal(); renderAssetIssues(); switchIssueTab('disposals'); toast('✅ ' + t('updatedMsg'));
+}
+
+function deleteAssetDisposal(id) {
+  if (!confirm(t('deleteConfirm'))) return;
+  const d = (DB.assetDisposals || []).find(x => x.id === id);
+  if (!d) return;
+  const asset = (DB.assets || []).find(a => a.id === d.asset_id);
+  if (asset && asset.status === 'disposed') {
+    asset.status = 'in_stock';
+    asset.condition = 'fair';
+  }
+  DB.assetDisposals = (DB.assetDisposals || []).filter(x => x.id !== id);
+  if (typeof logAudit === 'function') logAudit(currentUser?.id, 'DELETE_ASSET_DISPOSAL', 'asset_disposal', id, `Deleted disposal #${id}`);
+  saveDB(); renderAssetIssues(); switchIssueTab('disposals'); toast('🗑️ ' + t('deletedMsg'));
+}
+
+function printStockCountPDF(id) {
+  const c = (DB.assetStockCounts || []).find(x => x.id === id);
+  if (!c) return toast('❌ រកមិនឃើញកំណត់ត្រារាប់ស្តុក', 'error');
+  const v = (Number(c.physical_qty) || 0) - (Number(c.system_qty) || 0);
+  renderAssetHandoverPrintDoc({
+    titleKm: 'របាយការណ៍រាប់ផ្ទៀងផ្ទាត់ស្តុក',
+    titleEn: 'PHYSICAL STOCK COUNT REPORT',
+    code: 'CNT-' + String(c.id).padStart(4, '0'),
+    date: c.count_date,
+    asset: null,
+    metaRows: [
+      ['លេខកូដទំនិញ', c.item_code || '-'],
+      ['ឈ្មោះទំនិញ', c.item_name || '-'],
+      ['ចំនួនក្នុងប្រព័ន្ធ (System)', String(c.system_qty ?? 0)],
+      ['ចំនួនជាក់ស្ដែង (Physical)', String(c.physical_qty ?? 0)],
+      ['ភាពខុសគ្នា (Variance)', (v > 0 ? '+' : '') + v],
+      ['មូលហេតុ', c.reason || '-']
+    ],
+    extraRows: [],
+    noticeKm: '<strong>សេចក្តីបញ្ជាក់៖</strong> ការរាប់ផ្ទៀងផ្ទាត់ស្តុកជាក់ស្ដែងត្រូវបានអនុវត្ត និងកត់ត្រាដោយត្រឹមត្រូវ។',
+    signatures: [
+      { role: 'អ្នករាប់ស្តុក', name: '__________________' },
+      { role: 'អ្នកកាន់ឃ្លាំង', name: '__________________' },
+      { role: 'អ្នកត្រួតពិនិត្យ / អនុម័ត', name: '__________________' }
+    ]
+  });
+}
+
+function openEditStockCountModal(id) {
+  const c = (DB.assetStockCounts || []).find(x => x.id === id);
+  if (!c) return;
+  const km = currentLang === 'km';
+  document.getElementById('modalContainer').classList.remove('modal-xl', 'modal-lg');
+  document.getElementById('modalContainer').classList.add('modal-md');
+  document.getElementById('modalTitle').textContent = `✏️ ${km ? 'កែប្រែការរាប់ស្តុក' : 'Edit Stock Count'}`;
+  document.getElementById('modalBody').innerHTML = `
+    <form onsubmit="saveEditedStockCount(event, ${id})" class="space-y-3">
+      <div class="p-2.5 rounded-lg bg-slate-50 border text-xs"><strong>${escapeHtml(c.item_name || '')}</strong> · <span class="font-mono">${escapeHtml(c.item_code || '')}</span></div>
+      <div class="grid grid-cols-2 gap-3">
+        <div><label class="text-sm font-medium">System Qty</label><input id="esc_sys" type="number" class="input" value="${Number(c.system_qty || 0)}"></div>
+        <div><label class="text-sm font-medium">Physical Qty *</label><input id="esc_phys" type="number" min="0" class="input" required value="${Number(c.physical_qty || 0)}"></div>
+      </div>
+      <div><label class="text-sm font-medium">${t('date')}</label><input id="esc_date" type="date" class="input" value="${escapeHtml(c.count_date || '')}"></div>
+      <div><label class="text-sm font-medium">${t('leaveReason')}</label><input id="esc_reason" class="input" value="${escapeHtml(c.reason || '')}"></div>
+      <div class="flex justify-end gap-2 pt-3 border-t"><button type="button" onclick="closeModal()" class="btn btn-secondary">${t('cancel')}</button><button type="submit" class="btn btn-primary">💾 ${t('save')}</button></div>
+    </form>
+  `;
+  openModal();
+}
+
+function saveEditedStockCount(e, id) {
+  e.preventDefault();
+  const c = (DB.assetStockCounts || []).find(x => x.id === id);
+  if (!c) return;
+  c.system_qty = +document.getElementById('esc_sys').value || 0;
+  c.physical_qty = +document.getElementById('esc_phys').value || 0;
+  c.count_date = document.getElementById('esc_date').value;
+  c.reason = document.getElementById('esc_reason').value.trim();
+  if (typeof logAudit === 'function') logAudit(currentUser?.id, 'UPDATE_STOCK_COUNT', 'stock_count', id, `Updated stock count #${id}`);
+  saveDB(); closeModal(); renderAssetIssues(); switchIssueTab('counts'); toast('✅ ' + t('updatedMsg'));
+}
+
+function deleteStockCount(id) {
+  if (!confirm(t('deleteConfirm'))) return;
+  DB.assetStockCounts = (DB.assetStockCounts || []).filter(x => x.id !== id);
+  if (typeof logAudit === 'function') logAudit(currentUser?.id, 'DELETE_STOCK_COUNT', 'stock_count', id, `Deleted stock count #${id}`);
+  saveDB(); renderAssetIssues(); switchIssueTab('counts'); toast('🗑️ ' + t('deletedMsg'));
 }
 
 // =====================================================
@@ -24810,4 +27626,490 @@ function printAssetReturnPDF(returnId) {
   window.openSearchableSelectPanel = openSearchableSelectPanel;
   window.closeAllSearchableSelects = closeAllSearchableSelects;
 })();
+
+// =====================================================
+// ✅ ACCIDENT INVESTIGATION MODULE (ការស្រាវជ្រាវឧបទ្ទវហេតុ)
+// =====================================================
+const ACCIDENT_INTERVIEW_ROLES = [
+  { key: 'driver_coworker', labelKm: 'អ្នកបើកបរ ឬអ្នកធ្វើការជាមួយគ្នា', labelEn: 'Driver / Co-worker', icon: '🚛' },
+  { key: 'witness_1', labelKm: 'សាក្សីទី ១', labelEn: 'Witness 1', icon: '👁️' },
+  { key: 'witness_2', labelKm: 'សាក្សីទី ២', labelEn: 'Witness 2', icon: '👁️' },
+  { key: 'witness_3', labelKm: 'សាក្សីទី ៣', labelEn: 'Witness 3', icon: '👁️' },
+  { key: 'involved_party', labelKm: 'សាមីខ្លួន', labelEn: 'Involved Party', icon: '👤' },
+  { key: 'fleet_foreman', labelKm: 'ផ្នែកមេការឡានគ្រប់គ្រងរថយន្ត', labelEn: 'Fleet Foreman / Vehicle Supervisor', icon: '🧑‍🔧' },
+  { key: 'other_dept', labelKm: 'ផ្នែកពាក់ព័ន្ធផ្សេងៗ', labelEn: 'Other Relevant Departments', icon: '🏢' }
+];
+
+function formatAccidentMonth(ym) {
+  if (!ym) return '-';
+  const m = String(ym).match(/^(\d{4})-(\d{2})/);
+  return m ? `${m[2]}/${m[1]}` : String(ym);
+}
+
+function getAccidentRepayMonthsCount(startYm, endYm) {
+  const sm = String(startYm || '').match(/^(\d{4})-(\d{2})/);
+  const em = String(endYm || '').match(/^(\d{4})-(\d{2})/);
+  if (!sm || !em) return 0;
+  const sIdx = (+sm[1]) * 12 + (+sm[2]);
+  const eIdx = (+em[1]) * 12 + (+em[2]);
+  return eIdx >= sIdx ? (eIdx - sIdx + 1) : 0;
+}
+
+function updateAccidentRepaySummary() {
+  const el = document.getElementById('acc_repay_summary');
+  if (!el) return;
+  const km = currentLang === 'km';
+  const monthly = +document.getElementById('acc_repay_monthly')?.value || 0;
+  const startYm = document.getElementById('acc_repay_start')?.value || '';
+  const endYm = document.getElementById('acc_repay_end')?.value || '';
+  const months = getAccidentRepayMonthsCount(startYm, endYm);
+  if (!monthly && !startYm && !endYm) {
+    el.innerHTML = '';
+    return;
+  }
+  const parts = [];
+  if (monthly > 0) parts.push(`${km ? 'សងមួយខែ' : 'Monthly'}: <b>$${monthly.toFixed(2)}</b>`);
+  if (startYm || endYm) parts.push(`${km ? 'ចាប់ផ្ដើម' : 'Start'}: <b>${formatAccidentMonth(startYm)}</b> · ${km ? 'បញ្ចប់' : 'End'}: <b>${formatAccidentMonth(endYm)}</b>`);
+  if (months > 0) {
+    parts.push(`${km ? 'រយៈពេល' : 'Duration'}: <b>${months} ${km ? 'ខែ' : 'mo'}</b>`);
+    if (monthly > 0) parts.push(`${km ? 'សរុបត្រូវសង' : 'Total'}: <b class="text-emerald-700">$${(monthly * months).toFixed(2)}</b>`);
+  }
+  el.innerHTML = parts.join(' &nbsp;·&nbsp; ');
+}
+
+function openAccidentInvestigationModal(id = null) {
+  if (!Array.isArray(DB.accidentInvestigations)) DB.accidentInvestigations = [];
+  const rec = id ? DB.accidentInvestigations.find(x => x.id === id) : null;
+  const km = currentLang === 'km';
+  const empOptionsHtml = (DB.employees || [])
+    .map(e => `<option value="${escapeHtml(e.full_name)}">${escapeHtml(e.employee_id || e.code)} - ${escapeHtml(getDeptName(e.department_id))}</option>`)
+    .join('');
+
+  const ivByKey = {};
+  (rec?.interviews || []).forEach(iv => { ivByKey[iv.role_key] = iv; });
+
+  document.getElementById('modalContainer').classList.add('modal-xl');
+  document.getElementById('modalContainer').classList.remove('modal-lg', 'modal-md');
+  document.getElementById('modalTitle').textContent = rec
+    ? `✏️ ${km ? 'កែប្រែការស្រាវជ្រាវឧបទ្ទវហេតុ' : 'Edit Accident Investigation'} (${rec.code})`
+    : `🚨 ${km ? 'កត់ត្រាការស្រាវជ្រាវឧបទ្ទវហេតុ (Accident Investigation)' : 'New Accident Investigation'}`;
+
+  document.getElementById('modalBody').innerHTML = `
+    <datalist id="accEmpDatalist">${empOptionsHtml}</datalist>
+    <form onsubmit="saveAccidentInvestigation(event, ${rec ? rec.id : 'null'})" class="space-y-4">
+      <div class="p-3 rounded-xl bg-rose-50/70 border border-rose-200 space-y-3">
+        <h4 class="font-bold text-sm text-rose-900">១. ${km ? 'ព័ត៌មានទូទៅនៃឧបទ្ទវហេតុ' : 'Incident Information'}</h4>
+        <div class="grid grid-cols-1 md:grid-cols-4 gap-3">
+          <div>
+            <label class="text-xs font-semibold">${km ? 'ថ្ងៃកើតហេតុ' : 'Date'} *</label>
+            <input id="acc_date" type="date" class="input" required value="${escapeHtml(rec?.incident_date || new Date().toISOString().split('T')[0])}">
+          </div>
+          <div>
+            <label class="text-xs font-semibold">${km ? 'ម៉ោងកើតហេតុ' : 'Time'}</label>
+            <input id="acc_time" type="time" class="input" value="${escapeHtml(rec?.incident_time || '')}">
+          </div>
+          <div>
+            <label class="text-xs font-semibold">${km ? 'ប្រភេទឧបទ្ទវហេតុ' : 'Incident Type'}</label>
+            <select id="acc_type" class="input">
+              <option value="collision" ${(rec?.incident_type || 'collision') === 'collision' ? 'selected' : ''}>${km ? 'ប៉ះទង្គិចចរាចរណ៍ (Collision)' : 'Collision'}</option>
+              <option value="rollover" ${rec?.incident_type === 'rollover' ? 'selected' : ''}>${km ? 'ក្រឡាប់ / រអិលធ្លាក់ផ្លូវ' : 'Rollover / Off-road'}</option>
+              <option value="property_damage" ${rec?.incident_type === 'property_damage' ? 'selected' : ''}>${km ? 'ខូចខាតទ្រព្យសម្បត្តិ/ទំនិញ' : 'Property / Cargo Damage'}</option>
+              <option value="injury" ${rec?.incident_type === 'injury' ? 'selected' : ''}>${km ? 'គ្រោះថ្នាក់របួសមនុស្ស' : 'Personal Injury'}</option>
+              <option value="other" ${rec?.incident_type === 'other' ? 'selected' : ''}>${km ? 'ផ្សេងៗ' : 'Other'}</option>
+            </select>
+          </div>
+          <div>
+            <label class="text-xs font-semibold">${km ? 'កម្រិតធ្ងន់ធ្ងរ' : 'Severity'}</label>
+            <select id="acc_severity" class="input">
+              <option value="minor" ${(rec?.severity || 'minor') === 'minor' ? 'selected' : ''}>${km ? 'ស្រាល (Minor)' : 'Minor'}</option>
+              <option value="moderate" ${rec?.severity === 'moderate' ? 'selected' : ''}>${km ? 'មធ្យម (Moderate)' : 'Moderate'}</option>
+              <option value="severe" ${rec?.severity === 'severe' ? 'selected' : ''}>${km ? 'ធ្ងន់ធ្ងរ (Severe)' : 'Severe'}</option>
+            </select>
+          </div>
+        </div>
+        <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
+          <div class="md:col-span-2">
+            <label class="text-xs font-semibold">${km ? 'ទីតាំងកើតហេតុ' : 'Location'} *</label>
+            <input id="acc_location" class="input" required value="${escapeHtml(rec?.location || '')}" placeholder="${km ? 'ផ្លូវជាតិលេខ... / ឃ្លាំង / កំពង់ផែ...' : 'Road / Warehouse / Port...'}">
+          </div>
+          <div>
+            <label class="text-xs font-semibold">${km ? 'ស្ថានភាពការស្រាវជ្រាវ' : 'Investigation Status'}</label>
+            <select id="acc_status" class="input">
+              <option value="investigating" ${(rec?.status || 'investigating') === 'investigating' ? 'selected' : ''}>${km ? 'កំពុងស្រាវជ្រាវ' : 'Investigating'}</option>
+              <option value="concluded" ${rec?.status === 'concluded' ? 'selected' : ''}>${km ? 'បានសន្និដ្ឋាន' : 'Concluded'}</option>
+              <option value="closed" ${rec?.status === 'closed' ? 'selected' : ''}>${km ? 'បានបិទសំណុំរឿង' : 'Closed'}</option>
+            </select>
+          </div>
+        </div>
+        <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
+          <div class="md:col-span-2">
+            <label class="text-xs font-semibold">${km ? 'ជ្រើសរើសរថយន្ត / សម្ភារៈពាក់ព័ន្ធ' : 'Select Vehicle / Asset'}</label>
+            <select id="acc_asset" class="input" onchange="previewSelectedAssetInline('acc_asset','acc_asset_preview',{plateId:'acc_plate'})">
+              <option value="">${km ? '-- ឬវាយបញ្ចូលខាងក្រោម --' : '-- Or enter manually --'}</option>
+              ${(DB.assets || []).map(a => `<option value="${a.id}" ${rec?.asset_id === a.id ? 'selected' : ''}>${escapeHtml(a.asset_id)} - ${escapeHtml(a.item_name)}${a.plate_no ? ' (' + escapeHtml(a.plate_no) + ')' : ''}</option>`).join('')}
+            </select>
+            <div id="acc_asset_preview" class="mt-2"></div>
+          </div>
+          <div class="space-y-2">
+            <div>
+              <label class="text-xs font-semibold">${km ? 'ស្លាកលេខរថយន្ត' : 'Plate No.'}</label>
+              <input id="acc_plate" class="input font-mono" value="${escapeHtml(rec?.plate_no || '')}" placeholder="3A-8899">
+            </div>
+            <div>
+              <label class="text-xs font-semibold">${km ? 'ការខូចខាតប៉ាន់ស្មាន ($)' : 'Est. Damage Cost ($)'}</label>
+              <input id="acc_cost" type="number" step="0.01" min="0" class="input font-mono" value="${rec?.estimated_cost ?? 0}">
+            </div>
+          </div>
+        </div>
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+          <div>
+            <label class="text-xs font-semibold">${km ? 'ការរៀបរាប់ហេតុការណ៍' : 'Incident Description'} *</label>
+            <textarea id="acc_desc" rows="2" class="input" required placeholder="${km ? 'រៀបរាប់ដំណើររឿងដែលបានកើតឡើង...' : 'Describe what happened...'}">${escapeHtml(rec?.description || '')}</textarea>
+          </div>
+          <div>
+            <label class="text-xs font-semibold">${km ? 'របួស / ការខូចខាតសម្ភារៈ-ទំនិញ' : 'Injuries / Damage Details'}</label>
+            <textarea id="acc_injury" rows="2" class="input" placeholder="${km ? 'គ្មានរបួស / ខូចកាងមុខ / បែកកញ្ចក់...' : 'No injuries / bumper damage...'}">${escapeHtml(rec?.injury_summary || '')}</textarea>
+          </div>
+        </div>
+      </div>
+
+      <div class="p-3 rounded-xl bg-blue-50/50 border border-blue-200 space-y-2.5">
+        <h4 class="font-bold text-sm text-blue-900">២. ${km ? 'កំណត់ត្រាការសួរនាំភាគីពាក់ព័ន្ធទាំង ៧' : 'Interview Statements (All 7 Parties)'}</h4>
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+          ${ACCIDENT_INTERVIEW_ROLES.map((role, idx) => {
+            const iv = ivByKey[role.key] || {};
+            return `
+              <div class="p-2.5 rounded-lg bg-white border border-slate-200 space-y-2 ${role.key === 'other_dept' ? 'md:col-span-2' : ''}">
+                <div class="text-xs font-bold text-slate-800">${idx + 1}. ${role.icon} ${escapeHtml(km ? role.labelKm : role.labelEn)}</div>
+                <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                  <input id="acc_iv_name_${role.key}" list="accEmpDatalist" class="input text-xs py-1.5" value="${escapeHtml(iv.name || '')}" placeholder="${km ? 'ឈ្មោះ...' : 'Name...'}">
+                  <input id="acc_iv_contact_${role.key}" class="input text-xs py-1.5" value="${escapeHtml(iv.contact || '')}" placeholder="${km ? 'តួនាទី/ផ្នែក/ទូរស័ព្ទ' : 'Role / Dept / Phone'}">
+                  <input id="acc_iv_date_${role.key}" type="date" class="input text-xs py-1.5" value="${escapeHtml(iv.date || '')}">
+                </div>
+                <textarea id="acc_iv_stmt_${role.key}" rows="2" class="input text-xs py-1.5" placeholder="${km ? 'ចម្លើយសួរនាំ / ការសង្កេត...' : 'Statement / observations...'}">${escapeHtml(iv.statement || '')}</textarea>
+              </div>
+            `;
+          }).join('')}
+        </div>
+      </div>
+
+      <div class="p-3 rounded-xl bg-amber-50/70 border border-amber-200 space-y-3">
+        <h4 class="font-bold text-sm text-amber-900">៣. ${km ? 'ការសន្និដ្ឋាន មូលហេតុចម្បង និងវិធានការដោះស្រាយ' : 'Root Cause, Conclusion & Recommendations'}</h4>
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+          <div>
+            <label class="text-xs font-semibold">${km ? 'មូលហេតុចម្បង (Root Cause)' : 'Root Cause'}</label>
+            <textarea id="acc_root_cause" rows="2" class="input" placeholder="${km ? 'កត្តាមនុស្ស / កត្តារថយន្ត / កត្តាផ្លូវ-អាកាសធាតុ...' : 'Human error / mechanical / weather...'}">${escapeHtml(rec?.root_cause || '')}</textarea>
+          </div>
+          <div>
+            <label class="text-xs font-semibold">${km ? 'ការសន្និដ្ឋានត្រឹមត្រូវ (Conclusion)' : 'Conclusion / Fault Determination'}</label>
+            <textarea id="acc_conclusion" rows="2" class="input" placeholder="${km ? 'សេចក្តីសន្និដ្ឋានក្រោយសួរនាំគ្រប់ភាគី...' : 'Accurate conclusion after interviews...'}">${escapeHtml(rec?.conclusion || '')}</textarea>
+          </div>
+          <div>
+            <label class="text-xs font-semibold">${km ? 'វិធានការដោះស្រាយ / អនុសាសន៍' : 'Corrective Actions / Recommendations'}</label>
+            <textarea id="acc_action" rows="2" class="input" placeholder="${km ? 'ជួសជុល / អប់រំបច្ចេកទេស / កាត់ប្រាក់ / ធានារ៉ាប់រង...' : 'Repair / training / deduction / insurance...'}">${escapeHtml(rec?.corrective_action || '')}</textarea>
+          </div>
+          <div class="grid grid-cols-2 gap-2">
+            <div>
+              <label class="text-xs font-semibold">${km ? 'អ្នកទទួលបន្ទុកអនុវត្ត' : 'Action Owner'}</label>
+              <input id="acc_owner" list="accEmpDatalist" class="input" value="${escapeHtml(rec?.action_owner || '')}">
+            </div>
+            <div>
+              <label class="text-xs font-semibold">${km ? 'កាលកំណត់បញ្ចប់' : 'Target Date'}</label>
+              <input id="acc_due" type="date" class="input" value="${escapeHtml(rec?.target_date || '')}">
+            </div>
+          </div>
+        </div>
+        <div class="mt-3 p-3 rounded-lg bg-emerald-50/80 border border-emerald-200 space-y-2">
+          <div class="text-xs font-bold text-emerald-900">💰 ${km ? 'ផែនការសងប្រាក់ (ការទទួលខុសត្រូវ)' : 'Repayment Plan'}</div>
+          <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
+            <div>
+              <label class="text-xs font-semibold">${km ? 'ត្រូវសងមួយខែប៉ុន្មាន ($)' : 'Monthly Repayment ($)'}</label>
+              <input id="acc_repay_monthly" type="number" step="0.01" min="0" class="input font-mono" value="${rec?.repay_monthly ?? ''}" placeholder="0.00" oninput="updateAccidentRepaySummary()">
+            </div>
+            <div>
+              <label class="text-xs font-semibold">${km ? 'ចាប់ផ្ដើមបង់ខែណា' : 'Start Month'}</label>
+              <input id="acc_repay_start" type="month" class="input font-mono" value="${escapeHtml(rec?.repay_start_month || '')}" oninput="updateAccidentRepaySummary()">
+            </div>
+            <div>
+              <label class="text-xs font-semibold">${km ? 'បង់បញ្ចប់នៅខែណា' : 'End Month'}</label>
+              <input id="acc_repay_end" type="month" class="input font-mono" value="${escapeHtml(rec?.repay_end_month || '')}" oninput="updateAccidentRepaySummary()">
+            </div>
+          </div>
+          <div id="acc_repay_summary" class="text-xs text-emerald-900"></div>
+        </div>
+      </div>
+
+      <div class="flex flex-wrap justify-end gap-2 pt-3 border-t">
+        <button type="button" onclick="closeModal()" class="btn btn-secondary">${t('cancel')}</button>
+        ${rec ? `<button type="button" onclick="printAccidentInvestigationPDF(${rec.id})" class="btn btn-primary">🖨️ ${km ? 'ព្រីនរបាយការណ៍សង្ខេប' : 'Print Summary'}</button>` : ''}
+        <button type="submit" class="btn btn-danger">💾 ${km ? 'រក្សាទុកការស្រាវជ្រាវ' : 'Save Investigation'}</button>
+      </div>
+    </form>
+  `;
+  openModal();
+  updateAccidentRepaySummary();
+  if (rec?.asset_id) previewSelectedAssetInline('acc_asset', 'acc_asset_preview', { plateId: 'acc_plate' });
+}
+
+function saveAccidentInvestigation(e, id) {
+  e.preventDefault();
+  if (!Array.isArray(DB.accidentInvestigations)) DB.accidentInvestigations = [];
+  const assetId = +document.getElementById('acc_asset')?.value || null;
+  const asset = assetId ? (DB.assets || []).find(a => a.id === assetId) : null;
+  const interviews = ACCIDENT_INTERVIEW_ROLES.map(role => ({
+    role_key: role.key,
+    role_label_km: role.labelKm,
+    role_label_en: role.labelEn,
+    name: (document.getElementById('acc_iv_name_' + role.key)?.value || '').trim(),
+    contact: (document.getElementById('acc_iv_contact_' + role.key)?.value || '').trim(),
+    date: document.getElementById('acc_iv_date_' + role.key)?.value || '',
+    statement: (document.getElementById('acc_iv_stmt_' + role.key)?.value || '').trim()
+  }));
+
+  const payload = {
+    incident_date: document.getElementById('acc_date').value,
+    incident_time: document.getElementById('acc_time').value || '',
+    incident_type: document.getElementById('acc_type').value,
+    severity: document.getElementById('acc_severity').value,
+    status: document.getElementById('acc_status').value,
+    location: document.getElementById('acc_location').value.trim(),
+    asset_id: asset ? asset.id : null,
+    asset_code: asset ? (asset.asset_id || '') : '',
+    asset_name: asset ? (asset.item_name || '') : '',
+    plate_no: document.getElementById('acc_plate').value.trim() || (asset?.plate_no || ''),
+    estimated_cost: +document.getElementById('acc_cost').value || 0,
+    description: document.getElementById('acc_desc').value.trim(),
+    injury_summary: document.getElementById('acc_injury').value.trim(),
+    interviews,
+    root_cause: document.getElementById('acc_root_cause').value.trim(),
+    conclusion: document.getElementById('acc_conclusion').value.trim(),
+    corrective_action: document.getElementById('acc_action').value.trim(),
+    action_owner: document.getElementById('acc_owner').value.trim(),
+    target_date: document.getElementById('acc_due').value || '',
+    repay_monthly: +document.getElementById('acc_repay_monthly')?.value || 0,
+    repay_start_month: document.getElementById('acc_repay_start')?.value || '',
+    repay_end_month: document.getElementById('acc_repay_end')?.value || '',
+    updated_at: new Date().toISOString()
+  };
+
+  if (id) {
+    const rec = DB.accidentInvestigations.find(x => x.id === id);
+    if (!rec) return;
+    Object.assign(rec, payload);
+    if (typeof logAudit === 'function') logAudit(currentUser?.id, 'UPDATE_ACCIDENT_INVESTIGATION', 'accident', id, `Updated accident ${rec.code}`);
+    toast('✅ ' + t('updatedMsg'));
+  } else {
+    if (!DB.nextId.accident) DB.nextId.accident = DB.accidentInvestigations.length + 1;
+    const newId = DB.nextId.accident++;
+    const code = 'ACC-' + String(newId).padStart(4, '0');
+    DB.accidentInvestigations.push({ id: newId, code, ...payload, created_by: currentUser?.id, created_at: new Date().toISOString() });
+    if (typeof logAudit === 'function') logAudit(currentUser?.id, 'CREATE_ACCIDENT_INVESTIGATION', 'accident', newId, `Created accident ${code}`);
+    toast(`✅ ${t('savedMsg')} (${code})`);
+  }
+
+  saveDB();
+  closeModal();
+  renderAssetIssues();
+  switchIssueTab('accidents');
+}
+
+function viewAccidentInvestigation(id) {
+  const rec = (DB.accidentInvestigations || []).find(x => x.id === id);
+  if (!rec) return;
+  const km = currentLang === 'km';
+  const asset = rec.asset_id ? (DB.assets || []).find(a => a.id === rec.asset_id) : null;
+  document.getElementById('modalContainer').classList.add('modal-lg');
+  document.getElementById('modalContainer').classList.remove('modal-xl', 'modal-md');
+  document.getElementById('modalTitle').textContent = `🚨 ${rec.code} — ${km ? 'លម្អិតការស្រាវជ្រាវឧបទ្ទវហេតុ' : 'Accident Investigation Details'}`;
+  document.getElementById('modalBody').innerHTML = `
+    <div class="space-y-4 text-xs">
+      <div class="grid grid-cols-2 md:grid-cols-3 gap-2">
+        <div class="p-2.5 bg-slate-50 rounded-lg border"><span class="text-slate-500">${km ? 'ថ្ងៃ/ម៉ោង' : 'Date/Time'}:</span><div class="font-bold mt-0.5">${escapeHtml(rec.incident_date || '-')} ${escapeHtml(rec.incident_time || '')}</div></div>
+        <div class="p-2.5 bg-slate-50 rounded-lg border"><span class="text-slate-500">${km ? 'ទីតាំង' : 'Location'}:</span><div class="font-bold mt-0.5">${escapeHtml(rec.location || '-')}</div></div>
+        <div class="p-2.5 bg-slate-50 rounded-lg border"><span class="text-slate-500">${km ? 'ខូចខាតប៉ាន់ស្មាន' : 'Est. Cost'}:</span><div class="font-bold text-red-600 mt-0.5">$${Number(rec.estimated_cost || 0).toFixed(2)}</div></div>
+        <div class="p-2.5 bg-slate-50 rounded-lg border md:col-span-2"><span class="text-slate-500">${km ? 'រថយន្ត / សម្ភារៈ' : 'Vehicle / Asset'}:</span><div class="font-bold mt-0.5">${escapeHtml(rec.asset_name || '-')} ${rec.plate_no ? `(${escapeHtml(rec.plate_no)})` : ''}${asset?.chassis_no ? ` · ${km ? 'សាក់ស៊ី' : 'Chassis'}: ${escapeHtml(asset.chassis_no)}` : ''}</div></div>
+        <div class="p-2.5 bg-slate-50 rounded-lg border"><span class="text-slate-500">${t('status')}:</span><div class="font-bold mt-0.5">${escapeHtml(rec.status || '-')}</div></div>
+      </div>
+      <div class="p-3 bg-rose-50/60 border border-rose-200 rounded-lg"><div class="font-bold text-rose-900 mb-1">${km ? 'ការរៀបរាប់ហេតុការណ៍' : 'Description'}</div><div>${escapeHtml(rec.description || '-')}</div>${rec.injury_summary ? `<div class="mt-2 text-slate-700"><b>${km ? 'របួស/ការខូចខាត' : 'Injuries/Damage'}:</b> ${escapeHtml(rec.injury_summary)}</div>` : ''}</div>
+      <div class="space-y-1.5">
+        <div class="font-bold text-blue-900">${km ? 'កំណត់ត្រាការសួរនាំភាគីទាំង ៧' : 'Interview Statements'}</div>
+        ${(rec.interviews || []).map((iv, i) => `
+          <div class="p-2 rounded border bg-white">
+            <div class="flex flex-wrap justify-between gap-2"><span class="font-bold text-slate-800">${i + 1}. ${escapeHtml(km ? iv.role_label_km : iv.role_label_en)}</span><span class="text-slate-500">${escapeHtml(iv.name || '-')}${iv.contact ? ' · ' + escapeHtml(iv.contact) : ''}${iv.date ? ' · ' + escapeHtml(iv.date) : ''}</span></div>
+            <div class="mt-1 text-slate-700">${escapeHtml(iv.statement || '-')}</div>
+          </div>
+        `).join('')}
+      </div>
+      <div class="p-3 bg-amber-50 border border-amber-200 rounded-lg space-y-1.5 text-sm">
+        <div><b>${km ? 'មូលហេតុចម្បង' : 'Root Cause'}:</b> ${escapeHtml(rec.root_cause || '-')}</div>
+        <div><b>${km ? 'ការសន្និដ្ឋាន' : 'Conclusion'}:</b> ${escapeHtml(rec.conclusion || '-')}</div>
+        <div><b>${km ? 'វិធានការដោះស្រាយ / អនុសាសន៍' : 'Corrective Actions'}:</b> ${escapeHtml(rec.corrective_action || '-')}</div>
+      </div>
+      <div class="p-3 bg-emerald-50 border border-emerald-200 rounded-lg grid grid-cols-1 sm:grid-cols-3 gap-2 text-sm">
+        <div><span class="text-slate-600 text-xs">${km ? 'ត្រូវសងប្រចាំខែ' : 'Monthly Repayment'}</span><div class="font-bold text-emerald-700 font-mono-num">${+rec.repay_monthly > 0 ? '$' + Number(rec.repay_monthly).toFixed(2) : '-'}</div></div>
+        <div><span class="text-slate-600 text-xs">${km ? 'ចាប់ផ្ដើមបង់ខែ' : 'Start Month'}</span><div class="font-bold font-mono">${escapeHtml(formatAccidentMonth(rec.repay_start_month))}</div></div>
+        <div><span class="text-slate-600 text-xs">${km ? 'បង់បញ្ចប់ខែ' : 'End Month'}</span><div class="font-bold font-mono">${escapeHtml(formatAccidentMonth(rec.repay_end_month))}</div></div>
+      </div>
+      <div class="flex justify-end gap-2 pt-2 border-t">
+        <button type="button" onclick="openAccidentInvestigationModal(${rec.id})" class="btn btn-secondary btn-sm">✏️ ${km ? 'កែប្រែ' : 'Edit'}</button>
+        <button type="button" onclick="printAccidentInvestigationPDF(${rec.id})" class="btn btn-primary btn-sm">🖨️ ${km ? 'ព្រីនរបាយការណ៍សង្ខេប' : 'Print Summary PDF'}</button>
+        <button type="button" onclick="closeModal()" class="btn btn-secondary btn-sm">${t('close')}</button>
+      </div>
+    </div>
+  `;
+  openModal();
+}
+
+function deleteAccidentInvestigation(id) {
+  if (!confirm(t('deleteConfirm'))) return;
+  const rec = (DB.accidentInvestigations || []).find(x => x.id === id);
+  DB.accidentInvestigations = (DB.accidentInvestigations || []).filter(x => x.id !== id);
+  if (rec && typeof logAudit === 'function') logAudit(currentUser?.id, 'DELETE_ACCIDENT_INVESTIGATION', 'accident', id, `Deleted accident ${rec.code}`);
+  saveDB();
+  renderAssetIssues();
+  switchIssueTab('accidents');
+  toast('🗑️ ' + t('deletedMsg'));
+}
+
+function printAccidentInvestigationPDF(id) {
+  const rec = (DB.accidentInvestigations || []).find(x => x.id === id);
+  if (!rec) return;
+  const w = window.open('', '_blank');
+  if (!w) { toast('❌ Browser blocked popup', 'error'); return; }
+  const company = (DB.companies || [])[0] || {};
+  const logoSrc = (DB.settings && DB.settings.companyLogo) ? DB.settings.companyLogo : '';
+  const logoHtml = logoSrc ? `<img src="${escapeHtml(logoSrc)}" style="width:100%;height:100%;object-fit:contain;">` : '<span style="font-weight:bold;color:#1e3a8a;">LOGO</span>';
+  const asset = rec.asset_id ? (DB.assets || []).find(a => a.id === rec.asset_id) : null;
+  const sp = asset?.specs || {};
+  const now = new Date();
+  const dateDisplay = `${now.getDate()}/${now.getMonth() + 1}/${now.getFullYear()}`;
+  const typeMap = {
+    collision: 'ប៉ះទង្គិចចរាចរណ៍ (Collision)',
+    rollover: 'ក្រឡាប់ / រអិលធ្លាក់ផ្លូវ (Rollover)',
+    property_damage: 'ខូចខាតទ្រព្យសម្បត្តិ/ទំនិញ (Property Damage)',
+    injury: 'គ្រោះថ្នាក់របួសមនុស្ស (Personal Injury)',
+    other: 'ផ្សេងៗ (Other)'
+  };
+  const sevMap = { minor: 'ស្រាល (Minor)', moderate: 'មធ្យម (Moderate)', severe: 'ធ្ងន់ធ្ងរ (Severe)' };
+  const stMap = { investigating: 'កំពុងស្រាវជ្រាវ', concluded: 'បានសន្និដ្ឋាន', closed: 'បានបិទសំណុំរឿង' };
+  const vehicleSpecsLine = asset
+    ? [
+        (sp.chassis_no || asset.chassis_no) ? `សាក់ស៊ី៖ ${sp.chassis_no || asset.chassis_no}` : '',
+        (sp.color || asset.color) ? `ពណ៌៖ ${sp.color || asset.color}` : '',
+        (sp.axle_count || asset.axle_count) ? `ចំនួនភ្លៅ៖ ${sp.axle_count || asset.axle_count}` : '',
+        (sp.cylinder_count || asset.cylinder_count) ? `ចំនួនស៊ីឡាំង៖ ${sp.cylinder_count || asset.cylinder_count}` : '',
+        (sp.cylinder_size || asset.cylinder_size) ? `ទំហំស៊ីឡាំង៖ ${sp.cylinder_size || asset.cylinder_size}` : '',
+        (sp.owner || asset.owner) ? `ម្ចាស់កម្មសិទ្ធិ៖ ${sp.owner || asset.owner}` : ''
+      ].filter(Boolean).join(' · ')
+    : '';
+  const repayMonths = getAccidentRepayMonthsCount(rec.repay_start_month, rec.repay_end_month);
+  const rows = ACCIDENT_INTERVIEW_ROLES.map((role, idx) => {
+    const iv = (rec.interviews || []).find(x => x.role_key === role.key) || {};
+    return `
+      <tr>
+        <td style="text-align:center;width:36px;font-weight:600;">${idx + 1}</td>
+        <td style="text-align:left;font-weight:700;width:165px;">${escapeHtml(role.labelKm)}</td>
+        <td style="text-align:left;width:125px;">${escapeHtml(iv.name || '-')}${iv.contact ? `<div style="font-size:10px;color:#475569;margin-top:2px;">${escapeHtml(iv.contact)}</div>` : ''}</td>
+        <td style="text-align:left;">${escapeHtml(iv.statement || '-')}</td>
+        <td style="text-align:center;width:82px;font-family:monospace;font-size:10.5px;">${escapeHtml(iv.date || '-')}</td>
+      </tr>
+    `;
+  }).join('');
+
+  w.document.write(`<!DOCTYPE html><html lang="km"><head><meta charset="UTF-8"><title>របាយការណ៍សង្ខេបឧបទ្ទវហេតុ - ${escapeHtml(rec.code)}</title>
+  <link href="https://fonts.googleapis.com/css2?family=Moul&family=Siemreap&family=Kantumruy+Pro:wght@500;600;700&display=swap" rel="stylesheet">
+  <style>
+    @page { size: A4 portrait; margin: 10mm; }
+    * { box-sizing: border-box; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+    body { font-family: 'Siemreap', 'Kantumruy Pro', sans-serif; color: #0f172a; font-size: 11.5px; line-height: 1.55; margin: 0; padding: 10px 12px; background: #fff; }
+    .moul { font-family: 'Moul', serif; color: #1e3a8a; }
+    .hdr { display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 2px solid #1e3a8a; padding-bottom: 8px; margin-bottom: 10px; }
+    .hdr-left { display: flex; gap: 10px; align-items: center; max-width: 62%; }
+    .logo { width: 54px; height: 54px; border: 1px solid #cbd5e1; border-radius: 8px; overflow: hidden; display: flex; align-items: center; justify-content: center; }
+    .hdr-right { text-align: center; line-height: 1.65; font-size: 11px; }
+    .doc-title { text-align: center; margin: 8px 0 2px; font-size: 14.5px; }
+    .doc-sub { text-align: center; font-size: 10.5px; color: #475569; margin-bottom: 8px; }
+    .meta-bar { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8px; background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 6px; padding: 6px 10px; margin-bottom: 8px; font-size: 11px; }
+    .sec-title { font-weight: 700; color: #1e3a8a; background: #eff6ff; border-left: 3px solid #1e40af; padding: 4px 10px; margin: 9px 0 5px; font-size: 11.5px; }
+    table { width: 100%; border-collapse: collapse; margin-bottom: 7px; font-size: 11px; }
+    th, td { border: 1px solid #475569; padding: 6px 8px; vertical-align: middle; word-break: break-word; line-height: 1.5; }
+    th { background: #f1f5f9; font-weight: 700; color: #1e293b; text-align: left; font-size: 11px; }
+    .conclusion-box { border: 1px solid #f59e0b; background: #fffbeb; padding: 8px 10px; border-radius: 6px; font-size: 11px; margin-top: 4px; line-height: 1.6; }
+    .repay-box { border: 1px solid #10b981; background: #ecfdf5; padding: 7px 10px; border-radius: 6px; margin-top: 6px; display: grid; grid-template-columns: repeat(${repayMonths > 0 && +rec.repay_monthly > 0 ? 4 : 3}, minmax(0, 1fr)); gap: 8px; font-size: 11px; }
+    .repay-item-label { font-size: 9.8px; color: #065f46; }
+    .repay-item-val { font-weight: 700; color: #0f172a; font-family: 'Kantumruy Pro', 'Siemreap', sans-serif; font-size: 11.5px; margin-top: 1px; }
+    .sig-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px; margin-top: 12px; text-align: center; align-items: stretch; }
+    .sig-box { border: 1px solid #cbd5e1; border-radius: 8px; padding: 8px 5px 9px; height: 100%; min-height: 152px; min-width: 0; display: flex; flex-direction: column; justify-content: space-between; overflow: hidden; break-inside: avoid; page-break-inside: avoid; }
+    .sig-head { min-height: 42px; display: flex; flex-direction: column; justify-content: flex-start; gap: 2px; }
+    .sig-action { font-weight: 700; color: #1e3a8a; font-size: 9.8px; line-height: 1.3; }
+    .sig-role { font-weight: 600; color: #334155; font-size: 8.8px; line-height: 1.3; }
+    .sig-space { height: 56px; }
+    .sig-name { border-top: 1px dotted #475569; padding-top: 5px; font-size: 8.3px; line-height: 1.45; text-align: left; }
+    .sig-name-row { display: flex; align-items: baseline; gap: 2px; white-space: nowrap; }
+    .sig-name-val { flex: 1; min-width: 0; font-weight: 700; white-space: normal; word-break: keep-all; }
+    .no-print { text-align: center; margin-top: 14px; padding-top: 8px; border-top: 1px dashed #cbd5e1; }
+    .btn { padding: 8px 20px; background: #1e40af; color: #fff; border: none; border-radius: 8px; cursor: pointer; font-family: inherit; font-size: 11.5px; margin: 0 4px; }
+    @media print { .no-print { display: none; } body { padding: 0; } }
+  </style></head><body>
+  <div class="hdr">
+    <div class="hdr-left">
+      <div class="logo">${logoHtml}</div>
+      <div>
+        <div class="moul" style="font-size:11.5px;">${escapeHtml(DB.settings.companyName || '')}</div>
+        <div style="font-weight:700;font-size:10px;color:#334155;">${escapeHtml(DB.settings.companyNameEn || '')}</div>
+        <div style="font-size:10px;color:#64748b;">${escapeHtml(company.address || 'ភ្នំពេញ')}</div>
+      </div>
+    </div>
+    <div class="hdr-right">
+      <div class="moul" style="font-size:11px;">ព្រះរាជាណាចក្រកម្ពុជា</div>
+      <div class="moul" style="font-size:10.5px;">ជាតិ សាសនា ព្រះមហាក្សត្រ</div>
+    </div>
+  </div>
+  <div class="doc-title moul">របាយការណ៍សង្ខេបការស្រាវជ្រាវឧបទ្ទវហេតុ (Accident)</div>
+  <div class="doc-sub">ACCIDENT INVESTIGATION SUMMARY REPORT</div>
+  <div class="meta-bar">
+    <div><strong>លេខឯកសារ:</strong> <span style="font-family:monospace;color:#be123c;font-weight:bold;">${escapeHtml(rec.code)}</span></div>
+    <div><strong>កម្រិត:</strong> ${escapeHtml(sevMap[rec.severity] || rec.severity || '-')}</div>
+    <div><strong>ស្ថានភាព:</strong> ${escapeHtml(stMap[rec.status] || rec.status || '-')}</div>
+    <div><strong>ថ្ងៃចេញរបាយការណ៍:</strong> ${dateDisplay}</div>
+  </div>
+  <div class="sec-title">១. ព័ត៌មានទូទៅនៃឧបទ្ទវហេតុ</div>
+  <table><tbody>
+    <tr><th style="width:20%;">ថ្ងៃ/ម៉ោងកើតហេតុ</th><td style="width:30%;font-family:monospace;">${escapeHtml(rec.incident_date || '-')} ${escapeHtml(rec.incident_time || '')}</td><th style="width:20%;">ប្រភេទឧបទ្ទវហេតុ</th><td style="width:30%;">${escapeHtml(typeMap[rec.incident_type] || rec.incident_type || '-')}</td></tr>
+    <tr><th>ទីតាំងកើតហេតុ</th><td>${escapeHtml(rec.location || '-')}</td><th>ការខូចខាតប៉ាន់ស្មាន</th><td style="font-family:monospace;font-weight:700;color:#dc2626;">$${Number(rec.estimated_cost || 0).toFixed(2)}</td></tr>
+    <tr><th>រថយន្ត / សម្ភារៈ</th><td>${escapeHtml(rec.asset_name || '-')} ${rec.asset_code ? `(${escapeHtml(rec.asset_code)})` : ''}</td><th>ស្លាកលេខរថយន្ត</th><td style="font-family:monospace;font-weight:700;">${escapeHtml(rec.plate_no || '-')}</td></tr>
+    ${vehicleSpecsLine ? `<tr><th>លក្ខណៈបច្ចេកទេសរថយន្ត</th><td colspan="3" style="font-size:10.5px;">${escapeHtml(vehicleSpecsLine)}</td></tr>` : ''}
+    <tr><th>ការរៀបរាប់ហេតុការណ៍</th><td colspan="3">${escapeHtml(rec.description || '-')}</td></tr>
+    <tr><th>របួស / ការខូចខាត</th><td colspan="3">${escapeHtml(rec.injury_summary || '-')}</td></tr>
+  </tbody></table>
+  <div class="sec-title">២. កំណត់ត្រាការសួរនាំភាគីពាក់ព័ន្ធទាំង ៧</div>
+  <table>
+    <thead><tr><th style="text-align:center;width:36px;">ល.រ</th><th>ភាគីដែលត្រូវសួរនាំ</th><th>ឈ្មោះ / តួនាទី</th><th>ចម្លើយសួរនាំ / ការសង្កេត</th><th style="text-align:center;width:82px;">ថ្ងៃសួរនាំ</th></tr></thead>
+    <tbody>${rows}</tbody>
+  </table>
+  <div class="sec-title">៣. ការសន្និដ្ឋាន វិធានការដោះស្រាយ និងផែនការសងប្រាក់</div>
+  <div class="conclusion-box">
+    <div><strong>មូលហេតុចម្បង (Root Cause)៖</strong> ${escapeHtml(rec.root_cause || '-')}</div>
+    <div style="margin-top:4px;"><strong>ការសន្និដ្ឋានត្រឹមត្រូវ (Conclusion)៖</strong> ${escapeHtml(rec.conclusion || '-')}</div>
+    <div style="margin-top:4px;"><strong>វិធានការដោះស្រាយ / អនុសាសន៍៖</strong> ${escapeHtml(rec.corrective_action || '-')}</div>
+    ${rec.action_owner || rec.target_date ? `<div style="margin-top:4px;font-size:10.5px;color:#475569;"><strong>អ្នកទទួលបន្ទុក៖</strong> ${escapeHtml(rec.action_owner || '-')} · <strong>កាលកំណត់៖</strong> ${escapeHtml(rec.target_date || '-')}</div>` : ''}
+  </div>
+  <div class="repay-box">
+    <div><div class="repay-item-label">ត្រូវសងមួយខែ (Monthly)</div><div class="repay-item-val" style="color:#047857;">${+rec.repay_monthly > 0 ? '$' + Number(rec.repay_monthly).toFixed(2) : '-'}</div></div>
+    <div><div class="repay-item-label">ចាប់ផ្ដើមបង់ខែ (Start)</div><div class="repay-item-val">${escapeHtml(formatAccidentMonth(rec.repay_start_month))}</div></div>
+    <div><div class="repay-item-label">បង់បញ្ចប់ខែ (End)</div><div class="repay-item-val">${escapeHtml(formatAccidentMonth(rec.repay_end_month))}</div></div>
+    ${repayMonths > 0 && +rec.repay_monthly > 0 ? `<div><div class="repay-item-label">សរុប (${repayMonths} ខែ)</div><div class="repay-item-val" style="color:#b91c1c;">$${(Number(rec.repay_monthly) * repayMonths).toFixed(2)}</div></div>` : ''}
+  </div>
+  <div class="sig-grid">
+    <div class="sig-box"><div class="sig-head"><div class="sig-action">រៀបចំដោយ</div><div class="sig-role">រដ្ឋបាលផ្នែករថយន្ត</div></div><div class="sig-space"></div><div class="sig-name"><div class="sig-name-row"><span>ឈ្មោះ៖</span><span class="sig-name-val">កុយ គ្រីត</span></div><div>ថ្ងៃទី: ___/___/20___</div></div></div>
+    <div class="sig-box"><div class="sig-head"><div class="sig-action">អ្នកដឹងឮ</div><div class="sig-role">ប្រធានរោងជាង</div></div><div class="sig-space"></div><div class="sig-name"><div class="sig-name-row"><span>ឈ្មោះ៖</span><span class="sig-name-val">ជួប ចន្ថា</span></div><div>ថ្ងៃទី: ___/___/20___</div></div></div>
+    <div class="sig-box"><div class="sig-head"><div class="sig-action">អ្នកដឹងឮ</div><div class="sig-role">ប្រធានក្រុមចាត់ចែងរថយន្ត</div></div><div class="sig-space"></div><div class="sig-name"><div class="sig-name-row"><span>ឈ្មោះ៖</span><span class="sig-name-val">ថុល ចាន់ធូ</span></div><div>ថ្ងៃទី: ___/___/20___</div></div></div>
+    <div class="sig-box"><div class="sig-head"><div class="sig-action">ត្រួតពិនិត្យ</div><div class="sig-role">រដ្ឋបាលផ្នែករោងជាង</div></div><div class="sig-space"></div><div class="sig-name"><div class="sig-name-row"><span>ឈ្មោះ៖</span><span class="sig-name-val">ស៊ា ពិសិដ្ឋ</span></div><div>ថ្ងៃទី: ___/___/20___</div></div></div>
+    <div class="sig-box"><div class="sig-head"><div class="sig-action">អនុម័ត</div><div class="sig-role">ជំនួយការអគ្គនាយក</div></div><div class="sig-space"></div><div class="sig-name"><div class="sig-name-row"><span>ឈ្មោះ៖</span><span class="sig-name-val">តាន់ ថាភក្តី</span></div><div>ថ្ងៃទី: ___/___/20___</div></div></div>
+  </div>
+  <div class="no-print"><button onclick="window.print()" class="btn">🖨️ បោះពុម្ព / Save PDF</button><button onclick="try{window.parent.document.getElementById('inapp-print-overlay')?.remove();}catch(e){window.close();}" class="btn" style="background:#64748b;">បិទ</button></div>
+  </body></html>`);
+  w.document.close();
+}
+
 
